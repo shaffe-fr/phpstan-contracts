@@ -927,6 +927,97 @@ final class SemanticsTest extends TestCase
     }
 
     /**
+     * `is_int()`, `is_float()`, `is_string()` and `is_bool()` of a union, of a nullable union and of the
+     * view that keeps only some members answer what PHP answers for the same value, and the view still
+     * holds the same value: the members of the smaller union are the members of the larger one, with
+     * their payloads.
+     */
+    public function testTypeTestsAndNarrowedViewsOfUnionsMatchPhp(): void
+    {
+        $sorts = [
+            Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::float()), new UnionMember(Sort::string()), new UnionMember(Sort::bool())])),
+            Sort::union(UnionSort::of([new UnionMember(Sort::string()), new UnionMember(Sort::float()), new UnionMember(Sort::bool(), false)])),
+            Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::bool(), false), new UnionMember(Sort::bool(), true)])),
+        ];
+        $values = [0, 1, -1, PHP_INT_MAX, PHP_INT_MIN, 1.0, 0.0, -0.0, NAN, INF, -INF, 'a', '', '1', "a\0b", false, true];
+        $kinds = ['int' => is_int(...), 'float' => is_float(...), 'string' => is_string(...), 'bool' => is_bool(...)];
+        $encoding = new Encoding();
+        $claims = [];
+        foreach ($sorts as $sort) {
+            $encoding->registerSort($sort);
+            $encoding->registerSort(Sort::nullable($sort));
+            $members = $sort->union->members ?? [];
+            // Every non-empty set of members, by their position in the union.
+            $subsets = [];
+            for ($mask = 1; $mask < (1 << count($members)); ++$mask) {
+                $subset = [];
+                foreach ($members as $position => $member) {
+                    if (($mask & (1 << $position)) !== 0) {
+                        $subset[$position] = $member;
+                    }
+                }
+                $subsets[] = $subset;
+            }
+
+            $none = Smt::none(Sort::nullable($sort));
+            foreach ($kinds as $kind => $test) {
+                $claims[] = Smt::eq(Smt::hasType($none, $kind), Smt::bool(false))->smt;
+            }
+
+            foreach ($values as $value) {
+                $term = $this->unionTerm($sort, $value);
+                if ($term === null) {
+                    continue;
+                }
+                $position = null;
+                foreach ($members as $at => $member) {
+                    $isMember = match (true) {
+                        $member->literal !== null => $value === $member->literal,
+                        $member->sort->isInt() => is_int($value),
+                        $member->sort->isFloat() => is_float($value),
+                        $member->sort->isString() => is_string($value),
+                        default => is_bool($value),
+                    };
+                    if ($isMember) {
+                        $position = $at;
+                        break;
+                    }
+                }
+                self::assertNotNull($position);
+
+                foreach ($kinds as $kind => $test) {
+                    $claims[] = Smt::eq(Smt::hasType($term, $kind), Smt::bool($test($value)))->smt;
+                    $claims[] = Smt::eq(Smt::hasType(Smt::some($term), $kind), Smt::bool($test($value)))->smt;
+                }
+
+                foreach ($subsets as $subset) {
+                    if (!isset($subset[$position])) {
+                        continue;
+                    }
+                    $view = Smt::restrictUnion($term, $subset);
+                    $encoding->registerSort($view->sort);
+                    foreach ($kinds as $kind => $test) {
+                        $claims[] = Smt::eq(Smt::hasType($view, $kind), Smt::bool($test($value)))->smt;
+                    }
+                    // The same value as a member of the smaller union, which `===` tells apart from any other value.
+                    $same = $this->unionTerm($view->sort, $value);
+                    self::assertNotNull($same);
+                    $claims[] = Smt::eq(Smt::phpEquals($view, $same), Smt::bool(!(is_float($value) && is_nan($value))))->smt;
+                    foreach ($values as $other) {
+                        $otherTerm = $this->unionTerm($view->sort, $other);
+                        if ($otherTerm !== null) {
+                            $claims[] = Smt::eq(Smt::phpEquals($view, $otherTerm), Smt::bool($value === $other))->smt;
+                        }
+                    }
+                }
+            }
+        }
+
+        self::assertGreaterThan(1000, count($claims));
+        self::assertSame([], array_slice($this->failedClaims($encoding, $claims), 0, 3), 'Some type tests or narrowed views of unions differ from PHP.');
+    }
+
+    /**
      * The value as a term of the union, or null when it is not a member: an int needs an `int` member, `false`
      * needs a `bool` member or the literal `false` member.
      */

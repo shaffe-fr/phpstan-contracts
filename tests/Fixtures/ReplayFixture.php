@@ -688,6 +688,45 @@ final class ReplayFixture
         return $a === $b;
     }
 
+    /**
+     * @param int<0, 100>|float $x
+     */
+    #[Ensures('$result >= 0 && $result <= 100')]
+    public static function narrowedToTheIntMemberButTooBig(int|float $x): int
+    {
+        if (!is_int($x)) {
+            return 0;
+        }
+
+        return $x * 2;
+    }
+
+    #[Ensures('is_float($result)')]
+    public static function theTypeOfAUnionResult(int|float $x): int|float
+    {
+        return $x;
+    }
+
+    #[Pure]
+    public static function onlyTheIntMemberOverflows(int|float $x): int
+    {
+        if (is_int($x)) {
+            return $x * 2;
+        }
+
+        return 0;
+    }
+
+    #[Ensures('implies($result !== false, $result >= 0)')]
+    public static function theLiteralFalseIsExcludedInAContract(int $x): int|false
+    {
+        if ($x > -5) {
+            return $x;
+        }
+
+        return false;
+    }
+
     private static function twice(int $x): int
     {
         return $x * 2;

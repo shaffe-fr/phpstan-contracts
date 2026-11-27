@@ -673,6 +673,73 @@ final class Smt
         return self::any(...$cases);
     }
 
+    /**
+     * `is_int($x)`, `is_float($x)`, `is_string($x)` and `is_bool($x)` of a term: the value is a member of that
+     * type. A plain sort answers at once, a nullable one is that type when it is not null, and a union is
+     * that type when the tester of one of its members of that type says so (`bool` is the `bool` member and
+     * the literal `false` and `true` members).
+     *
+     * @param 'int'|'float'|'string'|'bool' $kind
+     */
+    public static function hasType(Term $term, string $kind): Term
+    {
+        $inner = $term->sort->isNullable() ? $term->sort->inner : null;
+        $nullable = $inner !== null;
+        $plain = $inner ?? $term->sort;
+        $value = $nullable ? self::unwrap($term) : $term;
+
+        if ($plain->isUnion() && $plain->union !== null) {
+            $testers = [];
+            foreach ($plain->union->members as $position => $member) {
+                if (self::sortHasType($member->sort, $kind)) {
+                    $testers[] = self::unionIs($value, $position);
+                }
+            }
+            $is = self::any(...$testers);
+        } else {
+            $is = self::bool(self::sortHasType($plain, $kind));
+        }
+
+        return $nullable ? self::all(self::not(self::isNone($term)), $is) : $is;
+    }
+
+    /**
+     * Whether the values of a sort are of the PHP type `$kind` (`true`, `false` and `bool` are all `bool`).
+     */
+    public static function sortHasType(Sort $sort, string $kind): bool
+    {
+        return match ($kind) {
+            'int' => $sort->isInt(),
+            'float' => $sort->isFloat(),
+            'string' => $sort->isString(),
+            'bool', 'true', 'false' => $sort->isBool(),
+            default => false,
+        };
+    }
+
+    /**
+     * The value of a union as a value of the union of some of its members: each kept member keeps its
+     * payload, and the value of a member that is not kept is meaningless, so the result is only
+     * meaningful where the value is one of the kept members. The caller declares the sort of the result.
+     *
+     * @param array<int, UnionMember> $kept the members to keep, by their position in the union of `$value`
+     */
+    public static function restrictUnion(Term $value, array $kept): Term
+    {
+        $smaller = Sort::union(UnionSort::of(array_values($kept)));
+        $definition = $smaller->union ?? throw new LogicException('A union sort was expected.');
+
+        $result = null;
+        foreach (array_reverse(array_keys($kept)) as $position) {
+            $member = $kept[$position];
+            $target = $definition->positionOf($member->sort, $member->literal) ?? throw new LogicException('A kept member is missing from the smaller union.');
+            $converted = self::unionValue($smaller, $target, $member->hasPayload() ? self::unionPayload($value, $position) : null);
+            $result = $result === null ? $converted : self::ite(self::unionIs($value, $position), $converted, $result);
+        }
+
+        return $result ?? throw new LogicException('A union has members.');
+    }
+
     private static function nullableEquals(Term $left, Term $right): Term
     {
         return self::any(

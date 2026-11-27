@@ -12,6 +12,7 @@ use PhpstanContracts\Smt\Smt;
 use PhpstanContracts\Smt\Sort;
 use PhpstanContracts\Smt\SortKind;
 use PhpstanContracts\Smt\Term;
+use PhpstanContracts\Smt\UnionMember;
 use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
@@ -61,6 +62,9 @@ use PHPStan\Type\VerbosityLevel;
 final class ExpressionTranslator
 {
     private const UNION_REFUSAL = 'a union is only supported as a parameter, a return value or a property, and with === and match.';
+
+    /** @var array<string, 'int'|'float'|'string'|'bool'> */
+    private const TYPE_PREDICATES = ['is_int' => 'int', 'is_float' => 'float', 'is_string' => 'string', 'is_bool' => 'bool'];
 
     private const IN_ARRAY_HAYSTACK = 'in_array() is only supported on a list<T>, or on a list literal such as [self::A, self::B] or a class constant holding one.';
 
@@ -296,8 +300,13 @@ final class ExpressionTranslator
         if ($condition instanceof BinaryOp\Identical || $condition instanceof BinaryOp\NotIdentical) {
             $subject = $this->subjectComparedToNull($condition);
             $nonNull = ($condition instanceof BinaryOp\NotIdentical) === $truth;
+            if ($subject !== null) {
+                return $nonNull ? $this->markNonNull($subject, $env) : $env;
+            }
 
-            return $subject !== null && $nonNull ? $this->markNonNull($subject, $env) : $env;
+            $compared = $this->subjectComparedToBool($condition);
+
+            return $compared === null ? $env : $this->narrowMembers($compared[0], $compared[1] ? 'true' : 'false', !$nonNull, $env);
         }
 
         if (
@@ -309,6 +318,14 @@ final class ExpressionTranslator
             $argument = $condition->args[0] ?? null;
 
             return $argument instanceof Arg && !$truth ? $this->markNonNull($argument->value, $env) : $env;
+        }
+
+        if ($condition instanceof FuncCall && $condition->name instanceof Name) {
+            $function = strtolower($condition->name->toString());
+            $argument = $condition->args[0] ?? null;
+            if (isset(self::TYPE_PREDICATES[$function]) && $this->isGlobalFunction($condition->name, $function) && $argument instanceof Arg && count($condition->args) === 1) {
+                return $this->narrowMembers($argument->value, self::TYPE_PREDICATES[$function], $truth, $env);
+            }
         }
 
         if ($condition instanceof Isset_ && $truth) {
@@ -407,7 +424,7 @@ final class ExpressionTranslator
         return match (true) {
             $operand->sort->isInt() => $this->checked(Smt::negate($operand), $expr, $pc),
             $operand->sort->isFloat() => Smt::fpUnary('fp.neg', $operand),
-            default => throw $this->reject($expr->expr, $this->expected('a number', $operand)),
+            default => throw $this->reject($expr->expr, $this->expected('a number', $operand, $expr->expr, ['int', 'float'])),
         };
     }
 
@@ -805,7 +822,7 @@ final class ExpressionTranslator
         }
 
         if (($term->sort->isNullable() && $term->sort->inner !== null ? $term->sort->inner : $term->sort)->isUnion()) {
-            throw $this->reject($at, sprintf('A value of type %s cannot be %s: %s', $term->sort->describe(), $cast ? 'cast with (string)' : 'concatenated or interpolated', self::UNION_REFUSAL));
+            throw $this->reject($at, sprintf('A value of type %s cannot be %s: %s', $term->sort->describe(), $cast ? 'cast with (string)' : 'concatenated or interpolated', $this->unionRefusal($term->sort, $at, ['int', 'string'])));
         }
         throw $this->reject($at, $cast
             ? sprintf('(string) of a %s is not supported: only ints and strings are converted.', $term->sort->describe())
@@ -1337,7 +1354,7 @@ final class ExpressionTranslator
         }
 
         $arity = match ($name) {
-            'abs', 'strlen', 'is_null', 'is_nan', 'is_infinite', 'is_finite', 'floor', 'ceil', 'sqrt' => 1,
+            'abs', 'strlen', 'is_null', 'is_int', 'is_float', 'is_string', 'is_bool', 'is_nan', 'is_infinite', 'is_finite', 'floor', 'ceil', 'sqrt' => 1,
             'intdiv', 'min', 'max', 'str_starts_with', 'str_ends_with', 'str_contains' => 2,
             default => throw $this->reject($call, sprintf(
                 'Call to %s() is not part of the verified subset: purity cannot be established.',
@@ -1352,18 +1369,70 @@ final class ExpressionTranslator
             'min' => $this->extremum($call, '<=', $terms),
             'max' => $this->extremum($call, '>=', $terms),
             'abs' => $this->absolute($call, $terms, $pc),
-            'strlen' => Smt::length($this->requireString($call, $terms[0])),
-            'str_starts_with' => Smt::call('str.prefixof', Sort::bool(), $this->requireString($call, $terms[1]), $this->requireString($call, $terms[0])),
-            'str_ends_with' => Smt::call('str.suffixof', Sort::bool(), $this->requireString($call, $terms[1]), $this->requireString($call, $terms[0])),
-            'str_contains' => Smt::call('str.contains', Sort::bool(), $this->requireString($call, $terms[0]), $this->requireString($call, $terms[1])),
+            'strlen' => Smt::length($this->requireString($this->operand($call, 0), $terms[0])),
+            'str_starts_with' => Smt::call('str.prefixof', Sort::bool(), $this->requireString($this->operand($call, 1), $terms[1]), $this->requireString($this->operand($call, 0), $terms[0])),
+            'str_ends_with' => Smt::call('str.suffixof', Sort::bool(), $this->requireString($this->operand($call, 1), $terms[1]), $this->requireString($this->operand($call, 0), $terms[0])),
+            'str_contains' => Smt::call('str.contains', Sort::bool(), $this->requireString($this->operand($call, 0), $terms[0]), $this->requireString($this->operand($call, 1), $terms[1])),
             'is_null' => $this->isNull($terms[0]),
-            'is_nan' => Smt::fpIs('fp.isNaN', $this->requireFloat($call, $terms[0])),
-            'is_infinite' => Smt::fpIs('fp.isInfinite', $this->requireFloat($call, $terms[0])),
+            'is_int', 'is_float', 'is_string', 'is_bool' => $this->typePredicate($call, $name, $terms[0]),
+            'is_nan' => Smt::fpIs('fp.isNaN', $this->requireFloat($this->operand($call, 0), $terms[0])),
+            'is_infinite' => Smt::fpIs('fp.isInfinite', $this->requireFloat($this->operand($call, 0), $terms[0])),
             'is_finite' => $this->isFinite($call, $terms[0]),
-            'floor' => $this->encoding->define('f', Smt::fpRound('RTN', $this->toFloat($call, $terms[0]))),
-            'ceil' => $this->encoding->define('f', Smt::fpRound('RTP', $this->toFloat($call, $terms[0]))),
-            'sqrt' => $this->encoding->define('f', Smt::fpSqrt($this->toFloat($call, $terms[0]))),
+            'floor' => $this->encoding->define('f', Smt::fpRound('RTN', $this->toFloat($this->operand($call, 0), $terms[0]))),
+            'ceil' => $this->encoding->define('f', Smt::fpRound('RTP', $this->toFloat($this->operand($call, 0), $terms[0]))),
+            'sqrt' => $this->encoding->define('f', Smt::fpSqrt($this->toFloat($this->operand($call, 0), $terms[0]))),
         };
+    }
+
+    /**
+     * The expression of an argument of a call whose arguments were checked to be plain.
+     */
+    private function operand(FuncCall $call, int $index): Node
+    {
+        $argument = $call->args[$index] ?? null;
+        return $argument instanceof Arg ? $argument->value : $call;
+    }
+
+    /**
+     * is_int(), is_float(), is_string() and is_bool() as values.
+     *
+     * Integer arithmetic in a contract is mathematical, so the PHP type of such a result
+     * (an int that overflows is a float) is not modelled: only paths and literals are asked.
+     */
+    private function typePredicate(FuncCall $call, string $name, Term $term): Term
+    {
+        $argument = $this->operand($call, 0);
+        if ($this->isContract && $argument instanceof Expr && !$this->isPlainOperand($argument)) {
+            throw $this->reject($call, sprintf(
+                'Integer arithmetic in a contract is mathematical, so the PHP type of `%s` (an int that overflows becomes a float) is not modelled: apply %s() to a variable, to $result or to a property.',
+                $this->printer->prettyPrintExpr($argument),
+                $name,
+            ));
+        }
+        return Smt::hasType($term, self::TYPE_PREDICATES[$name]);
+    }
+
+    /**
+     * Allowlist: a variable, $result, a property chain, an element read, a constant or a literal.
+     * Anything else may hold integer arithmetic (also inside match arms, array items or
+     * sums of a list), whose PHP type is not modelled in a contract.
+     */
+    private function isPlainOperand(Expr $expr): bool
+    {
+        if ($expr instanceof Variable) {
+            return is_string($expr->name);
+        }
+        if ($expr instanceof PropertyFetch || $expr instanceof NullsafePropertyFetch) {
+            return $expr->name instanceof Identifier && $this->isPlainOperand($expr->var);
+        }
+        if ($expr instanceof Expr\ArrayDimFetch) {
+            return $expr->dim !== null && $this->isPlainOperand($expr->var) && $this->isPlainOperand($expr->dim);
+        }
+        if ($expr instanceof Expr\StaticPropertyFetch) {
+            return false;
+        }
+        return $expr instanceof ConstFetch || $expr instanceof ClassConstFetch
+            || $expr instanceof Int_ || $expr instanceof Float_ || $expr instanceof String_;
     }
 
     /**
@@ -1402,8 +1471,8 @@ final class ExpressionTranslator
     private function intdiv(FuncCall $call, array $arguments, Term $pc): Term
     {
         [$dividend, $divisor] = $arguments;
-        $this->requireInt($call, $dividend);
-        $this->requireInt($call, $divisor);
+        $this->requireInt($this->operand($call, 0), $dividend);
+        $this->requireInt($this->operand($call, 1), $divisor);
         $this->requireNonZero($call, $divisor, $pc);
         if (!$this->isConstant($divisor)) {
             $this->encoding->noteNonLinear('division', $this->printer->prettyPrintExpr($call));
@@ -1438,7 +1507,7 @@ final class ExpressionTranslator
             return Smt::fpUnary('fp.abs', $value);
         }
 
-        $this->requireInt($call, $value);
+        $this->requireInt($this->operand($call, 0), $value);
         $value = $this->encoding->define('a', $value);
 
         return $this->checked(
@@ -1630,7 +1699,7 @@ final class ExpressionTranslator
 
     private function isFinite(FuncCall $call, Term $term): Term
     {
-        $float = $this->requireFloat($call, $term);
+        $float = $this->requireFloat($this->operand($call, 0), $term);
 
         return Smt::not(Smt::any(Smt::fpIs('fp.isNaN', $float), Smt::fpIs('fp.isInfinite', $float)));
     }
@@ -2212,7 +2281,7 @@ final class ExpressionTranslator
         }
         if (!$operand->sort->isFloat()) {
             throw $this->reject($expr, ($operand->sort->isNullable() && $operand->sort->inner !== null ? $operand->sort->inner : $operand->sort)->isUnion()
-                ? sprintf('(int) of a value of type %s is not supported: %s', $operand->sort->describe(), self::UNION_REFUSAL)
+                ? sprintf('(int) of a value of type %s is not supported: %s', $operand->sort->describe(), $this->unionRefusal($operand->sort, $expr->expr, ['int', 'float']))
                 : sprintf('(int) of a %s is not supported: only int and float operands are.', $operand->sort->describe()));
         }
 
@@ -2230,7 +2299,7 @@ final class ExpressionTranslator
      */
     private function castToFloat(Cast\Double $expr, array $env, Term $pc): Term
     {
-        return $this->toFloat($expr, $this->translate($expr->expr, $env, $pc));
+        return $this->toFloat($expr->expr, $this->translate($expr->expr, $env, $pc));
     }
 
     /**
@@ -2240,26 +2309,185 @@ final class ExpressionTranslator
     private function markNonNull(Expr $subject, array $env): array
     {
         $path = $this->pathOf($subject);
-        if ($path === null) {
-            return $env;
-        }
-
-        $current = $env[$path] ?? null;
-        if ($current === null && $subject instanceof PropertyFetch) {
-            try {
-                $current = $this->translate($subject, $env, Smt::bool(true));
-            } catch (VerificationRejected) {
-                return $env;
-            }
-        }
-
-        if ($current === null || !$current->sort->isNullable()) {
+        $current = $path === null ? null : $this->viewOf($subject, $path, $env);
+        if ($path === null || $current === null || !$current->sort->isNullable()) {
             return $env;
         }
 
         $env[$path] = $this->encoding->define('nn', Smt::unwrap($current));
 
         return $env;
+    }
+
+    /**
+     * The term a variable or a property chain currently has: its narrowed view, its value, or the
+     * property read, none when the subject cannot be read.
+     *
+     * @param array<string, Term> $env
+     */
+    private function viewOf(Expr $subject, string $path, array $env): ?Term
+    {
+        $current = $env[$path] ?? null;
+        if ($current === null && $subject instanceof PropertyFetch) {
+            try {
+                return $this->translate($subject, $env, Smt::bool(true));
+            } catch (VerificationRejected) {
+                return null;
+            }
+        }
+
+        return $current;
+    }
+
+    /**
+     * What `is_int($x)`, `is_float()`, `is_string()`, `is_bool()`, `$x === false` and `$x === true` tell about
+     * a union (or a nullable) when `$holds`, or when they do not hold: the view of `$x` keeps the members that
+     * can still be the value. One member left is its payload, several are a smaller union, and a nullable that
+     * can still be null stays nullable. A condition that no member can satisfy (or all members always satisfy)
+     * leaves the view alone: the path it guards is dead, and nothing is assumed about it.
+     *
+     * @param 'int'|'float'|'string'|'bool'|'false'|'true' $kind
+     * @param array<string, Term> $env
+     * @return array<string, Term>
+     */
+    private function narrowMembers(Expr $subject, string $kind, bool $holds, array $env): array
+    {
+        $path = $this->pathOf($subject);
+        $current = $path === null ? null : $this->viewOf($subject, $path, $env);
+        if ($path === null || $current === null) {
+            return $env;
+        }
+
+        $inner = $current->sort->isNullable() ? $current->sort->inner : null;
+        $nullable = $inner !== null;
+        $plain = $inner ?? $current->sort;
+
+        if (!$plain->isUnion() || $plain->union === null) {
+            // `is_int($x)` on `?int` is true only for a value that is not null.
+            if ($holds && $nullable && Smt::sortHasType($plain, $kind)) {
+                $env[$path] = $this->encoding->define('nn', Smt::unwrap($current));
+            }
+
+            return $env;
+        }
+
+        $literal = $kind === 'true' || $kind === 'false';
+        $maybe = static fn (UnionMember $member): bool => match ($kind) {
+            'int' => $member->sort->isInt(),
+            'float' => $member->sort->isFloat(),
+            'string' => $member->sort->isString(),
+            'bool' => $member->sort->isBool(),
+            'true' => $member->literal === true || ($member->literal === null && $member->sort->isBool()),
+            'false' => $member->literal === false || ($member->literal === null && $member->sort->isBool()),
+        };
+        // `=== false` is certainly true of the literal `false` member, but only possibly of a `bool` member.
+        $certain = static fn (UnionMember $member): bool => $literal ? $member->literal === ($kind === 'true') : $maybe($member);
+
+        $kept = [];
+        foreach ($plain->union->members as $position => $member) {
+            if ($holds ? $maybe($member) : !$certain($member)) {
+                $kept[$position] = $member;
+            }
+        }
+        $removesNull = $holds && $nullable;
+        if ($kept === [] || (count($kept) === count($plain->union->members) && !$removesNull)) {
+            return $env;
+        }
+
+        $value = $nullable ? Smt::unwrap($current) : $current;
+        $pin = $holds && $literal ? $kind === 'true' : null;
+        if (count($kept) === 1) {
+            $member = reset($kept);
+            $position = (int) array_key_first($kept);
+            $view = match (true) {
+                $member->literal !== null => Smt::bool($member->literal),
+                $pin !== null => Smt::bool($pin),
+                default => Smt::unionPayload($value, $position),
+            };
+        } elseif ($pin !== null) {
+            return $env;
+        } elseif (count($kept) === count($plain->union->members)) {
+            $view = $value;
+        } else {
+            $view = Smt::restrictUnion($value, $kept);
+            $this->encoding->registerSort($view->sort);
+        }
+
+        if ($nullable && !$holds) {
+            // The null stays possible: a union of the kept members that is still nullable, which has no sort for the literal `false` or `true` alone.
+            if ($view->atomic && ($view->isTrue() || $view->isFalse()) && $kept[array_key_first($kept)]->literal !== null) {
+                return $env;
+            }
+            $wrapped = $this->some($view);
+            $view = Smt::ite(Smt::isNone($current), Smt::none($wrapped->sort), $wrapped);
+        }
+
+        $env[$path] = $view->atomic ? $view : $this->encoding->define('nn', $view);
+
+        return $env;
+    }
+
+
+    /**
+     * What a message says to write for a union operand that is not narrowed.
+     *
+     * @param list<'int'|'float'|'string'|'bool'>|null $accepts the member types the operation takes; null lists them all
+     */
+    private function unionRefusal(Sort $sort, ?Node $at = null, ?array $accepts = null): string
+    {
+        $plain = $sort->isNullable() && $sort->inner !== null ? $sort->inner : $sort;
+        $path = $at instanceof Expr ? $this->pathOf($at) : null;
+        $subject = $path === null ? '' : '$' . $path;
+        $checks = [];
+        foreach ($plain->union->members ?? [] as $member) {
+            $check = match (true) {
+                $member->literal !== null => null,
+                $member->sort->isInt() && ($accepts === null || in_array('int', $accepts, true)) => 'is_int',
+                $member->sort->isFloat() && ($accepts === null || in_array('float', $accepts, true)) => 'is_float',
+                $member->sort->isString() && ($accepts === null || in_array('string', $accepts, true)) => 'is_string',
+                $member->sort->isBool() && ($accepts === null || in_array('bool', $accepts, true)) => 'is_bool',
+                default => null,
+            };
+            if ($check !== null) {
+                $checks[] = $check . '(' . $subject . ')';
+            }
+        }
+        if ($checks === []) {
+            return self::UNION_REFUSAL;
+        }
+
+        $last = array_pop($checks);
+        $list = $checks === [] ? $last : implode(', ', $checks) . ' or ' . $last;
+
+        return sprintf('check its type first with %s; a union is otherwise only supported as a parameter, a return value or a property, and with === and match.', $list);
+    }
+
+    /**
+     * The subject and the value of a comparison with the literal `true` or `false`.
+     *
+     * @return array{Expr, bool}|null
+     */
+    private function subjectComparedToBool(BinaryOp $comparison): ?array
+    {
+        $literal = static function (Expr $e): ?bool {
+            if (!$e instanceof ConstFetch) {
+                return null;
+            }
+
+            return match (strtolower($e->name->toString())) {
+                'true' => true,
+                'false' => false,
+                default => null,
+            };
+        };
+
+        $right = $literal($comparison->right);
+        if ($right !== null) {
+            return [$comparison->left, $right];
+        }
+        $left = $literal($comparison->left);
+
+        return $left === null ? null : [$comparison->right, $left];
     }
 
     private function subjectComparedToNull(BinaryOp $comparison): ?Expr
@@ -2337,7 +2565,7 @@ final class ExpressionTranslator
     private function requireInt(Node $at, Term $term, string $message = ''): Term
     {
         if (!$term->sort->isInt()) {
-            throw $this->reject($at, $message !== '' ? $message : $this->expected('an int operand', $term));
+            throw $this->reject($at, $message !== '' ? $message : $this->expected('an int operand', $term, $at, ['int']));
         }
 
         return $term;
@@ -2346,7 +2574,7 @@ final class ExpressionTranslator
     private function requireNumber(Node $at, Term $term): Term
     {
         if (!$term->sort->isNumeric()) {
-            throw $this->reject($at, $this->expected('a number (int or float)', $term));
+            throw $this->reject($at, $this->expected('a number (int or float)', $term, $at, ['int', 'float']));
         }
 
         return $term;
@@ -2355,7 +2583,7 @@ final class ExpressionTranslator
     private function requireFloat(Node $at, Term $term): Term
     {
         if (!$term->sort->isFloat()) {
-            throw $this->reject($at, $this->expected('a float', $term));
+            throw $this->reject($at, $this->expected('a float', $term, $at, ['float']));
         }
 
         return $term;
@@ -2364,16 +2592,19 @@ final class ExpressionTranslator
     private function requireString(Node $at, Term $term): Term
     {
         if (!$term->sort->isString()) {
-            throw $this->reject($at, $this->expected('a string', $term));
+            throw $this->reject($at, $this->expected('a string', $term, $at, ['string']));
         }
 
         return $term;
     }
 
-    private function expected(string $wanted, Term $got): string
+    /**
+     * @param list<'int'|'float'|'string'|'bool'> $accepts the member types the operation takes
+     */
+    private function expected(string $wanted, Term $got, Node $at, array $accepts): string
     {
         if (($got->sort->isNullable() && $got->sort->inner !== null ? $got->sort->inner : $got->sort)->isUnion()) {
-            return sprintf('Expected %s but got %s: %s', $wanted, $got->sort->describe(), self::UNION_REFUSAL);
+            return sprintf('Expected %s but got %s: %s', $wanted, $got->sort->describe(), $this->unionRefusal($got->sort, $at, $accepts));
         }
 
         return $got->sort->isNullable()

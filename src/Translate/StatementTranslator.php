@@ -318,10 +318,11 @@ final class StatementTranslator
         if ($previous !== null && !$previous->sort->equals($term->sort) && !($previous->sort->isEmptyList() && $term->sort->isList())) {
             if (!$previous->sort->isNullable()) {
                 throw $this->expressions->reject($at, sprintf(
-                    'Variable $%s changes type from %s to %s.',
+                    'Variable $%s changes type from %s to %s.%s',
                     $name,
                     $previous->sort->describe(),
                     $term->sort->describe(),
+                    $previous->sort->isUnion() ? ' Assign the narrowed value to a new variable, or return early.' : '',
                 ));
             }
             $stored = $this->expressions->coerce($at, $term, $previous->sort);
