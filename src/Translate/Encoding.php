@@ -100,11 +100,13 @@ final class Encoding
     private array $commands = [];
 
     private ?int $assumptionBoundary = null;
+    private readonly MapKeys $mapKeys;
 
     private readonly IntervalProver $intervals;
 
     public function __construct()
     {
+        $this->mapKeys = new MapKeys(new DomainBuilder());
         $this->intervals = new IntervalProver();
     }
 
@@ -146,6 +148,11 @@ final class Encoding
                 }
                 break;
             case SortKind::List:
+                if ($sort->element !== null) {
+                    $this->registerSort($sort->element);
+                }
+                break;
+            case SortKind::Map:
                 if ($sort->element !== null) {
                     $this->registerSort($sort->element);
                 }
@@ -264,8 +271,36 @@ final class Encoding
 
         $name = preg_replace('/[^A-Za-z0-9_]/', '_', $hint) . '@' . ++$this->counter;
         $this->commands[] = sprintf('(declare-const %s %s)', $name, $sort->smt);
+        $term = Smt::symbol($name, $sort);
+        if ($sort->isMap()) {
+            $this->registerMap($term);
+        }
 
-        return Smt::symbol($name, $sort);
+        return $term;
+    }
+
+    /**
+     * Tells the encoding that a map term exists, so that the link between its keys and their
+     * positions is asserted for every key term of the method (see {@see MapKeys}). `$input` is
+     * the type of a map that comes from the caller, whose key and value domains then hold at
+     * every key too; `$guard` is the condition under which the term is a real map (a map inside a
+     * nullable is only one when the nullable is set).
+     */
+    public function registerMap(Term $map, ?VarSpec $input = null, ?Term $guard = null): void
+    {
+        foreach ($this->mapKeys->addMap($map, $input, $guard ?? Smt::bool(true)) as $instance) {
+            $this->assert($instance);
+        }
+    }
+
+    /**
+     * Tells the encoding that a key term is used with the maps of the method.
+     */
+    public function registerKey(Term $key): void
+    {
+        foreach ($this->mapKeys->addKey($key) as $instance) {
+            $this->assert($instance);
+        }
     }
 
     public function define(string $hint, Term $value): Term

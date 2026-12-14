@@ -69,6 +69,7 @@ final class DomainBuilder
                 array_values($spec->fields),
             )),
             SortKind::List => $this->listConstraint($spec, $term, $isInput, $depth),
+            SortKind::Map => $this->mapConstraint($spec, $term, $isInput, $depth),
             SortKind::Union => Smt::all(...array_map(
                 fn (int $position, VarSpec $member): Term => $spec->sort->union?->members[$position]->hasPayload() === true
                     ? Smt::implies(Smt::unionIs($term, $position), $this->constraint($member, Smt::unionPayload($term, $position), $isInput, $depth))
@@ -78,6 +79,31 @@ final class DomainBuilder
             )),
             default => Smt::bool(true),
         };
+    }
+
+    /**
+     * The domain of a key of a map. A string key is not constrained to bytes: a key is only compared with
+     * the keys that the method writes or reads and with those of other maps, so renaming the other keys of a
+     * model to byte strings changes nothing observable, and a quantifier over all strings is what Z3 does
+     * not decide (see the design of the map encoding). The keys that a counterexample prints are
+     * constrained by {@see self::mapConstraint()} instead.
+     */
+    public function keyConstraint(VarSpec $spec, Term $key, bool $isInput): Term
+    {
+        if ($spec->alternatives !== []) {
+            return Smt::any(...array_map(fn (VarSpec $alternative): Term => $this->keyConstraint($alternative, $key, $isInput), $spec->alternatives));
+        }
+        if ($spec->constant !== null) {
+            return $this->constantConstraint($spec, $key);
+        }
+        if ($spec->sort->isString()) {
+            return Smt::all(
+                $spec->nonEmpty ? Smt::compare('>', Smt::length($key), Smt::int(0)) : Smt::bool(true),
+                ...array_map(static fn (StringFact $fact): Term => $fact->holds($key), $spec->facts),
+            );
+        }
+
+        return $this->constraint($spec, $key, $isInput);
     }
 
     private function constantConstraint(VarSpec $spec, Term $term): Term
@@ -124,5 +150,46 @@ final class DomainBuilder
         }
 
         return Smt::all($bounds, $nonEmpty, $elements);
+    }
+
+    /**
+     * An ordered map has between 0 and 2^30 entries (at least one for a `non-empty-array`), and every
+     * position below the count holds a key of its key type and a value of its value type:
+     * `forall k in [0, count): D(keys[k]) and D(vals[keys[k]])`, triggered by the read of a key. For an
+     * input, the position of that key is also `k`, which makes the keys distinct. The other half of the
+     * link between keys and positions is asserted for each key term of the method, see {@see MapKeys}.
+     */
+    private function mapConstraint(VarSpec $spec, Term $term, bool $isInput, int $depth): Term
+    {
+        $length = Smt::mapLength($term);
+        $bounds = $isInput
+            ? Smt::all(
+                Smt::compare('>=', $length, Smt::int(0)),
+                Smt::compare('<=', $length, Smt::int(self::MAX_LIST_LENGTH)),
+            )
+            : Smt::bool(true);
+        $nonEmpty = $spec->nonEmpty ? Smt::compare('>=', $length, Smt::int(1)) : Smt::bool(true);
+
+        $position = Smt::symbol('k!' . $depth, Sort::int());
+        $key = Smt::mapKeyAt($term, $position);
+        $parts = [
+            $isInput ? Smt::eq(Smt::mapPosition($term, $key), $position) : Smt::bool(true),
+            $spec->key === null ? Smt::bool(true) : $this->keyConstraint($spec->key, $key, $isInput),
+            $spec->element === null ? Smt::bool(true) : $this->constraint($spec->element, Smt::mapValue($term, $key), $isInput, $depth + 1),
+        ];
+        $entries = Smt::forall($position->smt, Smt::implies(Smt::hasKey($term, $position), Smt::all(...$parts)), [$key]);
+
+        // What a counterexample prints is constrained to bytes, for the positions it shows.
+        $printed = [];
+        if ($isInput && $spec->sort->key?->isString() === true) {
+            for ($index = 0; $index < ProbePlanner::MAX_ELEMENTS; ++$index) {
+                $printed[] = Smt::implies(
+                    Smt::compare('<', Smt::int($index), $length),
+                    Smt::isByteString(Smt::mapKeyAt($term, Smt::int($index))),
+                );
+            }
+        }
+
+        return Smt::all($bounds, $nonEmpty, $entries, ...$printed);
     }
 }

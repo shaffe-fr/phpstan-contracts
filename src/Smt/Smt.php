@@ -147,7 +147,7 @@ final class Smt
             SortKind::Float => new Term('(fp.eq ' . $left->smt . ' ' . $right->smt . ')', Sort::bool()),
             SortKind::Nullable => self::nullableEquals($left, $right),
             SortKind::Union => self::unionEquals($left, $right),
-            SortKind::Record, SortKind::Shape, SortKind::List, SortKind::EmptyList, SortKind::Null, SortKind::Never => throw new LogicException('Records, arrays, null and never have no PHP equality here.'),
+            SortKind::Record, SortKind::Shape, SortKind::List, SortKind::Map, SortKind::EmptyList, SortKind::Null, SortKind::Never => throw new LogicException('Records, arrays, null and never have no PHP equality here.'),
             default => self::eq($left, $right),
         };
     }
@@ -517,7 +517,64 @@ final class Smt
     }
 
     /**
-     * `0 <= $index < count($list)`: the key exists.
+     * `count($map)`.
+     */
+    public static function mapLength(Term $map): Term
+    {
+        self::assertMap($map);
+
+        return new Term(sprintf('(%s_len %s)', $map->sort->smt, $map->smt), Sort::int());
+    }
+
+    /**
+     * The key at an insertion position. It is a key of the map only where `0 <= $index < count($map)`.
+     */
+    public static function mapKeyAt(Term $map, Term $index): Term
+    {
+        self::assertMap($map);
+
+        return new Term(sprintf('(select (%s_keys %s) %s)', $map->sort->smt, $map->smt, $index->smt), $map->sort->key ?? throw new LogicException('A map has a key sort.'));
+    }
+
+    /**
+     * The insertion position of a key, or a negative number when the map has no such key. It is that
+     * position only for the keys that the formula mentions, see {@see \PhpstanContracts\Translate\MapKeys}.
+     */
+    public static function mapPosition(Term $map, Term $key): Term
+    {
+        self::assertMap($map);
+
+        return new Term(sprintf('(select (%s_pos %s) %s)', $map->sort->smt, $map->smt, $key->smt), Sort::int());
+    }
+
+    /**
+     * The value under a key. It is the value only where the key is present: the caller either proves
+     * that or guards the read, because PHP warns and yields null elsewhere.
+     */
+    public static function mapValue(Term $map, Term $key): Term
+    {
+        self::assertMap($map);
+
+        return new Term(sprintf('(select (%s_vals %s) %s)', $map->sort->smt, $map->smt, $key->smt), $map->sort->element ?? throw new LogicException('A map has a value sort.'));
+    }
+
+    /**
+     * `array_key_exists($key, $map)`: the key has a position.
+     */
+    public static function mapHasKey(Term $map, Term $key): Term
+    {
+        return self::compare('>=', self::mapPosition($map, $key), self::int(0));
+    }
+
+    private static function assertMap(Term $map): void
+    {
+        if (!$map->sort->isMap()) {
+            throw new LogicException('Expected a map term, got a ' . $map->sort->describe() . '.');
+        }
+    }
+
+    /**
+     * `0 <= $index < count($list)`: the key exists (for a map, the position holds a key).
      */
     public static function hasKey(Term $list, Term $index): Term
     {

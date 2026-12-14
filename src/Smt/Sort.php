@@ -17,6 +17,8 @@ final readonly class Sort
         /** @var list<string>|null for a shape, its keys in the order of the declared type it comes from */
         public ?array $displayOrder = null,
         public ?UnionSort $union = null,
+        /** for a map, the sort of its keys: int or string */
+        public ?Sort $key = null,
     ) {
     }
 
@@ -78,6 +80,18 @@ final readonly class Sort
         return new self(SortKind::Shape, $shape->smtName, shape: $shape, displayOrder: $displayOrder);
     }
 
+    /**
+     * An `array<string, V>` or `array<int, V>`. `$key` is `Sort::string()` or `Sort::int()`; the value is `$element`.
+     */
+    public static function map(self $key, self $value): self
+    {
+        if (!$key->isInt() && !$key->isString()) {
+            throw new \LogicException('A map has int or string keys, not ' . $key->describe() . '.');
+        }
+
+        return new self(SortKind::Map, 'Map_' . ($key->isString() ? 'S' : 'I') . '_' . $value->smt, element: $value, key: $key);
+    }
+
     public static function union(UnionSort $union): self
     {
         return new self(SortKind::Union, $union->smtName, union: $union);
@@ -133,6 +147,11 @@ final readonly class Sort
         return $this->kind === SortKind::Shape;
     }
 
+    public function isMap(): bool
+    {
+        return $this->kind === SortKind::Map;
+    }
+
     public function isList(): bool
     {
         return $this->kind === SortKind::List;
@@ -150,7 +169,7 @@ final readonly class Sort
     {
         $sort = $this->isNullable() && $this->inner !== null ? $this->inner : $this;
 
-        return $sort->isShape() || $sort->isList() || $sort->isEmptyList();
+        return $sort->isShape() || $sort->isList() || $sort->isMap() || $sort->isEmptyList();
     }
 
     /**
@@ -161,7 +180,7 @@ final readonly class Sort
         return match ($this->kind) {
             SortKind::Null => true,
             SortKind::Nullable => $this->inner?->containsNull() ?? false,
-            SortKind::List => $this->element?->containsNull() ?? false,
+            SortKind::List, SortKind::Map => $this->element?->containsNull() ?? false,
             // A field `[]` has no element type yet, so like `null` it cannot be declared until coerce() types it.
             SortKind::Shape => array_reduce($this->shape->fields ?? [], static fn (bool $found, self $field): bool => $found || $field->containsNull() || $field->isEmptyList(), false),
             default => false,
@@ -204,6 +223,7 @@ final readonly class Sort
             SortKind::Record => $this->record?->shortName() ?? $this->smt,
             SortKind::Nullable => ($this->inner?->isUnion() === true ? $this->inner->describe() . '|null' : '?' . ($this->inner?->describe() ?? '')),
             SortKind::List => 'list<' . ($this->element?->describe() ?? '') . '>',
+            SortKind::Map => 'array<' . ($this->key?->describe() ?? '') . ', ' . ($this->element?->describe() ?? '') . '>',
             SortKind::Shape => $this->shape?->describe($this->displayOrder) ?? $this->smt,
             SortKind::Union => $this->union?->describe() ?? $this->smt,
             SortKind::EmptyList => 'array{}',

@@ -14,7 +14,8 @@ final readonly class VarSpec
 {
     /**
      * @param array<string, VarSpec> $fields record fields by name, or the fields of an array shape by key in canonical order
-     * @param VarSpec|null $element the element of a list
+     * @param VarSpec|null $element the element of a list, or the value of a map
+     * @param VarSpec|null $key the key of a map
      * @param list<VarSpec> $alternatives the members of a union of one sort, such as 'kg'|'g' or int<0, 10>|int<20, 30>: the value is in one of them
      * @param list<VarSpec> $members the members of a union of several sorts, in the order of its {@see \PhpstanContracts\Smt\UnionSort}
      * @param list<StringFact> $facts what the accessory types of a string state about its bytes
@@ -35,6 +36,7 @@ final readonly class VarSpec
         public array $facts = [],
         public string|bool|null $constant = null,
         public ?string $goalRefusal = null,
+        public ?VarSpec $key = null,
     ) {
     }
 }
