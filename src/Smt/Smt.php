@@ -690,6 +690,47 @@ final class Smt
     }
 
     /**
+     * `$a === $b` on two maps of the same sort whose values compare by structure: the same count, and at every
+     * position the same key, with the same value under it. Order counts, as in PHP. Both maps must be atoms.
+     */
+    public static function mapIdentical(Term $left, Term $right): Term
+    {
+        self::assertSameSort($left, $right);
+        $position = self::symbol('k!0', Sort::int());
+        $key = self::mapKeyAt($left, $position);
+        $leftValue = self::mapValue($left, $key);
+        $rightValue = self::mapValue($right, $key);
+        return self::all(
+            self::eq(self::mapLength($left), self::mapLength($right)),
+            self::forall(
+                'k!0',
+                self::implies(
+                    self::hasKey($left, $position),
+                    self::all(self::eq($key, self::mapKeyAt($right, $position)), self::eq($leftValue, $rightValue)),
+                ),
+                [$key],
+            ),
+        );
+    }
+
+    /**
+     * `$map === [k0 => v0, k1 => v1]` where the right side is a literal of distinct keys: the count, then the key
+     * at each position and its value, with no quantifier. `$map` must be an atom.
+     *
+     * @param list<Term> $keys
+     * @param list<Term> $values
+     */
+    public static function mapIdenticalToLiteral(Term $map, array $keys, array $values): Term
+    {
+        $terms = [self::eq(self::mapLength($map), self::int(count($keys)))];
+        foreach ($keys as $position => $key) {
+            $terms[] = self::eq(self::mapKeyAt($map, self::int($position)), $key);
+            $terms[] = self::eq(self::mapValue($map, $key), $values[$position]);
+        }
+        return self::all(...$terms);
+    }
+
+    /**
      * `(forall ((k!0 Int)) (! body :pattern (...)))`.
      *
      * @param list<Term> $patterns

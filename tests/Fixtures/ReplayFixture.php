@@ -895,6 +895,35 @@ final class ReplayFixture
         return $counts;
     }
 
+    /**
+     * @param array<string, int<0, 100>> $rates
+     * @return array<string, int<0, 100>>
+     */
+    #[Ensures('$result !== $rates')]
+    public static function aMapReturnedUnchangedClaimedDifferent(array $rates): array
+    {
+        return $rates;
+    }
+
+    /**
+     * @param array<string, int<0, 100>> $rates
+     */
+    #[Ensures('$result === false')]
+    public static function aMapThatIsTheLiteral(array $rates): bool
+    {
+        return $rates === ['kg' => 100];
+    }
+
+    /**
+     * @param array<string, int<0, 100>> $rates
+     * @param array<string, int<0, 100>> $other
+     */
+    #[Ensures('$result === false')]
+    public static function twoMapsThatAreIdentical(array $rates, array $other): bool
+    {
+        return $rates === $other;
+    }
+
     private static function inKilograms(ReplayKg|ReplayLb $mass): float
     {
         if ($mass instanceof ReplayKg) {

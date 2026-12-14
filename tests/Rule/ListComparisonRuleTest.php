@@ -86,7 +86,7 @@ final class ListComparisonRuleTest extends RuleFixtureTestCase
                 'comparesListsOfObjects' => ['contracts.unsupported: Lists of objects cannot be compared with ===: objects are compared by identity; compare the fields of the elements.'],
                 'comparesListsOfShapes' => ['contracts.unsupported: Array shapes compared with === also compare the order of their keys and any extra keys'],
                 'comparesShapes' => ['contracts.unsupported: Array shapes compared with === also compare the order of their keys and any extra keys, which the type array{...} does not fix; compare the elements instead, such as $a[\'net\'] === $b[\'net\'].'],
-                'comparesListsLoosely' => ['contracts.unsupported: Arrays compared with == are compared loosely, with type juggling on every element ([1] == [true], [\'1e1\'] == [\'10\']); use === on lists, or compare the elements.'],
+                'comparesListsLoosely' => ['contracts.unsupported: Arrays compared with == are compared loosely, with type juggling on every element ([1] == [true], [\'1e1\'] == [\'10\']); use === on lists and maps, or compare the elements.'],
                 'comparesListsWithNotEqual' => ['contracts.unsupported: Arrays compared with == are compared loosely'],
                 'comparesListsWithTheDiamond' => ['contracts.unsupported: Arrays compared with == are compared loosely'],
                 'ordersLists' => ['contracts.unsupported: Arrays cannot be ordered with <=: PHP compares them by count, then key by key, which is not modelled. Compare count($list) or the elements.'],

@@ -262,7 +262,7 @@ Everything in the table in [the contract language](#the-contract-language) works
 | `$shape->net` | `An array shape is read with ['net'], not ->net.` |
 | `$string[0]` | `Reading [...] is only supported on lists and array shapes, not on a string; string offsets are not supported, use str_starts_with() or strlen().` |
 | `[][0]` | `This list is always empty, so reading from it always reads a missing key; append to the list before reading it, or check count() first.` |
-| `$a == $b`, `!=`, `<>` with an array operand | `Arrays compared with == are compared loosely, with type juggling on every element ([1] == [true], ['1e1'] == ['10']); use === on lists, or compare the elements.` |
+| `$a == $b`, `!=`, `<>` with an array operand | `Arrays compared with == are compared loosely, with type juggling on every element ([1] == [true], ['1e1'] == ['10']); use === on lists and maps, or compare the elements.` |
 | `$a === $b` on two shapes, or on lists of shapes | `Array shapes compared with === also compare the order of their keys and any extra keys, which the type array{...} does not fix; compare the elements instead, such as $a['net'] === $b['net'].` |
 | `$a === $b` on lists of floats | `Lists of floats cannot be compared with ===: PHP first checks whether both are the same array in memory, so [NAN] === [NAN] is false while $a === $a is true for $a = [NAN]. Compare count() and the elements instead, such as count($a) === count($b) && $a[0] === $b[0].` |
 | `$a === $b` on lists of data classes | `Lists of objects cannot be compared with ===: objects are compared by identity; compare the fields of the elements.` |

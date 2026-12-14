@@ -1442,6 +1442,62 @@ final class SemanticsTest extends TestCase
     }
 
     /**
+     * `$a === $b` on maps, through `Smt::mapIdentical()` (two maps) and `Smt::mapIdenticalToLiteral()` (a map and a
+     * literal), against PHP's `===` on the arrays built by the same writes: the keys must come in the same order, an
+     * overwrite keeps the position of its key, and a different value or key makes the arrays differ.
+     */
+    public function testMapIdentityMatchesPhpArrays(): void
+    {
+        mt_srand(37);
+        foreach (['string' => [Sort::string(), ['a', 'b', '1', '01', '']], 'int' => [Sort::int(), [0, 1, -1, PHP_INT_MAX]]] as $name => [$keySort, $pool]) {
+            $mapSort = Sort::map($keySort, Sort::int());
+            $encoding = new Encoding();
+            $encoding->registerSort($mapSort);
+            $declarations = [...(new ScriptRenderer())->declarations($encoding), sprintf('(declare-const base %s)', $mapSort->smt)];
+            $base = Smt::symbol('base', $mapSort);
+            $definitions = [];
+            $arrays = [];
+            for ($run = 0; $run < 45; ++$run) {
+                $php = [];
+                $current = sprintf('%s_%d_0', $name, $run);
+                $definitions[] = sprintf('(define-fun %s () %s %s)', $current, $mapSort->smt, Smt::emptyMapOf($mapSort, $base)->smt);
+                $steps = $run === 0 ? 0 : mt_rand(1, 5);
+                for ($step = 1; $step <= $steps; ++$step) {
+                    $key = $pool[mt_rand(0, count($pool) - 1)];
+                    $value = mt_rand(0, 1);
+                    $php[$key] = $value;
+                    $next = sprintf('%s_%d_%d', $name, $run, $step);
+                    $definitions[] = sprintf('(define-fun %s () %s %s)', $next, $mapSort->smt, Smt::mapPut(Smt::symbol($current, $mapSort), $this->keyTerm($keySort, $key), Smt::int($value))->smt);
+                    $current = $next;
+                }
+                $arrays[] = [Smt::symbol($current, $mapSort), $php];
+            }
+            $claims = [];
+            $identical = 0;
+            foreach ($arrays as [$left, $leftPhp]) {
+                foreach ($arrays as [$right, $rightPhp]) {
+                    $expected = $leftPhp === $rightPhp;
+                    $identical += $expected ? 1 : 0;
+                    $claims[] = Smt::eq(Smt::mapIdentical($left, $right), Smt::bool($expected))->smt;
+                    $keys = array_map(fn (int|string $key): Term => $this->keyTerm($keySort, $key), array_keys($rightPhp));
+                    $values = array_map(static fn (int $value): Term => Smt::int($value), array_values($rightPhp));
+                    $claims[] = Smt::eq(Smt::mapIdenticalToLiteral($left, $keys, $values), Smt::bool($expected))->smt;
+                }
+            }
+            $failed = [];
+            foreach ($this->z3->holds($claims, $declarations, $definitions) as $position => $holds) {
+                if (!$holds) {
+                    $failed[] = $claims[$position];
+                }
+            }
+            self::assertSame([], array_slice($failed, 0, 3), sprintf('%d of %d claims about === on maps with %s keys differ from PHP.', count($failed), count($claims), $name));
+            self::assertGreaterThan(3000, count($claims));
+            self::assertGreaterThan(30, $identical, 'The corpus must hold many identical pairs.');
+            self::assertLessThan(count($arrays) ** 2 / 2, $identical, 'The corpus must hold many different pairs.');
+        }
+    }
+
+    /**
      * What PHP says about the array `$php`, as claims about the map term: count, the keys in order, and for every
      * key of the pool whether it is there and its value, and the search of values.
      *

@@ -915,11 +915,7 @@ final class ExpressionTranslator
     {
         $isMap = static fn (Sort $sort): bool => ($sort->isNullable() ? $sort->inner : $sort)?->isMap() === true;
         if ($isMap($left->sort) || $isMap($right->sort)) {
-            throw $this->reject($expr, sprintf(
-                '%s === %s is not supported yet: arrays with keys are not compared as a whole. Compare count() and the values you need, such as count($a) === count($b) && $a[\'kg\'] === $b[\'kg\'].',
-                $left->sort->describe(),
-                $right->sort->describe(),
-            ));
+            return $this->identicalMaps($expr, $left, $right);
         }
         $isShape = static fn (Sort $sort): bool => ($sort->isNullable() ? $sort->inner : $sort)?->isShape() === true;
         if ($isShape($left->sort) || $isShape($right->sort)) {
@@ -975,6 +971,87 @@ final class ExpressionTranslator
     }
 
     /**
+     * `===` where an operand is an `array<K, V>`: the same keys in the same order, with an identical value under each,
+     * against another map of the same type, a literal such as `[\'kg\' => 1000]`, or `[]`. Like for lists, it is exact
+     * only for values that compare by value.
+     */
+    private function identicalMaps(Expr $expr, Term $left, Term $right): Term
+    {
+        $describe = static fn (): string => sprintf('%s === %s', $left->sort->describe(), $right->sort->describe());
+        if ($left->sort->isNullable() || $right->sort->isNullable()) {
+            throw $this->reject($expr, sprintf(
+                'An array that may be null (%s) is not compared with === yet: check it with `!== null` first, then compare the arrays.',
+                $describe(),
+            ));
+        }
+        $mapIsLeft = $left->sort->isMap();
+        $map = $mapIsLeft ? $left : $right;
+        $other = $mapIsLeft ? $right : $left;
+        $element = $map->sort->element ?? throw new LogicException('A map sort has a value sort.');
+        $refusal = $this->mapValueRefusal($element);
+        if ($other->sort->isEmptyList()) {
+            // Every empty array is identical to `[]`, whatever its values would be.
+            return Smt::eq(Smt::mapLength($map), Smt::int(0));
+        }
+        if ($other->sort->isList()) {
+            throw $this->reject($expr, sprintf('%s is not supported: a list and an array with keys are identical only when both are empty. Compare a list with a list, or compare count() and the values you need.', $describe()));
+        }
+        if ($other->sort->isShape()) {
+            $order = $this->encoding->closedOrder($other);
+            if ($order === null) {
+                throw $this->reject($expr, $this->shapeIdentityRefusal());
+            }
+            if ($map->sort->key?->isString() !== true) {
+                throw $this->reject($expr, sprintf('%s is always false in PHP: the keys of one are strings and the keys of the other are ints.', $describe()));
+            }
+            $keys = [];
+            $values = [];
+            foreach ($order as $key) {
+                $field = Smt::shapeField($other, $key);
+                if (!$this->canCoerceValue($field, $element)) {
+                    throw $this->reject($expr, sprintf('Arrays of different value types (%s) are not compared with ===: convert the values first, or compare count() and the values you need.', $describe()));
+                }
+                $keys[] = Smt::stringLiteral($key);
+                $values[] = $this->coerce($expr, $field, $element);
+            }
+            if ($refusal !== null) {
+                throw $this->reject($expr, $refusal);
+            }
+            return Smt::mapIdenticalToLiteral($this->encoding->define('map', $map), $keys, $values);
+        }
+        if (!$other->sort->isMap() || !$map->sort->equals($other->sort)) {
+            throw $this->reject($expr, sprintf('Arrays of different types (%s) are not compared with ===: convert them to one type, or compare count() and the values you need.', $describe()));
+        }
+        if ($refusal !== null) {
+            throw $this->reject($expr, $refusal);
+        }
+
+        return Smt::mapIdentical($this->encoding->define('map', $left), $this->encoding->define('map', $right));
+    }
+
+    /**
+     * Why `===` on arrays cannot compare values of this type, or null when it can.
+     */
+    private function mapValueRefusal(Sort $element): ?string
+    {
+        $plain = $element->isNullable() && $element->inner !== null ? $element->inner : $element;
+        $sorts = $plain->isUnion() ? array_map(static fn (UnionMember $member): Sort => $member->sort, $plain->union->members ?? []) : [$plain];
+        foreach ($sorts as $sort) {
+            if ($sort->isFloat()) {
+                return 'Arrays of floats cannot be compared with ===: PHP first checks whether both are the same array in memory, so [\'k\' => NAN] === [\'k\' => NAN] is false while $a === $a is true for $a = [\'k\' => NAN]. Compare count() and the values you need, such as count($a) === count($b) && $a[\'kg\'] === $b[\'kg\'].';
+            }
+            if ($sort->isShape()) {
+                return $this->shapeIdentityRefusal();
+            }
+            if ($sort->kind === SortKind::Record) {
+                return 'Arrays of objects cannot be compared with ===: objects are compared by identity; compare the fields of the values.';
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * PHP `==`, allowed only where it behaves like `===` or like numeric comparison.
      */
     private function looseEquals(Expr $expr, Term $left, Term $right): Term
@@ -988,7 +1065,7 @@ final class ExpressionTranslator
             }
         }
         if ($left->sort->isArrayLike() || $right->sort->isArrayLike()) {
-            throw $this->reject($expr, 'Arrays compared with == are compared loosely, with type juggling on every element ([1] == [true], [\'1e1\'] == [\'10\']); use === on lists, or compare the elements.');
+            throw $this->reject($expr, 'Arrays compared with == are compared loosely, with type juggling on every element ([1] == [true], [\'1e1\'] == [\'10\']); use === on lists and maps, or compare the elements.');
         }
         if ($left->sort->isNull() || $right->sort->isNull()) {
             throw $this->reject($expr, 'Comparing with null using == is true for 0, "" and false; use === null.');
