@@ -296,11 +296,66 @@ final class SemanticsTest extends TestCase
     }
 
     /**
+     * The key PHP stores for a key: an int for the strings that are the decimal form of an int.
+     */
+    private static function phpKey(int|string $key): int|string
+    {
+        return array_key_first([$key => 1]);
+    }
+
+    /**
      * @param array<array-key, int> $array
      */
     private static function isAnIntKey(array $array): bool
     {
         return is_int(array_key_first($array));
+    }
+
+    /**
+     * A map reads a PHP key as a string: an int `n` is `php_int_to_string(n)`, a string is itself. That is
+     * a bijection between PHP keys and strings exactly when two keys are the same PHP key iff their model
+     * strings are equal, and an int key never has a model string that a string key could also have. PHP
+     * decides the left side of both with `array_key_first([$key => 1])`.
+     */
+    public function testTheModelStringOfAPhpKeyIsOneToOneLikePhp(): void
+    {
+        $ints = [0, 1, -1, 9, 10, -10, 42, 100, 255, -255, 1000000, 4611686018427387904, PHP_INT_MAX - 1, PHP_INT_MAX, PHP_INT_MIN + 1, PHP_INT_MIN];
+        $strings = [...self::stringCorpus(), '9223372036854775807', '9223372036854775808', '-9223372036854775808', '-9223372036854775809', '-0', '01', '+1', ' 1', '1 ', '0', '', '-', '00', "1\0", '1.0', '1e3', '99999999999999999999', '10', '-10', '42', '255', '-255', '1000000'];
+
+        // An int key is a string that PHP would turn back into the same int key.
+        $terms = [];
+        $expected = [];
+        foreach ($ints as $int) {
+            $terms[] = Smt::isIntLike(Smt::call('php_int_to_string', Sort::string(), Smt::int($int)))->smt;
+            $expected[] = self::phpKey((string) $int) === $int ? 'true' : 'false';
+        }
+        $this->assertSameResults($terms, $expected, array_map(Z3Evaluator::integer(...), $this->z3->evaluate($terms)));
+        self::assertSame(array_fill(0, count($ints), 'true'), $expected);
+
+        // An int key and a string key are the same PHP key iff their model strings are equal.
+        $terms = [];
+        $expected = [];
+        foreach ($ints as $int) {
+            foreach ($strings as $string) {
+                $terms[] = Smt::eq(Smt::call('php_int_to_string', Sort::string(), Smt::int($int)), Smt::stringLiteral($string))->smt;
+                $expected[] = self::phpKey($int) === self::phpKey($string) ? 'true' : 'false';
+            }
+        }
+        $this->assertSameResults($terms, $expected, array_map(Z3Evaluator::integer(...), $this->z3->evaluate($terms)));
+        self::assertContains('true', $expected, 'the corpus holds string keys that PHP turns into the int keys');
+
+        // The model string of a string key that PHP turns into an int is the decimal form of that int.
+        $terms = [];
+        $expected = [];
+        foreach ($strings as $string) {
+            $key = self::phpKey($string);
+            if (is_int($key)) {
+                $terms[] = Smt::call('php_int_to_string', Sort::string(), Smt::int($key))->smt;
+                $expected[] = Smt::stringLiteral($string)->smt;
+            }
+        }
+        $this->assertSameResults($terms, $expected, array_map(static fn (string|array $value): string => is_string($value) ? $value : '?', $this->z3->evaluate($terms)));
+        self::assertNotSame([], $terms);
     }
 
     public function testNumericStringsAreWhatIsNumericAcceptsLikePhp(): void

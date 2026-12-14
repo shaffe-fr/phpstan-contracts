@@ -124,9 +124,9 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
         }
 
         self::assertDoesNotMatchRegularExpression(
-            '/a list of \d+ elements starting with/',
+            '/(a list of \d+ elements|an array of \d+ entries) starting with/',
             $diagnostic->message,
-            'The counterexample is not replayable: it holds a list too long to print, and the bounded re-run did not shorten it. ' . $label,
+            'The counterexample is not replayable: it holds a list or a map too long to print, and the bounded re-run did not shorten it. ' . $label,
         );
         if ($diagnostic->identifier === 'contracts.returnType') {
             $this->replayReturnType($method, $diagnostic, $label);
@@ -185,7 +185,7 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
         $actual = $method->invoke($object, ...$arguments);
 
         self::assertTrue(
-            $this->same($this->decode($shownResult, $this->typeName($method->getReturnType()), $label), $actual),
+            $this->same($this->decode($shownResult, $this->typeName($method->getReturnType()), $label), $actual, $this->returnsOrderedMap($method)),
             sprintf("PHP returns %s, the message says %s.\n%s", var_export($actual, true), $shownResult, $label),
         );
 
@@ -193,6 +193,32 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
             PhpContract::evaluate($contract, $method, $object, $arguments, $actual),
             'The contract holds in PHP for the reported inputs, so the counterexample is not one. ' . $label,
         );
+    }
+
+    public function testKeyedLiteralsAreReadBackWithTheirKeysAndTheirOrder(): void
+    {
+        $position = 0;
+        $literal = "[5 => 'a', -1 => 'b', 'kg' => 1.0, '01' => 2, 7 => 3]";
+        $value = $this->parseValue($literal, $position, 'literal');
+
+        self::assertSame([5 => 'a', -1 => 'b', 'kg' => 1.0, '01' => 2, 7 => 3], $value);
+        self::assertSame([5, -1, 'kg', '01', 7], array_keys($value));
+        self::assertSame([1 => 1], $this->decode('[1 => 1]', 'array', 'int key'));
+        self::assertSame([1.0], $this->decode('[1.0]', 'array', 'float member'));
+        self::assertNotSame([1], $this->decode('[1.0]', 'array', 'float member'));
+    }
+
+    public function testTheOrderOfAMapIsPartOfItsValueButTheOrderOfAShapeIsNot(): void
+    {
+        $expected = ['kg' => 1.0, 'g' => 0.001];
+        $reordered = ['g' => 0.001, 'kg' => 1.0];
+
+        self::assertTrue($this->same($expected, $expected, true));
+        self::assertFalse($this->same($expected, $reordered, true));
+        self::assertTrue($this->same($expected, $reordered, false), 'a shape is built in the order of its literal');
+        self::assertFalse($this->same([1 => 'a'], ['1' => 'a', 2 => 'b'], true));
+        self::assertFalse($this->same([1 => 1], [1 => 1.0], true), '1 and 1.0 are different values');
+        self::assertTrue($this->same(['k' => NAN], ['k' => NAN], true), 'the replay compares NAN as the printed value, not as PHP ===');
     }
 
     /**
@@ -230,7 +256,7 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
         $actual = $method->invoke($object, ...$arguments);
 
         self::assertTrue(
-            $this->same($this->decode($shownResult, $this->typeName($method->getReturnType()), $label), $actual),
+            $this->same($this->decode($shownResult, $this->typeName($method->getReturnType()), $label), $actual, $this->returnsOrderedMap($method)),
             sprintf("PHP returns %s, the message says %s.\n%s", var_export($actual, true), $shownResult, $label),
         );
         self::assertFalse($this->isOfType($actual, $type, $label), sprintf('The value %s is of the declared type %s in PHP. %s', var_export($actual, true), $type, $label));
@@ -360,7 +386,7 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
         $actual = $method->invoke($object, ...$arguments);
 
         self::assertTrue(
-            $this->same($this->decode($shownResult, $this->typeName($method->getReturnType()), $label), $actual),
+            $this->same($this->decode($shownResult, $this->typeName($method->getReturnType()), $label), $actual, $this->returnsOrderedMap($method)),
             sprintf("PHP returns %s, the message says %s.\n%s", var_export($actual, true), $shownResult, $label),
         );
         self::assertTrue(
@@ -610,11 +636,21 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
         return (new ReflectionEnum($class))->getCase($case)->getValue();
     }
 
-    private function same(mixed $expected, mixed $actual): bool
+    /**
+     * Whether the method is declared to return an `array<string, V>` or an `array<int, V>`: the order of its
+     * keys is part of the value (`===` compares it), unlike the order of an array shape, which is the
+     * order the type was written in.
+     */
+    private function returnsOrderedMap(ReflectionMethod $method): bool
+    {
+        return preg_match('/@return\s+(?:non-empty-)?array<\s*(?:string|int)\s*,/', (string) $method->getDocComment()) === 1;
+    }
+
+    private function same(mixed $expected, mixed $actual, bool $ordered = false): bool
     {
         // A shape is printed in the order of its declared type and built in the order of the literal.
         if (is_array($expected) && is_array($actual)) {
-            if (!array_is_list($expected) || !array_is_list($actual)) {
+            if (!$ordered && (!array_is_list($expected) || !array_is_list($actual))) {
                 ksort($expected);
                 ksort($actual);
             }
@@ -622,7 +658,7 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
                 return false;
             }
             foreach ($expected as $key => $value) {
-                if (!$this->same($value, $actual[$key])) {
+                if (!$this->same($value, $actual[$key], $ordered)) {
                     return false;
                 }
             }

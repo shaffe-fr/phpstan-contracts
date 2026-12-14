@@ -16,6 +16,9 @@ final class ValueFormatter
     /** What the long form of a list holds between its length and its first elements, which is not a PHP literal. */
     public const LONG_LIST = ' elements starting with [';
 
+    /** What the long form of a map holds between its count and its first entries, which is not a PHP literal either. */
+    public const LONG_MAP = ' entries starting with [';
+
     /**
      * @param string|list<mixed>|null $raw
      * @param string $term the SMT term whose value `$raw` is, which names the probes of the lists inside it
@@ -40,6 +43,7 @@ final class ValueFormatter
             SortKind::Record => $this->record($sort, $raw, $term, $probes),
             SortKind::Shape => $this->shape($sort, $raw, $term, $probes),
             SortKind::List => $this->list($sort, $raw, $term, $probes),
+            SortKind::Map => $this->map($sort, $raw, $term, $probes),
             SortKind::Union => $this->union($sort, $raw, $term, $probes),
             SortKind::EmptyList => '[]',
             SortKind::Null => 'null',
@@ -235,6 +239,63 @@ final class ValueFormatter
     }
 
     /**
+     * `['kg' => 1.0, 'g' => 0.001]`, the entries in insertion order, which is part of the value: `===` compares
+     * it. A string key that PHP turns into an int (`'1'`) is printed as that int, as `var_export` shows it. A map
+     * with more entries than are probed prints `an array of 28224 entries starting with ['a' => 1]`, which is
+     * not a PHP literal.
+     *
+     * @param string|list<mixed> $raw
+     * @param array<string, string|list<mixed>> $probes
+     */
+    private function map(Sort $sort, string|array $raw, string $term, array $probes): string
+    {
+        $value = $sort->element;
+        $keySort = $sort->key;
+        if (!is_array($raw) || $value === null || $keySort === null) {
+            return $sort->describe();
+        }
+
+        $count = $this->integer(is_array($raw[1] ?? null) || is_string($raw[1] ?? null) ? $raw[1] : '?');
+        if ($term === '' || preg_match('/^-?\d+$/', $count) !== 1) {
+            return $count === '0' ? '[]' : $sort->describe();
+        }
+
+        $shown = [];
+        $entries = min((int) $count, ProbePlanner::MAX_ELEMENTS);
+        for ($index = 0; $index < $entries; ++$index) {
+            $keyTerm = ProbePlanner::mapKey($term, $sort, $index);
+            $valueTerm = ProbePlanner::mapValue($term, $sort, $keyTerm);
+            $shown[] = $this->key($keySort, $probes[$keyTerm] ?? null) . ' => ' . $this->format($value, $probes[$valueTerm] ?? null, $valueTerm, $probes);
+        }
+
+        if ((int) $count > ProbePlanner::MAX_ELEMENTS) {
+            return sprintf('an array of %s%s%s]', $count, self::LONG_MAP, implode(', ', $shown));
+        }
+
+        return '[' . implode(', ', $shown) . ']';
+    }
+
+    /**
+     * @param string|list<mixed>|null $raw
+     */
+    private function key(Sort $sort, string|array|null $raw): string
+    {
+        if ($raw === null) {
+            return 'any';
+        }
+        if (is_array($raw)) {
+            $raw = $this->resolveLets($raw);
+        }
+        if (!$sort->isString()) {
+            return $this->integer($raw);
+        }
+
+        $bytes = $this->bytes(is_string($raw) ? $raw : '');
+
+        return (string) (int) $bytes === $bytes ? $bytes : $this->quote($bytes);
+    }
+
+    /**
      * @param string|list<mixed> $raw
      */
     private function float(string|array $raw): string
@@ -285,6 +346,14 @@ final class ValueFormatter
      */
     private function string(string $literal): string
     {
+        return $this->quote($this->bytes($literal));
+    }
+
+    /**
+     * The bytes of a string literal of Z3.
+     */
+    private function bytes(string $literal): string
+    {
         $body = substr($literal, 1, -1);
         $body = str_replace('""', '"', $body);
         $bytes = preg_replace_callback(
@@ -293,7 +362,7 @@ final class ValueFormatter
             $body,
         ) ?? $body;
 
-        return $this->quote($bytes);
+        return $bytes;
     }
 
     /**

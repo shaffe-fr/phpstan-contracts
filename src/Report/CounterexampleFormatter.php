@@ -13,11 +13,11 @@ final class CounterexampleFormatter
     }
 
     /**
-     * Whether a counterexample holds a list too long to print, in the form that is not a PHP literal.
+     * Whether a counterexample holds a list or a map too long to print, in the form that is not a PHP literal.
      */
     public function isTruncated(string $text): bool
     {
-        return str_contains($text, ValueFormatter::LONG_LIST);
+        return str_contains($text, ValueFormatter::LONG_LIST) || str_contains($text, ValueFormatter::LONG_MAP);
     }
 
     /**

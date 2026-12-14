@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace PhpstanContracts\Tests\Solver;
 
+use PhpstanContracts\Report\CounterexampleFormatter;
+use PhpstanContracts\Report\ValueFormatter;
 use PhpstanContracts\Smt\Smt;
 use PhpstanContracts\Smt\Sort;
 use PhpstanContracts\Smt\Term;
@@ -166,4 +168,25 @@ final class MapEncodingSolverTest extends TestCase
         self::assertVerdicts($results, [Verdict::Unsat, Verdict::Sat]);
     }
 
+    public function testACounterexampleOfAMapReadsBackAsAPhpLiteral(): void
+    {
+        $map = Sort::map(Sort::string(), Sort::int());
+        $encoding = new Encoding();
+        $term = $encoding->declareInput('rates', $map);
+        $encoding->assert((new DomainBuilder())->constraint(self::rates(), $term, true));
+        $encoding->registerMap($term, self::rates());
+        $key = $encoding->fresh('k', Sort::string());
+        $encoding->registerKey($key);
+        $encoding->endAssumptions();
+        $encoding->ensures[] = new EnsuresCheck('claim', 1, Smt::implies(
+            Smt::all(Smt::eq(Smt::mapLength($term), Smt::int(1)), Smt::mapHasKey($term, $key)),
+            Smt::compare('<=', Smt::mapValue($term, $key), Smt::int(50)),
+        ));
+        $renderer = new ScriptRenderer();
+        $results = $this->runner->run($renderer->render($encoding), $renderer->checkCount($encoding));
+
+        self::assertSame(Verdict::Sat, $results[1]->verdict);
+        $text = (new CounterexampleFormatter(new ValueFormatter()))->format($encoding, $results[1]->values, false);
+        self::assertMatchesRegularExpression('/^\$rates = \[(\'[^\']*\'|-?\d+) => (5[1-9]|[6-9]\d|100)\]$/', $text);
+    }
 }
