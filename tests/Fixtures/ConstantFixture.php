@@ -137,7 +137,7 @@ final class ConstantFixture extends ConstantBase
     }
 
     #[Pure]
-    public static function arrayConstant(): int
+    public static function listConstant(): int
     {
         $codes = self::CODES;
 

@@ -8,6 +8,8 @@ use PhpstanContracts\Tests\Fixtures\AnnotatedFinal;
 use PhpstanContracts\Tests\Fixtures\ConstantFixture;
 use PhpstanContracts\Tests\Fixtures\ConstantInitializers;
 use PhpstanContracts\Tests\Fixtures\ConstantOutsider;
+use PhpstanContracts\Tests\Fixtures\ConstantTables;
+use PhpstanContracts\Tests\Fixtures\ConstantTablesFolding;
 use PhpstanContracts\Tests\Fixtures\GlobalConstantInitializers;
 use PhpstanContracts\Tests\Fixtures\LateBinding;
 use PhpstanContracts\Tests\Support\RuleFixtureTestCase;
@@ -46,7 +48,7 @@ final class ConstantRuleTest extends RuleFixtureTestCase
 
                 'tryFromBroken' => ['contracts.ensuresViolated: Counterexample: $webId = 1000000 => $result = 99000000'],
 
-                'arrayConstant' => ['contracts.unsupported: Constant PhpstanContracts\Tests\Fixtures\ConstantFixture::CODES has type array'],
+                'listConstant' => [],
                 'parentConstant' => ['contracts.unsupported: parent:: is not supported'],
                 'classNameConstant' => ['contracts.unsupported: (::class)'],
                 'privateConstantOfAnotherClass' => ['contracts.unsupported: ConstantBase::HIDDEN is not accessible here'],
@@ -117,6 +119,75 @@ final class ConstantRuleTest extends RuleFixtureTestCase
                 'readsAGlobalConstantThatPrintsAnInt' => [],
                 'readsAConstantOnlyKnownAtRuntime' => ['contracts.unsupported: The initializer of constant PhpstanContracts\Tests\Fixtures\DEFINED_AT_RUNTIME cannot be checked for a float converted to a string: no file defines it.'],
                 'typesAParameterWithAConstantOnlyKnownAtRuntime' => ['contracts.unsupported: reads the constant PhpstanContracts\Tests\Fixtures\DEFINED_AT_RUNTIME, whose definition cannot be followed (no file defines it), so the proof would not be redone when it changes.'],
+            ],
+        ]);
+    }
+    public function testTables(): void
+    {
+        $this->assertOutcomes([
+            ConstantTables::class => [
+                'factorOfAKnownUnit' => [],
+                'factorOfAnUnknownUnit' => ['contracts.undefinedKey: `self::FACTORS[$unit]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists($unit, self::FACTORS)` or `isset(self::FACTORS[$unit])`, or state the range with #[Requires]. Counterexample: $unit = \'oz\'.'],
+                'factorOfAnyString' => ['contracts.undefinedKey: `self::FACTORS[$unit]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists($unit, self::FACTORS)` or `isset(self::FACTORS[$unit])`, or state the range with #[Requires]. Counterexample: $unit = \'k\'.'],
+                'factorOfALiteralKey' => [],
+                'factorOfAMissingLiteralKey' => ['contracts.unsupported: array{kg: float, g: float, lb: float} has no key \'oz\'; its keys are \'g\', \'kg\' and \'lb\'.'],
+                'factorWithADefault' => [],
+                'factorWithADefaultBroken' => ['contracts.ensuresViolated: Postcondition #[Ensures(\'$result >= 2.0\')] can be violated. Counterexample: $unit = \'k\' => $result = 1.0 (return at line 120).'],
+                'factorAfterIsset' => [],
+                'factorAfterArrayKeyExists' => [],
+                'countsTheTable' => [],
+                'countsTheTableBroken' => ['contracts.ensuresViolated: Postcondition #[Ensures(\'$result === 3\')] can be violated. Counterexample: no parameters => $result = 4 (return at line 152).'],
+                'knowsTheUnits' => [],
+                'searchesTheValues' => [],
+                'returnsTheTableAsAMap' => [],
+                'daysOfAMonth' => [],
+                'daysOfAMonthOutsideTheTable' => ['contracts.undefinedKey: `self::DAYS[$month]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists($month, self::DAYS)` or `isset(self::DAYS[$month])`, or state the range with #[Requires]. Counterexample: $month = 4.'],
+                'codeAt' => [],
+                'codeAtOutsideTheList' => ['contracts.undefinedKey: `self::CODES[$index]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `$index >= 0 && $index < count(self::CODES)` or `isset(self::CODES[$index])`, or state the range with #[Requires]. Counterexample: $index = 3.'],
+                'countsTheEmptyTable' => [],
+                'readsANullableValue' => [],
+                'readsANullValue' => [],
+                'readsABoolTable' => [],
+                'readsAnEnumCase' => [],
+                'readsAValueOfACurrentConstant' => [],
+                'readsAKeyBuiltFromAnEnumValue' => [],
+                'readsAnArrayWithMixedKeys' => ['contracts.unsupported: An array literal with both int and string keys is not supported: declare array<string, V> or array<int, V>, and use keys of one type.'],
+                'readsANestedArray' => ['contracts.unsupported: An element of PhpstanContracts\\Tests\\Fixtures\\ConstantTables::NESTED is an array: only a table of ints, floats, strings, bools, null or enum cases is supported, not a table of arrays.'],
+                'readsADeprecatedValue' => ['contracts.unsupported: Constant PhpstanContracts\\Tests\\Fixtures\\DeprecatedTableMembers::OLD is deprecated: reading it triggers a deprecation notice, which runs the error handler.'],
+                'readsADeprecatedCaseValue' => ['contracts.unsupported: Enum case PhpstanContracts\\Tests\\Fixtures\\TableMode::Legacy is deprecated: reading it triggers a deprecation notice, which runs the error handler.'],
+                'readsAValueThatPrintsAFloat' => ['contracts.unsupported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTables converts a float to a string, whose digits depend on the precision ini setting, which is not modelled.'],
+                'readsAFloatKey' => ['contracts.unsupported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTables converts a float to an int implicitly, which runs the error handler unless the float holds an integer in the range of int.'],
+                'readsAWholeFloatKey' => ['contracts.unsupported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTables converts a float to an int implicitly, which runs the error handler unless the float holds an integer in the range of int.'],
+                'readsAGlobalConstantThatPrintsAFloat' => ['contracts.unsupported: The initializer of constant PhpstanContracts\\Tests\\Fixtures\\PRINTED converts a float to a string, whose digits depend on the precision ini setting, which is not modelled.'],
+                'readsAGlobalConstant' => [],
+                'readsAConstantOnlyKnownAtRuntime' => ['contracts.unsupported: The initializer of constant PhpstanContracts\\Tests\\Fixtures\\DEFINED_AT_RUNTIME cannot be checked for a float converted to a string: no file defines it.'],
+                'readsAnotherClassPrivateTable' => ['contracts.unsupported: Constant PhpstanContracts\\Tests\\Fixtures\\DeprecatedTableMembers::HIDDEN is not accessible here.'],
+                'readsAnOwnTable' => [],
+            ],
+        ]);
+    }
+
+    public function testTableFolding(): void
+    {
+        $this->assertOutcomes([
+            ConstantTablesFolding::class => [
+                'negativeThenAutomatic' => ['contracts.unsupported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding mixes items with a key and items without one: PHP 8.3 numbers an automatic key after a negative key differently from PHPStan. Write every key, or none.'],
+                'negativeThenAutomaticCount' => ['contracts.unsupported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding mixes items with a key and items without one: PHP 8.3 numbers an automatic key after a negative key differently from PHPStan. Write every key, or none.'],
+                'negativeThenSpread' => ['contracts.unsupported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding mixes items with a key and a spread of int keys, which numbers them like items without a key, and PHPStan does not number them as PHP does after a negative key or a key near PHP_INT_MAX. Write every key instead of the spread.'],
+                'negativeThenSpreadConstant' => ['contracts.unsupported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding mixes items with a key and a spread of int keys, which numbers them like items without a key, and PHPStan does not number them as PHP does after a negative key or a key near PHP_INT_MAX. Write every key instead of the spread.'],
+                'negativeThenNestedSpread' => ['contracts.unsupported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding mixes items with a key and a spread of int keys, which numbers them like items without a key, and PHPStan does not number them as PHP does after a negative key or a key near PHP_INT_MAX. Write every key instead of the spread.'],
+                'misfoldedPick' => ['contracts.unsupported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding mixes items with a key and items without one: PHP 8.3 numbers an automatic key after a negative key differently from PHPStan. Write every key, or none.'],
+                'stringSpread' => [],
+                'plusOnTables' => ['contracts.unsupported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding joins arrays with +, which PHPStan folds with the keys in another order than PHP. Write the table in full, or join string-keyed tables with [...self::A, ...self::B], which does not behave like + when a key is in both.'],
+                'overflowingKey' => ['contracts.unsupported: Constant PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding::OVERFLOW does not fold to an array with a known set of keys: PHPStan folds int keys near PHP_INT_MAX in a spread to optional keys. Write the keys out.'],
+                'nullKey' => ['contracts.unsupported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding uses null as an array key, which PHP 8.5 reports as deprecated, running the error handler. Write the key as \'\'.'],
+                'allKeyed' => [],
+                'searchesAnOverflowingTable' => ['contracts.unsupported: Constant PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding::OVERFLOW does not fold to an array with a known set of keys: PHPStan folds int keys near PHP_INT_MAX in a spread to optional keys. Write the keys out.'],
+                'notATable' => ['contracts.unsupported: Constant PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding::OS has type string; only constants holding a single int, float, string, bool or enum case are supported.'],
+                'writesToACopyOfATable' => [],
+                'enumValue' => ['contracts.unsupported: ->value of ConstantTablesFoldingEnum is not supported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding mixes items with a key and items without one: PHP 8.3 numbers an automatic key after a negative key differently from PHPStan. Write every key, or none.'],
+                'enumValueOfConstant' => ['contracts.unsupported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding mixes items with a key and items without one: PHP 8.3 numbers an automatic key after a negative key differently from PHPStan. Write every key, or none.'],
+                'maxThenSpread' => ['contracts.unsupported: An initializer in PhpstanContracts\\Tests\\Fixtures\\ConstantTablesFolding mixes items with a key and a spread of int keys, which numbers them like items without a key, and PHPStan does not number them as PHP does after a negative key or a key near PHP_INT_MAX. Write every key instead of the spread.'],
             ],
         ]);
     }

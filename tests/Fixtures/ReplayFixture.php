@@ -16,6 +16,8 @@ use PhpstanContracts\Attribute\Throws;
  */
 final class ReplayFixture
 {
+    private const array REPLAY_FACTORS = ['kg' => 1000.0, 'g' => 1.0];
+
     /**
      * @param int<0, 100000000> $totalItems
      * @param int<1, 1000> $perPage
@@ -794,6 +796,21 @@ final class ReplayFixture
     public static function anIntKeyedMapReadThatMisses(array $byId, int $id): int
     {
         return $byId[$id];
+    }
+
+    /**
+     * @param 'kg'|'g'|'oz' $unit
+     */
+    #[Ensures('$result > 0.0')]
+    public static function aConstantTableReadThatMisses(string $unit): float
+    {
+        return self::REPLAY_FACTORS[$unit];
+    }
+
+    #[Ensures('$result >= 2.0')]
+    public static function aConstantTableDefaultThatIsTooSmall(string $unit): float
+    {
+        return self::REPLAY_FACTORS[$unit] ?? 1.0;
     }
 
     /**

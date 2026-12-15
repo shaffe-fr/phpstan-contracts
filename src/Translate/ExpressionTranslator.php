@@ -16,6 +16,7 @@ use PhpstanContracts\Smt\UnionMember;
 use PhpstanContracts\Smt\UnionSort;
 use PhpParser\Node;
 use PhpParser\Node\Arg;
+use PhpParser\Node\ArrayItem;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\BinaryOp;
 use PhpParser\Node\Expr\BooleanNot;
@@ -41,6 +42,8 @@ use PhpParser\PrettyPrinter\Standard;
 use PHPStan\Reflection\ClassReflection;
 use PHPStan\Reflection\InitializerExprContext;
 use PHPStan\Reflection\InitializerExprTypeResolver;
+use PHPStan\Type\Constant\ConstantArrayType;
+use PHPStan\Type\Constant\ConstantIntegerType;
 use PHPStan\Type\FloatType;
 use PHPStan\Type\IntegerType;
 use PHPStan\Type\MixedType;
@@ -131,7 +134,7 @@ final class ExpressionTranslator
             $expr instanceof Match_ => $this->match($expr, $env, $pc, $tail),
             $expr instanceof Expr\Throw_ => $this->throwExpression($expr, $env, $pc, $tail),
             $expr instanceof FuncCall => $this->functionCall($expr, $env, $pc),
-            $expr instanceof ClassConstFetch => $this->classConstant($expr),
+            $expr instanceof ClassConstFetch => $this->classConstant($expr, $env, $pc),
             $expr instanceof StaticCall => $this->staticCall($expr, $env, $pc, $tail),
             $expr instanceof Expr\MethodCall => $this->methodCall($expr, $env, $pc, $tail),
             $expr instanceof PropertyFetch => $this->propertyFetch($expr, $env, $pc),
@@ -2175,10 +2178,12 @@ final class ExpressionTranslator
 
 
     /**
-     * An enum case, or a class constant whose value PHPStan folds to one scalar or
-     * one enum case, which is then inlined as a literal.
+     * An enum case, or a class constant whose value PHPStan folds to one scalar, one enum
+     * case or one array of them, which is then inlined as a literal.
+     *
+     * @param array<string, Term> $env
      */
-    private function classConstant(ClassConstFetch $expr): Term
+    private function classConstant(ClassConstFetch $expr, array $env, Term $pc): Term
     {
         if ($expr->class instanceof Name && $expr->name instanceof Identifier && $expr->name->toLowerString() !== 'class') {
             $enum = $this->enums->find($this->classes->resolveStatically($expr->class, $this->lineOf($expr)));
@@ -2194,9 +2199,70 @@ final class ExpressionTranslator
 
         [$type, $label] = $this->constantType($expr);
 
+        $arrays = $type->getConstantArrays();
+        if (count($arrays) === 1) {
+            return $this->arrayLiteral($this->tableLiteral($expr, $arrays[0], $label), $env, $pc);
+        }
+
         return $this->literalOfType($expr, $type, 'Constant ' . $label);
     }
 
+    /**
+     * A constant array as the array literal it was written as: a list when its keys are 0, 1, 2…, otherwise
+     * the keys in the order written. Every value is a scalar or an enum case (literalOfType() refuses the
+     * rest), so the literal goes through the rules of any literal, and a dynamic key on it reads a closed table.
+     */
+    private function tableLiteral(ClassConstFetch $at, ConstantArrayType $array, string $label): Expr\Array_
+    {
+        $isList = $array->isList()->yes();
+        $items = [];
+        foreach ($array->getValueTypes() as $position => $value) {
+            if ($value->getConstantArrays() !== []) {
+                throw $this->reject($at, sprintf('An element of %s is an array: only a table of ints, floats, strings, bools, null or enum cases is supported, not a table of arrays.', $label));
+            }
+            $this->literalOfType($at, $value, sprintf('An element of %s', $label));
+            $key = null;
+            if (!$isList) {
+                $keyType = $array->getKeyTypes()[$position];
+                $key = $keyType instanceof ConstantIntegerType ? new Int_($keyType->getValue()) : new String_((string) $keyType->getValue());
+                $key->setAttributes($at->getAttributes());
+            }
+            $item = new ArrayItem($this->literalNode($at, $value), $key);
+            $item->setAttributes($at->getAttributes());
+            $items[] = $item;
+        }
+
+        $literal = new Expr\Array_($items);
+        $literal->setAttributes($at->getAttributes());
+
+        return $literal;
+    }
+
+    /**
+     * The expression that holds a scalar or an enum case of a constant, for a value that literalOfType() accepted.
+     */
+    private function literalNode(ClassConstFetch $at, Type $type): Expr
+    {
+        $cases = $type->getEnumCases();
+        if (count($cases) === 1 && $type->isObject()->yes()) {
+            $node = new ClassConstFetch(new Name\FullyQualified($cases[0]->getClassName()), new Identifier($cases[0]->getEnumCaseName()));
+        } else {
+            $value = $type->getConstantScalarValues()[0];
+            $node = match (true) {
+                is_int($value) => new Int_($value),
+                is_float($value) => new Float_($value),
+                is_string($value) => new String_($value),
+                default => new ConstFetch(new Name\FullyQualified(match (true) {
+                    $value === null => 'null',
+                    $value => 'true',
+                    default => 'false',
+                })),
+            };
+        }
+        $node->setAttributes($at->getAttributes());
+
+        return $node;
+    }
     /**
      * A single scalar or a single enum case, as a literal.
      */
@@ -2296,6 +2362,17 @@ final class ExpressionTranslator
         ) {
             // `const float RATE = 1;` (also `?float`, `float|string`) holds 1.0.
             $type = $type->toFloat();
+        }
+
+        // What PHPStan folds is not always what PHP builds: see ConstantGuard::tableRefusal().
+        // A scalar constant can read an offset of such an array, so this is not limited to tables.
+        $refusal = $this->enums->guard()->tableRefusal($constant);
+        if ($refusal !== null) {
+            throw $this->reject($expr, $refusal);
+        }
+        $arrays = $type->getConstantArrays();
+        if (count($arrays) === 1 && $arrays[0]->getOptionalKeys() !== []) {
+            throw $this->reject($expr, sprintf('Constant %s does not fold to an array with a known set of keys: PHPStan folds int keys near PHP_INT_MAX in a spread to optional keys. Write the keys out.', $label));
         }
 
         return [$type, $label];

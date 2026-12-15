@@ -95,6 +95,30 @@ final class ConstantGuard
     }
 
     /**
+     * Why the array PHPStan folds a constant to may not be the array PHP builds, so that a table cannot be read from it.
+     *
+     * PHPStan numbers an automatic key after a negative one from 0 where PHP 8.3 numbers it from the key
+     * after it, puts the keys of the right operand of `+` first, and folds an automatic key past
+     * PHP_INT_MAX in a spread to optional keys. The first two are looked for in the
+     * initializer and in the constants it reads; the last one is left to the folded type.
+     */
+    public function tableRefusal(ClassConstantReflection $constant): ?string
+    {
+        $seen = [];
+        return $this->tableConstant($constant, $seen);
+    }
+
+    /**
+     * For the backing value of an enum case, which can read a table as a constant does.
+     */
+    public function backingTableRefusal(Expr $initializer, ClassReflection $context): ?string
+    {
+        $seen = [];
+
+        return $this->tableInitializer($initializer, InitializerExprContext::fromClassReflection($context), $context, 'An initializer in ' . $context->getDisplayName(), $seen);
+    }
+
+    /**
      * For the backing value of an enum case, whose deprecation is checked where the case is read.
      */
     public function initializerRefusal(Expr $initializer, ClassReflection $context): ?string
@@ -175,6 +199,130 @@ final class ConstantGuard
     }
 
     /**
+     * @param array<string, true> $seen
+     */
+    private function tableConstant(ClassConstantReflection $constant, array &$seen): ?string
+    {
+        $owner = $constant->getDeclaringClass();
+        if (self::visited($seen, 'table:' . strtolower(sprintf('%s::%s', $owner->getName(), $constant->getName())), true)) {
+            return null;
+        }
+        return $this->tableInitializer($constant->getValueExpr(), InitializerExprContext::fromClassReflection($owner), $owner, 'An initializer in ' . $owner->getDisplayName(), $seen);
+    }
+
+    /**
+     * @param array<string, true> $seen
+     */
+    private function tableInitializer(Expr $initializer, InitializerExprContext $types, ?ClassReflection $class, string $where, array &$seen): ?string
+    {
+        $nodes = (new NodeFinder())->find(
+            $initializer,
+            static fn (Node $node): bool => $node instanceof Expr\Array_ || $node instanceof BinaryOp\Plus || $node instanceof ClassConstFetch || $node instanceof ConstFetch,
+        );
+        // Every node is visited even after a refusal, as in walk(): the folded types that decide a
+        // refusal read constants of other files, which are recorded by the visits that come later.
+        $first = null;
+        foreach ($nodes as $node) {
+            $refusal = match (true) {
+                $node instanceof Expr\Array_ => $this->mixedKeysRefusal($node, $types, $where),
+                $node instanceof BinaryOp\Plus => !$this->initializers->getType($node->left, $types)->isArray()->no() || !$this->initializers->getType($node->right, $types)->isArray()->no()
+                    ? sprintf('%s joins arrays with +, which PHPStan folds with the keys in another order than PHP. Write the table in full, or join string-keyed tables with [...self::A, ...self::B], which does not behave like + when a key is in both.', $where)
+                    : null,
+                $node instanceof ClassConstFetch => $this->tableClassConstant($node, $class, $seen),
+                $node instanceof ConstFetch => $this->tableGlobalConstant($node, $types, $seen),
+                default => null,
+            };
+            $first ??= $refusal;
+        }
+        return $first;
+    }
+
+    /**
+     * A spread numbers the int keys it brings at the next free key, like an item without a key.
+     */
+    private function mixedKeysRefusal(Expr\Array_ $array, InitializerExprContext $types, string $where): ?string
+    {
+        $keyed = false;
+        $unkeyed = false;
+        $spread = false;
+        foreach ($array->items as $item) {
+            if ($item->unpack) {
+                $spread = $spread || !$this->initializers->getType($item->value, $types)->getIterableKeyType()->isInteger()->no();
+            } elseif ($item->key === null) {
+                $unkeyed = true;
+            } else {
+                $keyed = true;
+            }
+        }
+        if (!$keyed || (!$unkeyed && !$spread)) {
+            return null;
+        }
+        return $unkeyed
+            ? sprintf('%s mixes items with a key and items without one: PHP 8.3 numbers an automatic key after a negative key differently from PHPStan. Write every key, or none.', $where)
+            : sprintf('%s mixes items with a key and a spread of int keys, which numbers them like items without a key, and PHPStan does not number them as PHP does after a negative key or a key near PHP_INT_MAX. Write every key instead of the spread.', $where);
+    }
+
+    /**
+     * @param array<string, true> $seen
+     */
+    private function tableClassConstant(ClassConstFetch $fetch, ?ClassReflection $context, array &$seen): ?string
+    {
+        if (!$fetch->class instanceof Name || !$fetch->name instanceof Identifier || strtolower($fetch->name->toString()) === 'class') {
+            return null;
+        }
+        $class = match (strtolower($fetch->class->toString())) {
+            'self', 'static' => $context,
+            'parent' => $context?->getParentClass(),
+            default => $this->lookups->hasClass($fetch->class->toString()) ? $this->lookups->getClass($fetch->class->toString()) : null,
+        };
+        $name = $fetch->name->toString();
+        if ($class !== null && $class->isEnum() && $class->hasEnumCase($name)) {
+            return $this->tableEnumCase($class, $name, $seen);
+        }
+        // What cannot be resolved is refused or accepted by the other checks.
+        if ($class === null || !$class->hasConstant($name)) {
+            return null;
+        }
+        return $this->tableConstant($class->getConstant($name), $seen);
+    }
+
+    /**
+     * The backing value of a case is read through ->value, so it is a table read like a constant.
+     *
+     * @param array<string, true> $seen
+     */
+    private function tableEnumCase(ClassReflection $enum, string $case, array &$seen): ?string
+    {
+        if (self::visited($seen, 'table:' . strtolower(sprintf('%s::%s', $enum->getName(), $case)), true)) {
+            return null;
+        }
+        $native = $enum->getNativeReflection();
+        $value = $enum->isBackedEnum() && $native instanceof ReflectionEnum ? $native->getCase($case) : null;
+
+        return $value instanceof ReflectionEnumBackedCase
+            ? $this->tableInitializer($value->getValueExpression(), InitializerExprContext::fromClassReflection($enum), $enum, 'An initializer in ' . $enum->getDisplayName(), $seen)
+            : null;
+    }
+
+    /**
+     * @param array<string, true> $seen
+     */
+    private function tableGlobalConstant(ConstFetch $fetch, InitializerExprContext $types, array &$seen): ?string
+    {
+        if (in_array(strtolower($fetch->name->toString()), ['true', 'false', 'null'], true) || !$this->lookups->hasConstant($fetch->name, $types)) {
+            return null;
+        }
+        $constant = $this->lookups->getConstant($fetch->name, $types);
+        if ($constant->isBuiltin()->yes() || self::visited($seen, 'table:global:' . $constant->getName(), true)) {
+            return null;
+        }
+        $initializer = $this->globalInitializer($constant);
+        return is_string($initializer)
+            ? null
+            : $this->tableInitializer($initializer, InitializerExprContext::createEmpty(), null, 'The initializer of constant ' . $constant->getName(), $seen);
+    }
+
+    /**
      * A constant can be reached twice, once where its deprecation matters and once where it does not.
      *
      * @param array<string, true> $seen
@@ -199,7 +347,7 @@ final class ConstantGuard
     {
         $nodes = (new NodeFinder())->find(
             $initializer,
-            static fn (Node $node): bool => $node instanceof Concat || $node instanceof Cast\String_ || self::isOrdering($node) || self::intOperands($node) !== [] || $node instanceof ClassConstFetch || $node instanceof ConstFetch,
+            static fn (Node $node): bool => $node instanceof Concat || $node instanceof Cast\String_ || self::isOrdering($node) || self::intOperands($node) !== [] || self::arrayKeys($node) !== [] || $node instanceof ClassConstFetch || $node instanceof ConstFetch,
         );
 
         // Every node is visited even after a refusal: a conversion check folds the constants
@@ -211,7 +359,7 @@ final class ConstantGuard
                 $node instanceof Concat => $this->floatToString([$node->left, $node->right], $types, $where),
                 $node instanceof Cast\String_ => $this->floatToString([$node->expr], $types, $where),
                 self::isOrdering($node) => $this->floatComparedToString($node, $types, $where),
-                self::intOperands($node) !== [] => $deprecations ? $this->floatToInt(self::intOperands($node), $types, $where) : null,
+                self::intOperands($node) !== [] => $deprecations ? $this->floatToInt(self::intOperands($node), $types, $where) ?? $this->nullKey(self::arrayKeys($node), $types, $where) : null,
                 $node instanceof ClassConstFetch => $this->classConstant($node, $class, $where, $seen, $deprecations),
                 $node instanceof ConstFetch => $this->globalConstant($node, $types, $where, $seen, $deprecations),
                 default => null,
@@ -265,6 +413,33 @@ final class ConstantGuard
             $node instanceof Expr\ArrayDimFetch && $node->dim !== null => [$node->dim],
             default => [],
         };
+    }
+
+    /**
+     * @return list<Expr>
+     */
+    private static function arrayKeys(Node $node): array
+    {
+        return match (true) {
+            $node instanceof ArrayItem && $node->key !== null => [$node->key],
+            $node instanceof Expr\ArrayDimFetch && $node->dim !== null => [$node->dim],
+            default => [],
+        };
+    }
+
+    /**
+     * PHP 8.5 reports `null` as an array key as deprecated, and the key is the empty string.
+     *
+     * @param list<Expr> $keys
+     */
+    private function nullKey(array $keys, InitializerExprContext $types, string $where): ?string
+    {
+        foreach ($keys as $key) {
+            if (!$this->initializers->getType($key, $types)->isNull()->no()) {
+                return sprintf('%s uses null as an array key, which PHP 8.5 reports as deprecated, running the error handler. Write the key as \'\'.', $where);
+            }
+        }
+        return null;
     }
 
     /**

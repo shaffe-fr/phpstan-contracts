@@ -209,7 +209,10 @@ final class StatementTranslator
             throw $this->expressions->reject($at, self::LOCAL_WRITES_ONLY);
         }
 
-        return $this->bind($target->name, $this->valueOf($value, $state, $at), $state, $at, $this->isBuilt($value, $state));
+        $term = $this->valueOf($value, $state, $at);
+        // A constant array is a new value in every run, never a reference shared with a caller: it can be written to like a literal.
+        $table = $value instanceof Expr\ClassConstFetch && ($term->sort->isShape() || $term->sort->isMap() || $term->sort->isList() || $term->sort->isEmptyList());
+        return $this->bind($target->name, $term, $state, $at, $table || $this->isBuilt($value, $state));
     }
 
     /**

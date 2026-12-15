@@ -61,12 +61,15 @@ final class EnumRegistry
             if (!$class->isBackedEnum()) {
                 continue;
             }
-            // Walked even when a refusal is already known, or when the value cannot be folded:
-            // the walk records the classes and constants that the folding read.
+            // Both checks run even when a refusal is already known, or when the value cannot be folded:
+            // each records the classes and constants that the folding read.
             $initializer = $native->getCase($case->getName());
-            $refusal = $initializer instanceof ReflectionEnumBackedCase
-                ? $this->guard->initializerRefusal($initializer->getValueExpression(), $class)
-                : null;
+            $refusal = null;
+            if ($initializer instanceof ReflectionEnumBackedCase) {
+                $walked = $this->guard->initializerRefusal($initializer->getValueExpression(), $class);
+                $table = $this->guard->backingTableRefusal($initializer->getValueExpression(), $class);
+                $refusal = $walked ?? $table;
+            }
             if ($unmodelled !== null) {
                 continue;
             }
