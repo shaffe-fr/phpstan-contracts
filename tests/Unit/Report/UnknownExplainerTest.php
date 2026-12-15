@@ -94,6 +94,18 @@ final class UnknownExplainerTest extends TestCase
         );
     }
 
+    public function testTheCaseOfTheLongestLengthsIsNamedByItsRange(): void
+    {
+        $encoding = new Encoding();
+        $encoding->noteUnrolledLoop(25, new LoopBound(20, '$lineTotals', null, true));
+        $encoding->noteSplitLength('(List_Int_len l@1)', 20, '$lineTotals');
+
+        self::assertStringContainsString(
+            'The split of the proof by the length of $lineTotals did not decide the length 9, the lengths 10..20, and the lengths outside 0..20.',
+            $this->explainer->explain($encoding, [9, '10..20', 'outside 0..20']),
+        );
+    }
+
     public function testSeveralLoopsAreListedByLineAndAnInnerLoopIsCountedOnce(): void
     {
         $encoding = new Encoding();

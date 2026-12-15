@@ -9,8 +9,8 @@ use PhpstanContracts\Attribute\Requires;
 
 /**
  * A check that Z3 cannot decide at the short timeout of the test, in a method whose list may have
- * 11 lengths: with the case for the lengths outside the bound that is 13 cases, more than a split
- * may have, so the check is not split.
+ * 12 lengths, 0 to 11: with the case for the lengths outside the bound that is 13 cases, more than a
+ * split may have, so the lengths 10 and 11 share one case, which stays undecided.
  */
 final class UnknownBeyondSplitFixture
 {

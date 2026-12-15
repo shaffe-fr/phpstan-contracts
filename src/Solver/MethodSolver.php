@@ -110,9 +110,9 @@ final class MethodSolver
      * `unknown` too, the first answer stays, and `unknown` is never read as a proof.
      *
      * A check that the retry leaves `unknown` is asked once more, once per length of the list that
-     * drives the unrolling, when the loop is bounded by few enough lengths. That is the same question
-     * cut into a partition, so its answer replaces `unknown` too, and the lengths that it could not
-     * decide are kept for the message.
+     * drives the unrolling, the longest lengths of a large bound sharing one case. That is the same
+     * question cut into a partition, so its answer replaces `unknown` too, and the lengths that it
+     * could not decide are kept for the message.
      *
      * The budget of the method is looked at before the retry and the split of each check, and
      * each of them gets no more than what is left.

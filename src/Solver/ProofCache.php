@@ -29,7 +29,7 @@ final class ProofCache
      * length ({@see CaseSplit}), the seeds and the options of the cases ({@see Z3Runner}). What an
      * earlier run left undecided was undecided by the old strategy, and the new one may decide it.
      */
-    public const STRATEGY_VERSION = 1;
+    public const STRATEGY_VERSION = 2;
 
     /** @var array<string, string> */
     private array $identities = [];

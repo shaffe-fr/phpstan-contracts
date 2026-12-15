@@ -10,7 +10,7 @@ namespace PhpstanContracts\Solver;
 final readonly class SplitCase
 {
     public function __construct(
-        /** The length the case fixes, or null for the case of every length outside the bound. */
+        /** The length the case fixes, or null for a case of several lengths: the longest ones of a large bound, or every length outside the bound. */
         public ?int $length,
         /** The `assert` command, to place in the script of the check. */
         public string $assertion,

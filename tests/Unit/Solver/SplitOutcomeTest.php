@@ -49,6 +49,18 @@ final class SplitOutcomeTest extends TestCase
         self::assertSame([1, 'outside 0..2'], $outcome->undecided);
     }
 
+    public function testTheCaseOfTheLongestLengthsLeftUnknownKeepsTheCheckUnknownAndIsNamedByItsLengths(): void
+    {
+        $cases = CaseSplit::cases('LEN', 20) ?? [];
+        $answers = array_fill(0, count($cases), $this->unsat());
+        $answers[10] = new SolverResult(Verdict::Unknown);
+
+        $outcome = SplitOutcome::combine($cases, $answers);
+
+        self::assertSame(Verdict::Unknown, $outcome->result->verdict, 'every length but 10 to 20 is unsat, which proves nothing');
+        self::assertSame(['10..20'], $outcome->undecided);
+    }
+
     public function testNoAnswerAtAllIsUnknownWithEveryCaseListed(): void
     {
         $outcome = SplitOutcome::combine($this->cases(), []);

@@ -61,7 +61,7 @@ final class CostPredictionTest extends TestCase
         self::assertFalse($roomy->capped);
     }
 
-    public function testALoopTooLongForASplitHasNoCases(): void
+    public function testALoopWithMoreLengthsThanASplitHasCasesCountsTheLargestSplit(): void
     {
         $encoding = new Encoding();
         $encoding->needsSolverFallback = true;
@@ -70,8 +70,9 @@ final class CostPredictionTest extends TestCase
 
         $prediction = CostPrediction::of($encoding, 4, 1_000, 0);
 
-        self::assertSame(0, $prediction->cases);
-        self::assertSame(4 * 1_000 + 10_000 + 4 * 1_000, $prediction->worstCaseMs, 'the retry only');
+        self::assertSame(12, $prediction->cases, 'a case per length 0..9, one for 10..20 and one outside');
+        // main: 4 x 1 s + 10 s; each of the 4 checks: the retry (1 s) and ceil(12 cases x 2 seeds / 4) = 6 waves (6 s)
+        self::assertSame(4 * 1_000 + 10_000 + 4 * (1_000 + 6_000), $prediction->worstCaseMs);
     }
 
     public function testThePredictionDoesNotDependOnTheMachine(): void

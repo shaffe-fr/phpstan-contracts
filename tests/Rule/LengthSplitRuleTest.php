@@ -6,6 +6,7 @@ namespace PhpstanContracts\Tests\Rule;
 
 use PhpstanContracts\Tests\Fixtures\SplitProvenFixture;
 use PhpstanContracts\Tests\Fixtures\SplitRefutedFixture;
+use PhpstanContracts\Tests\Fixtures\SplitRefutedLongListFixture;
 use PhpstanContracts\Tests\Support\Diagnostic;
 use PhpstanContracts\Tests\Support\RuleFixtureTestCase;
 use ReflectionMethod;
@@ -33,10 +34,23 @@ final class LengthSplitRuleTest extends RuleFixtureTestCase
 
     public function testACounterexampleFoundByOneCaseIsReportedAndReplaysInPhp(): void
     {
-        $found = $this->outcome(SplitRefutedFixture::class, 'sumIsExact');
+        $this->assertRefutedAndReplayed(SplitRefutedFixture::class);
+    }
+
+    public function testAListWithMoreLengthsThanCasesIsSplitTooAndItsShortCounterexampleIsReported(): void
+    {
+        $this->assertRefutedAndReplayed(SplitRefutedLongListFixture::class);
+    }
+
+    /**
+     * @param class-string $class
+     */
+    private function assertRefutedAndReplayed(string $class): void
+    {
+        $found = $this->outcome($class, 'sumIsExact');
 
         self::assertCount(1, $found);
-        self::assertSame('contracts.ensuresViolated', $found[0]->identifier);
+        self::assertSame('contracts.ensuresViolated', $found[0]->identifier, $found[0]->message);
         self::assertStringStartsWith('Postcondition #[Ensures(\'array_sum($result) === $totalDiscount\')] can be violated. Counterexample: $totalDiscount = ', $found[0]->message);
         self::assertDoesNotMatchRegularExpression('/a list of \d+ elements starting with/', $found[0]->message);
 
@@ -46,7 +60,7 @@ final class LengthSplitRuleTest extends RuleFixtureTestCase
         $shown = array_map(intval(...), array_filter(explode(', ', $parts[3]), static fn (string $item): bool => $item !== ''));
 
         // The reported inputs are what the method is called with, whatever its declared types say.
-        $result = (new ReflectionMethod(SplitRefutedFixture::class, 'sumIsExact'))->invoke(null, (int) $parts[1], $lineTotals);
+        $result = (new ReflectionMethod($class, 'sumIsExact'))->invoke(null, (int) $parts[1], $lineTotals);
         self::assertIsArray($result);
         self::assertSame($shown, $result, 'PHP returns what the message says');
         self::assertNotSame((int) $parts[1], array_sum($result), 'the postcondition is false in PHP for the reported inputs');
@@ -58,7 +72,7 @@ final class LengthSplitRuleTest extends RuleFixtureTestCase
      */
     private function outcome(string $class, string $method): array
     {
-        self::$diagnostics ??= $this->diagnose([SplitProvenFixture::class, SplitRefutedFixture::class]);
+        self::$diagnostics ??= $this->diagnose([SplitProvenFixture::class, SplitRefutedFixture::class, SplitRefutedLongListFixture::class]);
 
         return self::$diagnostics[$class][$method] ?? [];
     }

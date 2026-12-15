@@ -54,12 +54,13 @@ final class UnknownSplitMessageRuleTest extends RuleFixtureTestCase
         self::assertStringNotContainsString('were not tried', $message);
     }
 
-    public function testAProofWithTooManyLengthsIsNotSplitAndSaysNothingOfLengths(): void
+    public function testAProofWithMoreLengthsThanCasesStaysUnknownAndNamesTheCaseOfTheLongestLengths(): void
     {
         $message = $this->postconditionMessage(UnknownBeyondSplitFixture::class);
 
         self::assertStringContainsString('up to 11 iterations', $message);
-        self::assertStringNotContainsString('did not decide', $message, 'a split of 13 cases is not tried');
+        // The lengths 10 and 11 share a case, which a runner never decides in the time limit; the shorter ones vary.
+        self::assertMatchesRegularExpression('/The split of the proof by the length of \$lineTotals did not decide (?:the lengths? [\d, and]+ and )?the lengths 10\.\.11\. Try /', $message);
     }
 
     /**

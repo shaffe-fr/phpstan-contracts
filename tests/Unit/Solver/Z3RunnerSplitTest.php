@@ -93,6 +93,30 @@ final class Z3RunnerSplitTest extends TestCase
         self::assertNull($cache->get($cache->key($this->requireZ3(), $original), 1));
     }
 
+    /**
+     * The partition is what makes the answers of the cases an answer for the check, so it is checked
+     * by Z3 itself on the assertions it is given, for a bound with one case per length and for one
+     * whose longest lengths share a case: no integer is in none of them, and none is in two.
+     */
+    public function testZ3FindsNoLengthOutsideTheCasesAndNoneInTwoOfThem(): void
+    {
+        foreach ([3, 20] as $bound) {
+            $cases = $this->cases($bound);
+            $formulas = array_map(static fn (SplitCase $case): string => substr($case->assertion, strlen('(assert '), -1), $cases);
+            $checks = ['(push)', sprintf('(assert (not (or %s)))', implode(' ', $formulas)), '(echo "@@0")', '(check-sat)', '(pop)'];
+            $count = 1;
+            foreach ($formulas as $first => $one) {
+                foreach (array_slice($formulas, $first + 1) as $other) {
+                    array_push($checks, '(push)', "(assert $one)", "(assert $other)", sprintf('(echo "@@%d")', $count++), '(check-sat)', '(pop)');
+                }
+            }
+
+            $results = $this->runner(1)->run("(declare-const n Int)\n" . implode("\n", $checks) . "\n", $count);
+
+            self::assertSame(array_fill(0, $count, Verdict::Unsat), array_map(static fn ($result): Verdict => $result->verdict, $results), 'bound ' . $bound);
+        }
+    }
+
     public function testAParallelismBelowOneIsRefused(): void
     {
         $this->expectException(InvalidArgumentException::class);
