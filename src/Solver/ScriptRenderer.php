@@ -444,6 +444,16 @@ final class ScriptRenderer
                 $sort->element->smt,
             );
         }
+        if ($sort->kind === SortKind::Union && $sort->union !== null) {
+            $constructors = [];
+            foreach ($sort->union->members as $position => $member) {
+                $constructors[] = $member->hasPayload()
+                    ? sprintf('(%s (%s %s))', $sort->union->constructorAt($position), $sort->union->accessorAt($position), $member->sort->smt)
+                    : sprintf('(%s)', $sort->union->constructorAt($position));
+            }
+
+            return sprintf('(declare-datatypes ((%s 0)) ((%s)))', $sort->smt, implode(' ', $constructors));
+        }
         if ($sort->kind === SortKind::Shape && $sort->shape !== null) {
             $fields = [];
             foreach (array_values($sort->shape->fields) as $position => $fieldSort) {

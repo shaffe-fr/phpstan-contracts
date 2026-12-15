@@ -146,6 +146,13 @@ final class ClassNameResolver
                     }
                 }
                 break;
+            case SortKind::Union:
+                foreach ($sort->union->members ?? [] as $member) {
+                    if ($member->hasPayload()) {
+                        self::collect($member->sort, $classes);
+                    }
+                }
+                break;
             case SortKind::Nullable:
                 if ($sort->inner !== null) {
                     self::collect($sort->inner, $classes);

@@ -8,6 +8,8 @@ use PhpstanContracts\Report\ValueFormatter;
 use PhpstanContracts\Smt\ShapeSort;
 use PhpstanContracts\Smt\SExpr;
 use PhpstanContracts\Smt\Sort;
+use PhpstanContracts\Smt\UnionMember;
+use PhpstanContracts\Smt\UnionSort;
 use PHPUnit\Framework\TestCase;
 
 final class ArrayValueFormatterTest extends TestCase
@@ -137,6 +139,27 @@ final class ArrayValueFormatterTest extends TestCase
         $probes = [sprintf('(select (List_Int_items (%s_0 t@1)) 0)', $sort->smt) => '5'];
 
         self::assertSame("['n' => 2, 'items' => [5]]", $this->formatter->format($sort, $raw, 't@1', $probes));
+    }
+
+    public function testAUnionIsPrintedAsTheValueOfItsMember(): void
+    {
+        $sort = Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::float()), new UnionMember(Sort::string()), new UnionMember(Sort::bool(), false)]));
+        $name = $sort->smt;
+
+        self::assertSame('-3', $this->formatter->format($sort, SExpr::parse("({$name}_0 (- 3))")[0]));
+        self::assertSame('-0.0', $this->formatter->format($sort, SExpr::parse("({$name}_1 (_ -zero 11 53))")[0]));
+        self::assertSame('NAN', $this->formatter->format($sort, SExpr::parse("({$name}_1 (_ NaN 11 53))")[0]));
+        self::assertSame("'EUR'", $this->formatter->format($sort, SExpr::parse("({$name}_2 \"EUR\")")[0]));
+        self::assertSame('false', $this->formatter->format($sort, SExpr::parse("{$name}_3")[0]));
+    }
+
+    public function testANullableUnionIsPrintedAsNullOrTheValueOfItsMember(): void
+    {
+        $union = Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::float())]));
+        $sort = Sort::nullable($union);
+
+        self::assertSame('null', $this->formatter->format($sort, SExpr::parse("none_{$sort->smt}")[0]));
+        self::assertSame('7', $this->formatter->format($sort, SExpr::parse("(some_{$sort->smt} ({$union->smt}_0 7))")[0]));
     }
 
     public function testAnEmptyListLiteralHasNoValueToPrint(): void

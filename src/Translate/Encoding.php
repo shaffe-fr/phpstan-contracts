@@ -122,6 +122,7 @@ final class Encoding
                 $registered->enum?->className !== $sort->enum?->className
                 || $registered->record?->className !== $sort->record?->className
                 || $registered->shape?->keys() !== $sort->shape?->keys()
+                || $registered->union?->describe() !== $sort->union?->describe()
             ) {
                 throw new LogicException(sprintf('Two classes share the SMT sort %s.', $sort->smt));
             }
@@ -147,6 +148,13 @@ final class Encoding
             case SortKind::List:
                 if ($sort->element !== null) {
                     $this->registerSort($sort->element);
+                }
+                break;
+            case SortKind::Union:
+                if ($sort->union !== null) {
+                    foreach ($sort->union->members as $member) {
+                        $this->registerSort($member->sort);
+                    }
                 }
                 break;
             case SortKind::Shape:

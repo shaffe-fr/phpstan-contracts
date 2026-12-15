@@ -17,6 +17,8 @@ enum SortKind
     case List;
     /** An array with the string keys of an `array{a: T, b: U}` type. */
     case Shape;
+    /** A union such as `int|float` or `float|string`: a tagged union with one constructor per member. */
+    case Union;
     /** The type of the `[]` literal before it is given a list type. */
     case EmptyList;
     /** The type of the `null` literal before it is given a nullable context. */

@@ -16,6 +16,7 @@ final readonly class Sort
         public ?ShapeSort $shape = null,
         /** @var list<string>|null for a shape, its keys in the order of the declared type it comes from */
         public ?array $displayOrder = null,
+        public ?UnionSort $union = null,
     ) {
     }
 
@@ -77,6 +78,11 @@ final readonly class Sort
         return new self(SortKind::Shape, $shape->smtName, shape: $shape, displayOrder: $displayOrder);
     }
 
+    public static function union(UnionSort $union): self
+    {
+        return new self(SortKind::Union, $union->smtName, union: $union);
+    }
+
     public static function emptyList(): self
     {
         return new self(SortKind::EmptyList, 'EmptyList');
@@ -115,6 +121,11 @@ final readonly class Sort
     public function isNever(): bool
     {
         return $this->kind === SortKind::Never;
+    }
+
+    public function isUnion(): bool
+    {
+        return $this->kind === SortKind::Union;
     }
 
     public function isShape(): bool
@@ -165,6 +176,7 @@ final readonly class Sort
             SortKind::List => $this->element?->containsFloat() ?? false,
             SortKind::Record => array_reduce($this->record->fields ?? [], static fn (bool $found, self $field): bool => $found || $field->containsFloat(), false),
             SortKind::Shape => array_reduce($this->shape->fields ?? [], static fn (bool $found, self $field): bool => $found || $field->containsFloat(), false),
+            SortKind::Union => array_reduce($this->union->members ?? [], static fn (bool $found, UnionMember $member): bool => $found || ($member->hasPayload() && $member->sort->containsFloat()), false),
             default => false,
         };
     }
@@ -190,9 +202,10 @@ final readonly class Sort
             SortKind::Never => 'never',
             SortKind::Enum => $this->enum?->shortName() ?? $this->smt,
             SortKind::Record => $this->record?->shortName() ?? $this->smt,
-            SortKind::Nullable => '?' . ($this->inner?->describe() ?? ''),
+            SortKind::Nullable => ($this->inner?->isUnion() === true ? $this->inner->describe() . '|null' : '?' . ($this->inner?->describe() ?? '')),
             SortKind::List => 'list<' . ($this->element?->describe() ?? '') . '>',
             SortKind::Shape => $this->shape?->describe($this->displayOrder) ?? $this->smt,
+            SortKind::Union => $this->union?->describe() ?? $this->smt,
             SortKind::EmptyList => 'array{}',
         };
     }

@@ -9,6 +9,8 @@ use PhpstanContracts\Smt\ShapeSort;
 use PhpstanContracts\Smt\Smt;
 use PhpstanContracts\Smt\Sort;
 use PhpstanContracts\Smt\Term;
+use PhpstanContracts\Smt\UnionMember;
+use PhpstanContracts\Smt\UnionSort;
 use PhpstanContracts\Solver\ScriptRenderer;
 use PhpstanContracts\Translate\DomainBuilder;
 use PhpstanContracts\Translate\Encoding;
@@ -859,6 +861,96 @@ final class SemanticsTest extends TestCase
 
             self::assertSame([], array_slice($failed, 0, 3), sprintf('%d of %d pairs of lists of %s differ from PHP.', count($failed), count($pairs), $name));
         }
+    }
+
+    /**
+     * The tester of a union member is `is_int()`, `is_float()`, `is_string()` or `=== false` of its value, and
+     * `===` between two unions is true exactly when PHP says so: 1 is not 1.0, NAN is not NAN, -0.0 is 0.0,
+     * 'a' is not 'a ', and the literal `false` member of one union is the bool `false` of the other.
+     */
+    public function testUnionTestersAndIdentityMatchPhp(): void
+    {
+        $wide = Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::float()), new UnionMember(Sort::string()), new UnionMember(Sort::bool())]));
+        $narrow = Sort::union(UnionSort::of([new UnionMember(Sort::string()), new UnionMember(Sort::float()), new UnionMember(Sort::bool(), false)]));
+        $nullable = Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::bool(), false), new UnionMember(Sort::bool(), true)]));
+        $values = [0, 1, -1, PHP_INT_MAX, PHP_INT_MIN, 1.0, 0.0, -0.0, NAN, INF, -INF, 'a', '', '1', "a\0b", "\xC3\xA9", false, true];
+
+        $encoding = new Encoding();
+        foreach ([$wide, $narrow, $nullable] as $sort) {
+            $encoding->registerSort($sort);
+        }
+
+        $claims = [];
+        foreach ([$wide, $narrow, $nullable] as $sort) {
+            foreach ($values as $value) {
+                $term = $this->unionTerm($sort, $value);
+                if ($term === null) {
+                    continue;
+                }
+                foreach ($sort->union->members ?? [] as $position => $member) {
+                    $isMember = match (true) {
+                        $member->literal !== null => $value === $member->literal,
+                        $member->sort->isInt() => is_int($value),
+                        $member->sort->isFloat() => is_float($value),
+                        $member->sort->isString() => is_string($value),
+                        default => is_bool($value),
+                    };
+                    $claims[] = Smt::eq(Smt::unionIs($term, $position), Smt::bool($isMember))->smt;
+                }
+            }
+        }
+        foreach ([$wide, $narrow, $nullable] as $sort) {
+            foreach ($values as $first) {
+                foreach ($values as $second) {
+                    $a = $this->unionTerm($sort, $first);
+                    $b = $this->unionTerm($sort, $second);
+                    if ($a !== null && $b !== null) {
+                        $claims[] = Smt::eq(Smt::phpEquals($a, $b), Smt::bool($first === $second))->smt;
+                    }
+                }
+            }
+        }
+        foreach ([[$wide, $narrow], [$narrow, $wide], [$wide, $nullable], [$nullable, $narrow]] as [$left, $right]) {
+            foreach ($values as $first) {
+                foreach ($values as $second) {
+                    $a = $this->unionTerm($left, $first);
+                    $b = $this->unionTerm($right, $second);
+                    if ($a !== null && $b !== null) {
+                        $claims[] = Smt::eq(Smt::unionEqualsAcross($a, $b), Smt::bool($first === $second))->smt;
+                    }
+                }
+            }
+        }
+
+        self::assertGreaterThan(600, count($claims));
+        self::assertSame([], array_slice($this->failedClaims($encoding, $claims), 0, 3), 'Some claims on unions differ from PHP.');
+    }
+
+    /**
+     * The value as a term of the union, or null when it is not a member: an int needs an `int` member, `false`
+     * needs a `bool` member or the literal `false` member.
+     */
+    private function unionTerm(Sort $union, mixed $value): ?Term
+    {
+        $definition = $union->union ?? throw new LogicException('A union sort is needed.');
+        if (is_bool($value)) {
+            $position = $definition->positionOf(Sort::bool()) ?? $definition->positionOf(Sort::bool(), $value);
+            if ($position === null) {
+                return null;
+            }
+
+            return $definition->members[$position]->hasPayload()
+                ? Smt::unionValue($union, $position, Smt::bool($value))
+                : Smt::unionValue($union, $position);
+        }
+        $sort = match (true) {
+            is_int($value) => Sort::int(),
+            is_float($value) => Sort::float(),
+            default => Sort::string(),
+        };
+        $position = $definition->positionOf($sort);
+
+        return $position === null ? null : Smt::unionValue($union, $position, $this->valueTerm($sort, $value));
     }
 
     /**

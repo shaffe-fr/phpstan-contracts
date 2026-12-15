@@ -146,6 +146,7 @@ final class Smt
         return match ($left->sort->kind) {
             SortKind::Float => new Term('(fp.eq ' . $left->smt . ' ' . $right->smt . ')', Sort::bool()),
             SortKind::Nullable => self::nullableEquals($left, $right),
+            SortKind::Union => self::unionEquals($left, $right),
             SortKind::Record, SortKind::Shape, SortKind::List, SortKind::EmptyList, SortKind::Null, SortKind::Never => throw new LogicException('Records, arrays, null and never have no PHP equality here.'),
             default => self::eq($left, $right),
         };
@@ -595,6 +596,81 @@ final class Smt
         }
 
         return new Term(sprintf('(%s ((%s Int)) %s)', $quantifier, $variable, $text), Sort::bool());
+    }
+
+    /**
+     * The value of a union that is its member number `$position`. A member that is the literal
+     * `false` or `true` has no payload.
+     */
+    public static function unionValue(Sort $union, int $position, ?Term $payload = null): Term
+    {
+        $definition = $union->union ?? throw new LogicException('unionValue() needs a union sort.');
+        $constructor = $definition->constructorAt($position);
+        if ($payload === null) {
+            return new Term($constructor, $union, true);
+        }
+
+        return new Term(sprintf('(%s %s)', $constructor, $payload->smt), $union);
+    }
+
+    /**
+     * Whether the value of a union is its member number `$position`: `is_int($x)` for the `int` member.
+     */
+    public static function unionIs(Term $union, int $position): Term
+    {
+        $definition = $union->sort->union ?? throw new LogicException('unionIs() needs a union term.');
+
+        return new Term(sprintf('((_ is %s) %s)', $definition->constructorAt($position), $union->smt), Sort::bool());
+    }
+
+    /**
+     * The payload of the member number `$position`. It is only meaningful where {@see self::unionIs()} holds.
+     */
+    public static function unionPayload(Term $union, int $position): Term
+    {
+        $definition = $union->sort->union ?? throw new LogicException('unionPayload() needs a union term.');
+        $member = $definition->members[$position] ?? throw new LogicException('Unknown union member ' . $position);
+        if (!$member->hasPayload()) {
+            throw new LogicException('A literal member has no payload.');
+        }
+
+        return new Term(sprintf('(%s %s)', $definition->accessorAt($position), $union->smt), $member->sort);
+    }
+
+    /**
+     * `===` between two values of the same union: the same member, and the same payload by `===`.
+     */
+    private static function unionEquals(Term $left, Term $right): Term
+    {
+        return self::unionEqualsAcross($left, $right);
+    }
+
+    /**
+     * `===` between two unions that may have different members: only a member that both have can be equal.
+     */
+    public static function unionEqualsAcross(Term $left, Term $right): Term
+    {
+        $leftUnion = $left->sort->union ?? throw new LogicException('A union term is needed.');
+        $rightUnion = $right->sort->union ?? throw new LogicException('A union term is needed.');
+
+        $cases = [];
+        foreach ($leftUnion->members as $position => $member) {
+            foreach ($rightUnion->members as $otherPosition => $other) {
+                if (!$member->sort->equals($other->sort)) {
+                    continue;
+                }
+                // A `bool` member against the literal `false` or `true` of the other union: the payload must be that value.
+                $same = match (true) {
+                    $member->hasPayload() && $other->hasPayload() => self::phpEquals(self::unionPayload($left, $position), self::unionPayload($right, $otherPosition)),
+                    $member->hasPayload() => $other->literal === true ? self::unionPayload($left, $position) : self::not(self::unionPayload($left, $position)),
+                    $other->hasPayload() => $member->literal === true ? self::unionPayload($right, $otherPosition) : self::not(self::unionPayload($right, $otherPosition)),
+                    default => self::bool($member->literal === $other->literal),
+                };
+                $cases[] = self::all(self::unionIs($left, $position), self::unionIs($right, $otherPosition), $same);
+            }
+        }
+
+        return self::any(...$cases);
     }
 
     private static function nullableEquals(Term $left, Term $right): Term

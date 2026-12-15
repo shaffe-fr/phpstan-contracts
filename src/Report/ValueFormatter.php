@@ -40,6 +40,7 @@ final class ValueFormatter
             SortKind::Record => $this->record($sort, $raw, $term, $probes),
             SortKind::Shape => $this->shape($sort, $raw, $term, $probes),
             SortKind::List => $this->list($sort, $raw, $term, $probes),
+            SortKind::Union => $this->union($sort, $raw, $term, $probes),
             SortKind::EmptyList => '[]',
             SortKind::Null => 'null',
             SortKind::Never => 'never',
@@ -133,6 +134,39 @@ final class ValueFormatter
         }
 
         return sprintf('%s(%s)', $sort->record->shortName(), implode(', ', $parts));
+    }
+
+    /**
+     * The value of the member the union holds: `5`, `2.5`, `'abc'`, `false`. The model gives
+     * the constructor of the member, applied to its payload when it has one.
+     *
+     * @param string|list<mixed> $raw
+     * @param array<string, string|list<mixed>> $probes
+     */
+    private function union(Sort $sort, string|array $raw, string $term, array $probes): string
+    {
+        $definition = $sort->union;
+        if ($definition === null) {
+            return $sort->describe();
+        }
+
+        $constructor = is_array($raw) ? ($raw[0] ?? null) : $raw;
+        foreach ($definition->members as $position => $member) {
+            if ($constructor !== $definition->constructorAt($position)) {
+                continue;
+            }
+            if (!$member->hasPayload()) {
+                return $member->literal === true ? 'true' : 'false';
+            }
+
+            /** @var string|list<mixed>|null $payload */
+            $payload = is_array($raw) ? ($raw[1] ?? null) : null;
+            $payloadTerm = $term === '' ? '' : sprintf('(%s %s)', $definition->accessorAt($position), $term);
+
+            return $this->format($member->sort, $payload, $payloadTerm, $probes);
+        }
+
+        return $sort->describe();
     }
 
     /**

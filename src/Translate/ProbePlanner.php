@@ -6,6 +6,7 @@ namespace PhpstanContracts\Translate;
 
 use PhpstanContracts\Smt\Sort;
 use PhpstanContracts\Smt\SortKind;
+use PhpstanContracts\Smt\UnionMember;
 
 /**
  * Chooses the extra terms to ask Z3 for so that a counterexample can print the lists in it.
@@ -59,6 +60,15 @@ final class ProbePlanner
                 }
 
                 return $probes;
+            case SortKind::Union:
+                $probes = [];
+                foreach ($sort->union->members ?? [] as $position => $member) {
+                    if ($member->hasPayload() && self::containsList($member->sort)) {
+                        array_push($probes, ...$this->probes(sprintf('(%s %s)', $sort->union?->accessorAt($position), $term), $member->sort, $depth));
+                    }
+                }
+
+                return $probes;
             case SortKind::Nullable:
                 return $sort->inner !== null && self::containsList($sort->inner)
                     ? $this->probes(self::payload($term, $sort), $sort->inner, $depth)
@@ -93,6 +103,7 @@ final class ProbePlanner
         return match ($sort->kind) {
             SortKind::List => true,
             SortKind::Nullable => $sort->inner !== null && self::containsList($sort->inner),
+            SortKind::Union => array_reduce($sort->union->members ?? [], static fn (bool $found, UnionMember $member): bool => $found || ($member->hasPayload() && self::containsList($member->sort)), false),
             SortKind::Shape => array_reduce($sort->shape->fields ?? [], static fn (bool $found, Sort $field): bool => $found || self::containsList($field), false),
             SortKind::Record => array_reduce($sort->record->fields ?? [], static fn (bool $found, Sort $field): bool => $found || self::containsList($field), false),
             default => false,

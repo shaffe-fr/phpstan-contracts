@@ -7,6 +7,8 @@ namespace PhpstanContracts\Tests\Unit\Solver;
 use PhpstanContracts\Smt\EnumSort;
 use PhpstanContracts\Smt\Smt;
 use PhpstanContracts\Smt\Sort;
+use PhpstanContracts\Smt\UnionMember;
+use PhpstanContracts\Smt\UnionSort;
 use PhpstanContracts\Solver\ScriptRenderer;
 use PhpstanContracts\Translate\Encoding;
 use PhpstanContracts\Translate\EnsuresCheck;
@@ -21,6 +23,19 @@ final class ScriptRendererTest extends TestCase
     protected function setUp(): void
     {
         $this->renderer = new ScriptRenderer();
+    }
+
+    public function testAUnionIsDeclaredWithOneConstructorPerMember(): void
+    {
+        $union = Sort::union(UnionSort::of([new UnionMember(Sort::float()), new UnionMember(Sort::string()), new UnionMember(Sort::bool(), false)]));
+        $encoding = new Encoding();
+        $encoding->declareInput('x', Sort::nullable($union));
+
+        $name = $union->smt;
+        self::assertSame([
+            "(declare-datatypes (({$name} 0)) ((({$name}_0 ({$name}_0_v Float64)) ({$name}_1 ({$name}_1_v String)) ({$name}_2))))",
+            "(declare-datatypes ((Opt_{$name} 0)) (((none_Opt_{$name}) (some_Opt_{$name} (val_Opt_{$name} {$name})))))",
+        ], $this->renderer->declarations($encoding));
     }
 
     public function testTheScriptHasAFixedLayout(): void
