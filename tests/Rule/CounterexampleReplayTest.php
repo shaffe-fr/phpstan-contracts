@@ -20,6 +20,7 @@ use ReflectionEnum;
 use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionType;
+use ReflectionUnionType;
 use RuntimeException;
 use Throwable;
 use TypeError;
@@ -278,6 +279,8 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
             $type === 'true' => $value === true,
             $type === 'false' => $value === false,
             $type === 'string' => is_string($value),
+            $type === 'float' => is_float($value),
+            $type === 'bool' => is_bool($value),
             $type === 'non-empty-string' => is_string($value) && $value !== '',
             $type === 'non-falsy-string' => is_string($value) && $value !== '' && $value !== '0',
             $type === 'lowercase-string' => is_string($value) && strtolower($value) === $value,
@@ -426,7 +429,11 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
 
     private function typeName(?ReflectionType $type): string
     {
-        return $type instanceof ReflectionNamedType ? $type->getName() : 'mixed';
+        return match (true) {
+            $type instanceof ReflectionNamedType => $type->getName(),
+            $type instanceof ReflectionUnionType => 'union',
+            default => 'mixed',
+        };
     }
 
     private function decode(string $literal, string $name, string $label): mixed
@@ -438,7 +445,8 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
         if (enum_exists($name)) {
             return $this->decodeEnum($name, $literal);
         }
-        if ($name === 'array') {
+        // A union holds a value of any of its members, which the literal itself tells apart: 5, 5.0, 'a', false.
+        if ($name === 'array' || $name === 'union') {
             $position = 0;
             $value = $this->parseValue($literal, $position, $label);
             $this->skipSpaces($literal, $position);

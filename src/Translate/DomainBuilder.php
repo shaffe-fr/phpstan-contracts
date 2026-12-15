@@ -69,6 +69,13 @@ final class DomainBuilder
                 array_values($spec->fields),
             )),
             SortKind::List => $this->listConstraint($spec, $term, $isInput, $depth),
+            SortKind::Union => Smt::all(...array_map(
+                fn (int $position, VarSpec $member): Term => $spec->sort->union?->members[$position]->hasPayload() === true
+                    ? Smt::implies(Smt::unionIs($term, $position), $this->constraint($member, Smt::unionPayload($term, $position), $isInput, $depth))
+                    : Smt::bool(true),
+                array_keys($spec->members),
+                $spec->members,
+            )),
             default => Smt::bool(true),
         };
     }

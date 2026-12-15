@@ -626,6 +626,68 @@ final class ReplayFixture
         return $s;
     }
 
+    #[Ensures('$result === 1')]
+    public static function unionIdentityIsNotAlwaysOne(int|float $x): int|float
+    {
+        return $x;
+    }
+
+    #[Ensures('$result === $result')]
+    public static function unionNanIsNotIdenticalToItself(float|string $x): float|string
+    {
+        return $x;
+    }
+
+    #[Ensures('$result !== false')]
+    public static function unionPositiveOrFalseCanBeFalse(int $x): int|false
+    {
+        if ($x > 0) {
+            return $x;
+        }
+
+        return false;
+    }
+
+    #[Ensures('$result === 1')]
+    public static function unionBoolMemberIsNotTheLiteralFalse(bool|int $x): int
+    {
+        return $x === false ? 0 : 1;
+    }
+
+    #[Ensures('$result === "one"')]
+    public static function unionMatchCanTakeTheDefault(int|string $x): string
+    {
+        return match ($x) {
+            1 => 'one',
+            'a' => 'letter',
+            default => 'other',
+        };
+    }
+
+    /**
+     * @param int<0, 5>|string $x
+     * @return int<0, 3>|string
+     */
+    #[Pure]
+    public static function unionRangeOfAMemberIsChecked(int|string $x): int|string
+    {
+        return $x;
+    }
+
+    /** @return non-empty-string|int */
+    #[Pure]
+    public static function unionStringFactIsChecked(string $x): string|int
+    {
+        return $x;
+    }
+
+    #[Requires('$a === 1.5')]
+    #[Ensures('$result === false')]
+    public static function twoUnionsShareTheirMembersAndCanBeEqual(int|float $a, float|string $b): bool
+    {
+        return $a === $b;
+    }
+
     private static function twice(int $x): int
     {
         return $x * 2;

@@ -44,7 +44,7 @@ final class CallRuleTest extends RuleFixtureTestCase
                 'callsWithATypeThatDoesNotFit' => ['contracts.unsupported: Argument $x of PhpstanContracts\Tests\Fixtures\CallFixture::double() is bool, but the parameter is int.'],
                 'callInAContract' => ['contracts.unsupported: Method calls are not supported in contract expressions yet'],
                 'aPhpDocFloatParameterWithoutANativeType' => ['contracts.unsupported: Parameter $value of PhpstanContracts\Tests\Fixtures\CallFixture::isOne() has no native type, so PHP passes its argument as it is; declare the type in the signature.'],
-                'aNativeUnionParameter' => ['contracts.unsupported: Type float|int is not supported in verified methods'],
+                'aNativeUnionParameter' => [],
                 'aNativeTypeThatDiffersFromThePhpDoc' => ['contracts.unsupported: Parameter $value of PhpstanContracts\Tests\Fixtures\CallFixture::isOneOfMixed() has the native type mixed, which is what PHP converts its argument to, but the PHPDoc type float; make them agree.'],
                 'callsADeprecatedMethod' => ['contracts.unsupported: PhpstanContracts\Tests\Fixtures\CallFixture::deprecated() is #[\\Deprecated]: calling it triggers E_USER_DEPRECATED, which runs the error handler.'],
 

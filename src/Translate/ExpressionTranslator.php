@@ -60,6 +60,8 @@ use PHPStan\Type\VerbosityLevel;
  */
 final class ExpressionTranslator
 {
+    private const UNION_REFUSAL = 'a union is only supported as a parameter, a return value or a property, and with === and match.';
+
     private const IN_ARRAY_HAYSTACK = 'in_array() is only supported on a list<T>, or on a list literal such as [self::A, self::B] or a class constant holding one.';
 
     private const FLOAT_ORDER = [
@@ -233,6 +235,27 @@ final class ExpressionTranslator
         }
         if ($target->isNullable() && $target->inner !== null && $term->sort->equals($target->inner)) {
             return $this->some($term);
+        }
+        $plainTarget = $target->isNullable() && $target->inner !== null ? $target->inner : $target;
+        if (
+            $plainTarget->isUnion()
+            && $target->isNullable()
+            && $term->sort->isNullable()
+            && $term->sort->inner !== null
+            && $this->canCoerce($term->sort->inner, $plainTarget)
+        ) {
+            $nullable = $this->encoding->define('c', $term);
+
+            return Smt::ite(
+                Smt::isNone($nullable),
+                $this->none($target),
+                $this->some($this->intoUnion(Smt::unwrap($nullable), $plainTarget)),
+            );
+        }
+        if ($plainTarget->isUnion() && $this->canCoerceValue($term, $target)) {
+            $value = $this->intoUnion($term, $plainTarget);
+
+            return $target->isNullable() ? $this->some($value) : $value;
         }
         if ($term->sort->isShape() && $this->canCoerce($term->sort, $target)) {
             $inner = $target->isNullable() ? $target->inner : $target;
@@ -528,6 +551,11 @@ final class ExpressionTranslator
             return $this->identicalArrays($expr, $left, $right);
         }
 
+        $holdsUnion = static fn (Sort $sort): bool => ($sort->isNullable() && $sort->inner !== null ? $sort->inner : $sort)->isUnion();
+        if ($holdsUnion($left->sort) || $holdsUnion($right->sort)) {
+            return $this->unionIdentical($expr, $left, $right);
+        }
+
         if ($left->sort->isNullable() && $left->sort->inner !== null && $left->sort->inner->equals($right->sort)) {
             $right = $this->some($right);
         } elseif ($right->sort->isNullable() && $right->sort->inner !== null && $right->sort->inner->equals($left->sort)) {
@@ -550,6 +578,93 @@ final class ExpressionTranslator
         }
 
         return Smt::phpEquals($left, $right);
+    }
+
+    /**
+     * `===` where an operand is a union: the same member, and payloads that are `===`. A union
+     * against a plain value compares with the member of that type; the literal `false` or `true`
+     * of a member that holds no payload is compared with the value itself.
+     */
+    private function unionIdentical(Expr $expr, Term $left, Term $right): Term
+    {
+        $objects = 'Objects are compared by identity with ===; compare their fields instead.';
+
+        if ($left->sort->isNullable() !== $right->sort->isNullable()) {
+            // A value that is not null is never identical to null, so only the other operand's payload is compared.
+            $nullableOnTheLeft = $left->sort->isNullable();
+            $nullable = $this->encoding->define('c', $nullableOnTheLeft ? $left : $right);
+            $payload = Smt::unwrap($nullable);
+
+            return Smt::all(
+                Smt::not(Smt::isNone($nullable)),
+                $nullableOnTheLeft ? $this->identical($expr, $payload, $right) : $this->identical($expr, $left, $payload),
+            );
+        }
+
+        if ($left->sort->isNullable() && $right->sort->isNullable()) {
+            if (!$left->sort->equals($right->sort)) {
+                throw $this->reject($expr, sprintf(
+                    '%s === %s is not supported while both operands may be null: check them with `!== null` first.',
+                    $left->sort->describe(),
+                    $right->sort->describe(),
+                ));
+            }
+            $plain = $left->sort->inner ?? $left->sort;
+            foreach ($plain->union->members ?? [] as $member) {
+                if ($member->hasPayload() && $member->sort->kind === SortKind::Record) {
+                    throw $this->reject($expr, $objects);
+                }
+            }
+
+            return Smt::phpEquals($left, $right);
+        }
+
+        if ($left->sort->isUnion() && $right->sort->isUnion() && $left->sort->union !== null && $right->sort->union !== null) {
+            foreach ($left->sort->union->members as $member) {
+                if ($member->hasPayload() && $member->sort->kind === SortKind::Record && $right->sort->union->positionOf($member->sort) !== null) {
+                    throw $this->reject($expr, $objects);
+                }
+            }
+
+            return Smt::unionEqualsAcross($left, $right);
+        }
+
+        [$union, $other] = $left->sort->isUnion() ? [$left, $right] : [$right, $left];
+        $definition = $union->sort->union ?? throw new LogicException('A union operand was expected.');
+
+        if ($other->sort->isBool()) {
+            // `false` and `true` members hold no payload: the other operand must be that value. A `bool` member holds the value.
+            $cases = [];
+            foreach ($definition->members as $position => $member) {
+                if (!$member->sort->isBool()) {
+                    continue;
+                }
+                $cases[] = Smt::all(
+                    Smt::unionIs($union, $position),
+                    $member->literal === null
+                        ? Smt::eq(Smt::unionPayload($union, $position), $other)
+                        : ($member->literal ? $other : Smt::not($other)),
+                );
+            }
+            if ($cases !== []) {
+                return Smt::any(...$cases);
+            }
+        } else {
+            $position = $definition->positionOf($other->sort);
+            if ($position !== null) {
+                if ($other->sort->kind === SortKind::Record) {
+                    throw $this->reject($expr, $objects);
+                }
+
+                return Smt::all(Smt::unionIs($union, $position), Smt::phpEquals(Smt::unionPayload($union, $position), $other));
+            }
+        }
+
+        throw $this->reject($expr, sprintf(
+            '%s === %s is always false in PHP; the operands have different types.',
+            $left->sort->describe(),
+            $right->sort->describe(),
+        ));
     }
 
     /**
@@ -618,6 +733,11 @@ final class ExpressionTranslator
      */
     private function looseEquals(Expr $expr, Term $left, Term $right): Term
     {
+        foreach ([$left, $right] as $operand) {
+            if (($operand->sort->isNullable() && $operand->sort->inner !== null ? $operand->sort->inner : $operand->sort)->isUnion()) {
+                throw $this->reject($expr, sprintf('A value of type %s compared with == is compared with type juggling (1 == 1.0, "1e1" == "10"); use ===, which compares the type too.', $operand->sort->describe()));
+            }
+        }
         if ($left->sort->isArrayLike() || $right->sort->isArrayLike()) {
             throw $this->reject($expr, 'Arrays compared with == are compared loosely, with type juggling on every element ([1] == [true], [\'1e1\'] == [\'10\']); use === on lists, or compare the elements.');
         }
@@ -684,6 +804,9 @@ final class ExpressionTranslator
             return Smt::call('php_int_to_string', Sort::string(), $term);
         }
 
+        if (($term->sort->isNullable() && $term->sort->inner !== null ? $term->sort->inner : $term->sort)->isUnion()) {
+            throw $this->reject($at, sprintf('A value of type %s cannot be %s: %s', $term->sort->describe(), $cast ? 'cast with (string)' : 'concatenated or interpolated', self::UNION_REFUSAL));
+        }
         throw $this->reject($at, $cast
             ? sprintf('(string) of a %s is not supported: only ints and strings are converted.', $term->sort->describe())
             : sprintf('Converting a %s to a string is not supported: only strings and ints can be concatenated or interpolated.', $term->sort->describe()));
@@ -927,6 +1050,16 @@ final class ExpressionTranslator
         }
         if ($second->sort->isNever()) {
             return [$first, $this->unreached($first)];
+        }
+
+        // A union is never inferred from two branches, but a branch that is a member of the union
+        // the other branch has, or a smaller union, is that union.
+        $holdsUnion = static fn (Sort $sort): bool => ($sort->isNullable() && $sort->inner !== null ? $sort->inner : $sort)->isUnion();
+        if ($holdsUnion($second->sort) && $this->canCoerceValue($first, $second->sort)) {
+            return [$this->coerce($at, $first, $second->sort), $second];
+        }
+        if ($holdsUnion($first->sort) && $this->canCoerceValue($second, $first->sort)) {
+            return [$first, $this->coerce($at, $second, $first->sort)];
         }
 
         // `[]` has no element type of its own: it takes the one of the other branch.
@@ -2078,7 +2211,9 @@ final class ExpressionTranslator
             return $operand;
         }
         if (!$operand->sort->isFloat()) {
-            throw $this->reject($expr, sprintf('(int) of a %s is not supported: only int and float operands are.', $operand->sort->describe()));
+            throw $this->reject($expr, ($operand->sort->isNullable() && $operand->sort->inner !== null ? $operand->sort->inner : $operand->sort)->isUnion()
+                ? sprintf('(int) of a value of type %s is not supported: %s', $operand->sort->describe(), self::UNION_REFUSAL)
+                : sprintf('(int) of a %s is not supported: only int and float operands are.', $operand->sort->describe()));
         }
 
         $operand = $this->encoding->define('f', $operand);
@@ -2237,6 +2372,10 @@ final class ExpressionTranslator
 
     private function expected(string $wanted, Term $got): string
     {
+        if (($got->sort->isNullable() && $got->sort->inner !== null ? $got->sort->inner : $got->sort)->isUnion()) {
+            return sprintf('Expected %s but got %s: %s', $wanted, $got->sort->describe(), self::UNION_REFUSAL);
+        }
+
         return $got->sort->isNullable()
             ? sprintf('Expected %s but got %s, which may be null here: check it first with `!== null`, `isset()` or `??`.', $wanted, $got->sort->describe())
             : sprintf('Expected %s but got %s.', $wanted, $got->sort->describe());
@@ -2564,7 +2703,24 @@ final class ExpressionTranslator
             return $to->isList() || ($to->isNullable() && $to->inner?->isList() === true);
         }
         if ($to->isNullable() && $to->inner !== null) {
-            return $from->isNull() || $from->equals($to->inner) || ($from->isShape() && $this->canCoerce($from, $to->inner));
+            if ($from->isNullable() && $from->inner !== null) {
+                return $to->inner->isUnion() && $this->canCoerce($from->inner, $to->inner);
+            }
+
+            return $from->isNull() || $from->equals($to->inner) || ($from->isShape() && $this->canCoerce($from, $to->inner)) || ($to->inner->isUnion() && $this->canCoerce($from, $to->inner));
+        }
+        if ($to->isUnion() && $to->union !== null) {
+            if ($from->isUnion() && $from->union !== null) {
+                foreach ($from->union->members as $member) {
+                    if ($to->union->positionOf($member->sort, $member->literal) === null) {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            return $to->union->positionOf($from) !== null;
         }
         if ($from->isShape() && $to->isShape() && $from->shape !== null && $to->shape !== null) {
             if ($from->shape->keys() !== $to->shape->keys()) {
@@ -2580,6 +2736,59 @@ final class ExpressionTranslator
         }
 
         return false;
+    }
+
+    /**
+     * Like {@see self::canCoerce()} for a value, which can be the literal `false` or `true`
+     * of a union member that holds no payload (`int|false`): a bool that is not that literal
+     * is not a member of the union, however PHPStan sees it.
+     */
+    public function canCoerceValue(Term $value, Sort $target): bool
+    {
+        if ($this->canCoerce($value->sort, $target)) {
+            return true;
+        }
+
+        $plain = $target->isNullable() && $target->inner !== null ? $target->inner : $target;
+
+        return $plain->union !== null
+            && $value->sort->isBool()
+            && ($value->isTrue() || $value->isFalse())
+            && $plain->union->positionOf(Sort::bool(), $value->isTrue()) !== null;
+    }
+
+    /**
+     * A value of one member of a union, or of a union with fewer members, as a value of the union:
+     * the constructor of its member, and for a smaller union the constructor of each member it holds.
+     */
+    private function intoUnion(Term $term, Sort $union): Term
+    {
+        $definition = $union->union ?? throw new LogicException('intoUnion() needs a union sort.');
+        $this->encoding->registerSort($union);
+
+        if ($term->sort->isUnion() && $term->sort->union !== null) {
+            $members = $term->sort->union->members;
+            $result = null;
+            foreach (array_reverse(array_keys($members)) as $position) {
+                $member = $members[$position];
+                $target = $definition->positionOf($member->sort, $member->literal) ?? throw new LogicException('A member of the source union is missing from the target.');
+                $value = Smt::unionValue($union, $target, $member->hasPayload() ? Smt::unionPayload($term, $position) : null);
+                $result = $result === null ? $value : Smt::ite(Smt::unionIs($term, $position), $value, $result);
+            }
+
+            return $result === null ? throw new LogicException('A union has members.') : $this->encoding->define('u', $result);
+        }
+
+        if ($term->sort->isBool() && ($term->isTrue() || $term->isFalse())) {
+            $literal = $definition->positionOf(Sort::bool(), $term->isTrue());
+            if ($literal !== null) {
+                return Smt::unionValue($union, $literal);
+            }
+        }
+
+        $position = $definition->positionOf($term->sort) ?? throw new LogicException('The value is not a member of the union.');
+
+        return Smt::unionValue($union, $position, $term);
     }
 
     /**

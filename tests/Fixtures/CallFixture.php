@@ -144,7 +144,7 @@ final class CallFixture
         return self::isOne(1);
     }
 
-    #[Pure]
+    #[Ensures('$result === false')]
     public static function aNativeUnionParameter(): bool
     {
         return self::isOneOfUnion(1);

@@ -378,7 +378,7 @@ final class StatementTranslator
         $value = $this->valueOf($statement->expr, $state, $statement);
         $state = $this->stopThrownPaths($state);
         if (!$value->sort->equals($this->resultSort)) {
-            if (!$this->expressions->canCoerce($value->sort, $this->resultSort)) {
+            if (!$this->expressions->canCoerceValue($value, $this->resultSort)) {
                 throw $this->expressions->reject($statement, sprintf(
                     'Returns %s but the method is declared to return %s.',
                     $value->sort->describe(),

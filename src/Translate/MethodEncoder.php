@@ -241,7 +241,7 @@ final class MethodEncoder
      */
     private function rejectPhpDocFloat(InClassMethodNode $node, string $name, Sort $sort, int $line): void
     {
-        if (!TypeMapper::holdsFloat($sort)) {
+        if (!TypeMapper::acceptsIntAsFloat($sort)) {
             return;
         }
 
@@ -252,10 +252,11 @@ final class MethodEncoder
             $native = $parameter->getNativeType();
             if (!$this->types->convertsToFloat($native)) {
                 throw new VerificationRejected(sprintf(
-                    'Parameter $%s has the PHPDoc type %s but the native type %s, which is what PHP converts its argument to: an int argument stays an int. Declare float in the signature.',
+                    'Parameter $%s has the PHPDoc type %s but the native type %s, which is what PHP converts its argument to: an int argument stays an int. Declare %s in the signature.',
                     $name,
                     $parameter->getType()->describe(VerbosityLevel::typeOnly()),
                     $native->describe(VerbosityLevel::typeOnly()),
+                    ($sort->isNullable() && $sort->inner !== null ? $sort->inner : $sort)->describe(),
                 ), $line);
             }
         }

@@ -64,8 +64,8 @@ final class UnionOfOneTypeRuleTest extends RuleFixtureTestCase
                 'listOfLettersViolated' => ["contracts.returnType: `list<'a'|'b'>`. Counterexample: no parameters => \$result = ['a', 'c'] (return at line"],
                 'floatLiteralUnionIsRejected' => ['contracts.unsupported: Type 0.0|1.0 is not supported in verified methods: a float literal type is not modelled'],
                 'listOfFloatLiteralsIsRejected' => ['contracts.unsupported: Type list<0.0|1.0> is not supported in verified methods: its elements have type 0.0|1.0, and a list must hold a single supported type'],
-                'aClassAndAnIntIsRejected' => ['contracts.unsupported: Type int|PhpstanContracts\\Tests\\Fixtures\\Suit is not supported in verified methods (supported: int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, and nullable versions of these).'],
-                'aClassStringAndAClassIsRejected' => ['contracts.unsupported: Type class-string|PhpstanContracts\\Tests\\Fixtures\\Suit is not supported in verified methods (supported: int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, and nullable versions of these).'],
+                'aClassAndAnIntIsAUnion' => [],
+                'aClassStringAndAClassIsAUnion' => [],
             ],
         ]);
     }

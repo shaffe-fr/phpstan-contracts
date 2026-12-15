@@ -504,7 +504,8 @@ final class MethodInliner
     /**
      * What PHP does to an argument before the callee sees it, in both typing modes:
      * nothing, wrapping into a nullable, or converting an int to a float for a
-     * parameter whose native type is `float` or `?float`, which parameterSorts() ensures.
+     * parameter whose native type is `float`, `?float` or a union with a float and no int member
+     * such as `float|string`, which parameterSorts() ensures.
      */
     private function coerce(Term $value, Sort $target, string $subject, int $line, ExpressionTranslator $translator, Node $at): Term
     {
@@ -520,11 +521,14 @@ final class MethodInliner
         }
 
         $inner = $target->isNullable() && $target->inner !== null ? $target->inner : $target;
-        if ($inner->isFloat() && $value->sort->isInt()) {
+        if (TypeMapper::acceptsIntAsFloat($inner) && $value->sort->isInt()) {
             $value = $this->encoding->define('f', Smt::intToFloat($value));
         }
         if ($value->sort->equals($inner)) {
             return $target->isNullable() ? Smt::some($value) : $value;
+        }
+        if ($inner->isUnion() && $translator->canCoerceValue($value, $target)) {
+            return $translator->coerce($at, $value, $target);
         }
 
         throw new VerificationRejected(sprintf('%s is %s, but the parameter is %s.', $subject, $value->sort->describe(), $target->describe()), $line);

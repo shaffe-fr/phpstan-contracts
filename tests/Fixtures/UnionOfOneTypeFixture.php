@@ -390,14 +390,14 @@ final class UnionOfOneTypeFixture
 
     /** @param int|Suit $x */
     #[Pure]
-    public static function aClassAndAnIntIsRejected(int|Suit $x): int
+    public static function aClassAndAnIntIsAUnion(int|Suit $x): int
     {
         return 0;
     }
 
     /** @param class-string|Suit $x */
     #[Pure]
-    public static function aClassStringAndAClassIsRejected(string|Suit $x): int
+    public static function aClassStringAndAClassIsAUnion(string|Suit $x): int
     {
         return 0;
     }

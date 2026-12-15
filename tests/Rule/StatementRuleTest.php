@@ -55,8 +55,8 @@ final class StatementRuleTest extends RuleFixtureTestCase
 
                 'arrayParameter' => [],
                 'mixedParameter' => ['contracts.unsupported: Type mixed is not supported'],
-                'unionOfDifferentTypes' => ['contracts.unsupported: Type int|string is not supported'],
-                'intOrFloat' => ['contracts.unsupported: Type float|int is not supported'],
+                'unionOfDifferentTypes' => [],
+                'intOrFloat' => [],
                 'objectParameter' => ['contracts.unsupported: Type object is not supported'],
                 'callableParameter' => ['contracts.unsupported: Type callable'],
                 'closureParameter' => ['contracts.unsupported'],

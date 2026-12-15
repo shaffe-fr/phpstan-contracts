@@ -9,6 +9,8 @@ use PhpstanContracts\Smt\RecordSort;
 use PhpstanContracts\Smt\SmtName;
 use PhpstanContracts\Smt\ShapeSort;
 use PhpstanContracts\Smt\Sort;
+use PhpstanContracts\Smt\UnionMember;
+use PhpstanContracts\Smt\UnionSort;
 use PHPStan\Reflection\ClassReflection;
 use PHPStan\Type\Constant\ConstantFloatType;
 use PHPStan\Type\Constant\ConstantIntegerType;
@@ -81,7 +83,7 @@ final class TypeMapper
             throw $this->floatLiteral($description, $line);
         }
 
-        if ($type instanceof UnionType && self::isUnionOfScalars($type)) {
+        if ($type instanceof UnionType) {
             return $this->mapUnion($type, $description, $line, $input);
         }
 
@@ -120,9 +122,7 @@ final class TypeMapper
             return new VarSpec($enum->sort, description: $description, constant: $enumCase->getEnumCaseName());
         }
 
-        // A union reaching this point mixes classes with other types: its object class names
-        // alone would silently drop the other members.
-        $classNames = $type instanceof UnionType ? [] : $type->getObjectClassNames();
+        $classNames = $type->getObjectClassNames();
         if (count($classNames) === 1) {
             return $this->mapClass($classNames[0], $line);
         }
@@ -141,17 +141,6 @@ final class TypeMapper
             || ($type->isString()->yes() && $type::class !== StringType::class);
     }
 
-    private static function isUnionOfScalars(UnionType $type): bool
-    {
-        foreach ($type->getTypes() as $member) {
-            if (!($member->isInteger()->yes() || $member->isString()->yes() || $member->isBoolean()->yes() || $member->isFloat()->yes() || $member->getEnumCaseObject() !== null)) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     private function floatLiteral(string $description, int $line): VerificationRejected
     {
         return new VerificationRejected(
@@ -162,7 +151,8 @@ final class TypeMapper
 
     /**
      * A union whose members all map to one sort ('EUR'|'USD', int<0, 10>|int<20, 30>, Status::Paid|Status::Shipped)
-     * is that sort with one alternative per member. A union of several sorts is not modelled yet.
+     * is that sort with one alternative per member. A union of several sorts (int|float, float|string, int|false,
+     * Kg|Lb) is a tagged union with one member per sort, and one alternative per PHPDoc member inside a sort.
      */
     private function mapUnion(UnionType $type, string $description, int $line, bool $input): VarSpec
     {
@@ -172,22 +162,84 @@ final class TypeMapper
             }
         }
 
-        $alternatives = [];
+        /** @var array<string, list<VarSpec>> $groups the members that map to the same sort, by sort */
+        $groups = [];
         foreach ($type->getTypes() as $member) {
-            $alternatives[] = $this->map($member, $line, $input);
-        }
-        $sort = $alternatives[0]->sort;
-        foreach ($alternatives as $alternative) {
-            if ($alternative->sort->smt !== $sort->smt) {
-                throw $this->unsupported($description, $line);
+            try {
+                $spec = $this->map($member, $line, $input);
+            } catch (VerificationRejected $unsupported) {
+                if ($unsupported === $this->recursion) {
+                    throw $unsupported;
+                }
+
+                throw new VerificationRejected(
+                    sprintf(
+                        'Type %s is not supported in verified methods: a union can hold int, float, string, bool, true, false, enums and readonly data classes, not %s.',
+                        $description,
+                        $member->describe(VerbosityLevel::value()),
+                    ),
+                    $line,
+                );
             }
+            if ($spec->sort->isNullable() || $spec->sort->isUnion() || $spec->sort->isArrayLike()) {
+                throw new VerificationRejected(
+                    sprintf(
+                        'Type %s is not supported in verified methods: a union can hold int, float, string, bool, true, false, enums and readonly data classes, not %s.',
+                        $description,
+                        $member->describe(VerbosityLevel::value()),
+                    ),
+                    $line,
+                );
+            }
+            $groups[$spec->sort->smt][] = $spec;
         }
 
-        $refusals = array_values(array_filter(array_map(static fn (VarSpec $alternative): ?string => $alternative->goalRefusal, $alternatives)));
+        /** @var list<VarSpec> $specs one per sort */
+        $specs = [];
+        /** @var list<UnionMember> $members */
+        $members = [];
+        foreach ($groups as $group) {
+            $sort = $group[0]->sort;
+            if ($sort->isBool()) {
+                // `true` and `false` together, or a `bool`, are `bool`; one of them alone is a member that holds no payload.
+                $constants = [];
+                foreach ($group as $spec) {
+                    $constants[] = is_bool($spec->constant) ? ($spec->constant ? 'true' : 'false') : 'any';
+                }
+                $constants = array_values(array_unique($constants));
+                if (count($constants) === 1 && $constants[0] !== 'any') {
+                    $literal = $constants[0] === 'true';
+                    $specs[] = new VarSpec($sort, description: $constants[0], constant: $literal);
+                    $members[] = new UnionMember($sort, $literal);
+                } else {
+                    $specs[] = new VarSpec($sort, description: 'bool');
+                    $members[] = new UnionMember($sort);
+                }
+                continue;
+            }
 
-        return new VarSpec($sort, description: $description, alternatives: $alternatives, goalRefusal: $refusals[0] ?? null);
+            $refusals = array_values(array_filter(array_map(static fn (VarSpec $spec): ?string => $spec->goalRefusal, $group)));
+            $specs[] = count($group) === 1
+                ? $group[0]
+                : new VarSpec($sort, description: implode('|', array_map(static fn (VarSpec $spec): string => $spec->description, $group)), alternatives: $group, goalRefusal: $refusals[0] ?? null);
+            $members[] = new UnionMember($sort);
+        }
+
+        if (count($specs) === 1) {
+            $only = $specs[0];
+
+            return new VarSpec($only->sort, $only->min, $only->max, description: $description, alternatives: $only->alternatives, facts: $only->facts, constant: $only->constant, nonEmpty: $only->nonEmpty, goalRefusal: $only->goalRefusal);
+        }
+
+        // The members are in the canonical order of the sort, and so are their specs.
+        $order = array_keys($members);
+        usort($order, static fn (int $a, int $b): int => UnionSort::compare($members[$a], $members[$b]));
+        $union = new UnionSort(array_map(static fn (int $position): UnionMember => $members[$position], $order));
+        $ordered = array_map(static fn (int $position): VarSpec => $specs[$position], $order);
+        $refusals = array_values(array_filter(array_map(static fn (VarSpec $spec): ?string => $spec->goalRefusal, $ordered)));
+
+        return new VarSpec(Sort::union($union), description: $description, members: $ordered, goalRefusal: $refusals[0] ?? null);
     }
-
     /**
      * A string with the facts its accessory types state. Types that say where the string comes from,
      * or that are not made of such facts, are an assumption on an input and cannot be a goal.
@@ -302,7 +354,13 @@ final class TypeMapper
         $specs = [];
         foreach ($array->getValueTypes() as $position => $valueType) {
             $spec = $this->map($valueType, $line, $input);
-            if ($input && ($spec->sort->isFloat() || ($spec->sort->isNullable() && $spec->inner?->sort->isFloat() === true))) {
+            if (self::holdsUnion($spec->sort)) {
+                throw new VerificationRejected(
+                    sprintf('Type %s is not supported in verified methods: a union inside an array shape is not modelled yet. Declare the field %s with a single type.', $spec->description, $names[$position]),
+                    $line,
+                );
+            }
+            if ($input && self::acceptsIntAsFloat($spec->sort)) {
                 throw new VerificationRejected(
                     sprintf('Type %s is not supported for an input: PHP does not convert the values of an array and PHPStan accepts an int for a float in an array shape, so the field %s may hold an int. Use int (for example cents) or a data class with a native float property.', $description, $names[$position]),
                     $line,
@@ -347,7 +405,17 @@ final class TypeMapper
                 $line,
             );
         }
-        if ($input && $elementSort->isFloat()) {
+        if (self::holdsUnion($elementSort)) {
+            throw new VerificationRejected(
+                sprintf(
+                    'Type %s is not supported in verified methods: its elements have type %s, and a list must hold a single supported type (int, bool, float, string, an enum, a readonly data class, an array shape, or a nullable version of these).',
+                    $description,
+                    $elementType->describe(VerbosityLevel::value()),
+                ),
+                $line,
+            );
+        }
+        if ($input && self::acceptsIntAsFloat($elementSort)) {
             throw new VerificationRejected(
                 sprintf('Type %s is not supported for an input: PHP does not convert the values of an array and PHPStan accepts an int for a float in a list, so an element may hold an int. Use int (for example cents) or a list of data classes with a native float property.', $description),
                 $line,
@@ -449,12 +517,13 @@ final class TypeMapper
 
                 try {
                     $fieldSpec = $this->map($fieldType, $line, true);
-                    if (self::holdsFloat($fieldSpec->sort) && !$this->convertsToFloat($declared->getNativeType())) {
+                    if (self::acceptsIntAsFloat($fieldSpec->sort) && !$this->convertsToFloat($declared->getNativeType())) {
                         $unmodelled[$property->getName()] = sprintf(
-                            'Property %s cannot be read in a verified method: its PHPDoc type is %s but its native type is %s, so an int assigned to it stays an int. Declare float natively.',
+                            'Property %s cannot be read in a verified method: its PHPDoc type is %s but its native type is %s, so an int assigned to it stays an int. Declare %s natively.',
                             $label,
                             $fieldType->describe(VerbosityLevel::typeOnly()),
                             $declared->getNativeType()->describe(VerbosityLevel::typeOnly()),
+                            self::withoutNull($fieldSpec->sort)->describe(),
                         );
                         $publicReadonly[$property->getName()] = sprintf('$%s (%s): %s', $property->getName(), $typeName, $unmodelled[$property->getName()]);
                         continue;
@@ -538,9 +607,31 @@ final class TypeMapper
         );
     }
 
-    public static function holdsFloat(Sort $sort): bool
+    /**
+     * Whether PHP turns an int into a float for a value of this sort: it is a float, or a union
+     * with a float member and no int member, such as float|string, which receives 5 as 5.0.
+     * The conversion belongs to the native type, which is why the PHPDoc type alone is not enough.
+     */
+    public static function acceptsIntAsFloat(Sort $sort): bool
     {
-        return $sort->isFloat() || ($sort->isNullable() && $sort->inner?->isFloat() === true);
+        $plain = self::withoutNull($sort);
+        if ($plain->isFloat()) {
+            return true;
+        }
+
+        return $plain->union !== null
+            && $plain->union->positionOf(Sort::float()) !== null
+            && $plain->union->positionOf(Sort::int()) === null;
+    }
+
+    private static function withoutNull(Sort $sort): Sort
+    {
+        return $sort->isNullable() && $sort->inner !== null ? $sort->inner : $sort;
+    }
+
+    private static function holdsUnion(Sort $sort): bool
+    {
+        return self::withoutNull($sort)->isUnion();
     }
 
     /**
@@ -549,7 +640,7 @@ final class TypeMapper
     public function convertsToFloat(Type $native): bool
     {
         try {
-            return self::holdsFloat($this->map($native, 0)->sort);
+            return self::acceptsIntAsFloat($this->map($native, 0)->sort);
         } catch (VerificationRejected) {
             return false;
         }
