@@ -39,6 +39,9 @@ final class TypeMapper
 
     private ?VerificationRejected $recursion = null;
 
+    /** The latest rejection of a restricted int next to a float in an input: a union around it keeps that reason instead of a generic one. */
+    private ?VerificationRejected $restrictedInt = null;
+
     /** How many properties a message names before it counts the rest. */
     private const LISTED_PROPERTIES = 5;
     private const SUPPORTED_CLASSES = 'only enums, readonly data classes, lists, array shapes with string keys and scalars are';
@@ -168,7 +171,7 @@ final class TypeMapper
             try {
                 $spec = $this->map($member, $line, $input);
             } catch (VerificationRejected $unsupported) {
-                if ($unsupported === $this->recursion) {
+                if ($unsupported === $this->recursion || $unsupported === $this->restrictedInt) {
                     throw $unsupported;
                 }
 
@@ -192,6 +195,18 @@ final class TypeMapper
                 );
             }
             $groups[$spec->sort->smt][] = $spec;
+        }
+
+        if ($input && isset($groups[Sort::float()->smt], $groups[Sort::int()->smt])) {
+            foreach ($groups[Sort::int()->smt] as $spec) {
+                if ($spec->min !== null || $spec->max !== null || $spec->alternatives !== []) {
+                    // PHPStan lets any int through a float member, so a range or a literal on the int member is not guaranteed.
+                    throw $this->restrictedInt = new VerificationRejected(
+                        sprintf('Type %s is not supported as an input: PHPStan accepts any int for its float member, so the restriction on its int member is not guaranteed. Declare int|float and state the range with #[Requires], such as #[Requires(\'!is_int($x) || ($x >= 0 && $x <= 10)\')].', $description),
+                        $line,
+                    );
+                }
+            }
         }
 
         /** @var list<VarSpec> $specs one per sort */
@@ -381,7 +396,7 @@ final class TypeMapper
         try {
             $element = $this->map($elementType, $line, $input);
         } catch (VerificationRejected $unsupported) {
-            if ($unsupported !== $this->recursion && TypeCombinator::removeNull($elementType) instanceof UnionType) {
+            if ($unsupported !== $this->recursion && $unsupported !== $this->restrictedInt && TypeCombinator::removeNull($elementType) instanceof UnionType) {
                 throw new VerificationRejected(
                     sprintf(
                         'Type %s is not supported in verified methods: its elements have type %s, and a list must hold a single supported type (int, bool, float, string, an enum, a readonly data class, an array shape, or a nullable version of these).',
@@ -468,7 +483,7 @@ final class TypeMapper
         try {
             $value = $this->map($valueType, $line, $input);
         } catch (VerificationRejected $unsupported) {
-            if ($unsupported !== $this->recursion && TypeCombinator::removeNull($valueType) instanceof UnionType) {
+            if ($unsupported !== $this->recursion && $unsupported !== $this->restrictedInt && TypeCombinator::removeNull($valueType) instanceof UnionType) {
                 throw $this->mixedMapValues($description, $valueType, $line);
             }
 

@@ -689,8 +689,9 @@ final class ReplayFixture
     }
 
     /**
-     * @param int<0, 100>|float $x
+     * @param int|float $x
      */
+     #[Requires('!is_int($x) || ($x >= 0 && $x <= 100)')]
     #[Ensures('$result >= 0 && $result <= 100')]
     public static function narrowedToTheIntMemberButTooBig(int|float $x): int
     {

@@ -47,8 +47,9 @@ final class UnionNarrowingFixture
     }
 
     /**
-     * @param int<0, 100>|float $x
+     * @param int|float $x
      */
+     #[Requires('!is_int($x) || ($x >= 0 && $x <= 100)')]
     #[Ensures('$result >= 0 && $result <= 200')]
     public static function earlyReturnNarrowsToTheIntMember(int|float $x): int
     {
@@ -60,8 +61,9 @@ final class UnionNarrowingFixture
     }
 
     /**
-     * @param int<0, 100>|float $x
+     * @param int|float $x
      */
+     #[Requires('!is_int($x) || ($x >= 0 && $x <= 100)')]
     #[Ensures('$result >= 0 && $result <= 100')]
     public static function earlyReturnCanBeWrong(int|float $x): int
     {
@@ -73,8 +75,9 @@ final class UnionNarrowingFixture
     }
 
     /**
-     * @param int<0, 100>|float $x
+     * @param int|float $x
      */
+     #[Requires('!is_int($x) || ($x >= 0 && $x <= 100)')]
     #[Ensures('$result >= 0 && $result <= 101')]
     public static function ternaryNarrows(int|float $x): int
     {
@@ -82,8 +85,9 @@ final class UnionNarrowingFixture
     }
 
     /**
-     * @param int<0, 100>|float $x
+     * @param int|float $x
      */
+     #[Requires('!is_int($x) || ($x >= 0 && $x <= 100)')]
     #[Ensures('$result >= 0 && $result <= 101')]
     public static function conjunctionNarrowsItsRightOperand(int|float $x): int
     {
@@ -95,8 +99,9 @@ final class UnionNarrowingFixture
     }
 
     /**
-     * @param int<0, 100>|float $x
+     * @param int|float $x
      */
+     #[Requires('!is_int($x) || ($x >= 0 && $x <= 100)')]
     #[Ensures('$result >= 0 && $result <= 101')]
     public static function disjunctionNarrowsItsRightOperand(int|float $x): int
     {
@@ -179,8 +184,9 @@ final class UnionNarrowingFixture
     }
 
     /**
-     * @param int<0, 100>|float $x
+     * @param int|float $x
      */
+     #[Requires('!is_int($x) || ($x >= 0 && $x <= 100)')]
     #[Ensures('$result >= 0 && $result <= 101')]
     public static function matchTrueArmNarrows(int|float $x): int
     {
@@ -280,8 +286,9 @@ final class UnionNarrowingFixture
     }
 
     /**
-     * @param int<0, 100>|float $x
+     * @param int|float $x
      */
+     #[Requires('!is_int($x) || ($x >= 0 && $x <= 100)')]
     #[Requires('is_int($x)')]
     #[Ensures('$result >= 1 && $result <= 101')]
     public static function requiresNarrowsTheBody(int|float $x): int
@@ -567,8 +574,9 @@ final class UnionNarrowingFixture
     }
 
     /**
-     * @param int<0, 100>|float $x
+     * @param int|float $x
      */
+     #[Requires('!is_int($x) || ($x >= 0 && $x <= 100)')]
     #[Requires('is_int($x)')]
     #[Ensures('$result <= 100')]
     public static function requiresIsIntAndTheContractIsWrong(int|float $x): int
@@ -577,8 +585,9 @@ final class UnionNarrowingFixture
     }
 
     /**
-     * @param int<0, 100>|float|string $x
+     * @param int|float|string $x
      */
+     #[Requires('!is_int($x) || ($x >= 0 && $x <= 100)')]
     #[Ensures('$result <= 100')]
     public static function anArmAfterAFailedArmNarrows(int|float|string $x): int
     {
