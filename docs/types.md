@@ -720,7 +720,7 @@ final readonly class Receipt
 
 A method of the class, declared in any file, such as `$this->available()` or a getter, can be called if the class is `final`, or the method `final` or `private`: see [Calls to other methods](writing-contracts.md#calls-to-other-methods).
 
-Not supported: reading a property that is left out of the model, reading `$c->x` from a class that declares a private `$x` when `$c` is an instance of a subclass (PHP reads the private property of the calling class), `$a === $b` and `$a == $b` between objects (identity is not modelled, compare the fields), writing to a property, and `instanceof`.
+Not supported: reading a property that is left out of the model, reading `$c->x` from a class that declares a private `$x` when `$c` is an instance of a subclass (PHP reads the private property of the calling class), `$a === $b` and `$a == $b` between objects (identity is not modelled, compare the fields), writing to a property, and `instanceof` on anything but a union of data classes, a nullable union or a nullable data class (`$mass instanceof Kg` narrows `Kg|Lb`; it is rejected when a subclass of a member could also be the class, or when the class is not a member).
 
 A data class can carry its own rules. `$this` is a record of its properties, read like a parameter:
 

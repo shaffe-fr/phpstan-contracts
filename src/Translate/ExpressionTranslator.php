@@ -143,6 +143,7 @@ final class ExpressionTranslator
             $expr instanceof Node\Scalar\InterpolatedString => $this->interpolate($expr, $env, $pc),
             $expr instanceof Expr\Array_ => $this->arrayLiteral($expr, $env, $pc),
             $expr instanceof Expr\ArrayDimFetch => $this->arrayDimFetch($expr, $env, $pc),
+            $expr instanceof Expr\Instanceof_ => $this->instanceOf($expr, $env, $pc),
             default => throw $this->reject($expr, $this->explainUnsupported($expr)),
         };
     }
@@ -335,7 +336,136 @@ final class ExpressionTranslator
             }
         }
 
+        if ($condition instanceof Expr\Instanceof_) {
+            return $this->narrowInstance($condition, $truth, $env);
+        }
+
         return $env;
+    }
+
+    /**
+     * `$x instanceof C` keeps the members of the union that are a C when it holds, and the others when it does not.
+     * A check that the translation rejects narrows nothing: the translation reports it.
+     *
+     * @param array<string, Term> $env
+     * @return array<string, Term>
+     */
+    private function narrowInstance(Expr\Instanceof_ $condition, bool $truth, array $env): array
+    {
+        $path = $this->pathOf($condition->expr);
+        $current = $path === null ? null : $this->viewOf($condition->expr, $path, $env);
+        if ($current === null) {
+            return $env;
+        }
+        try {
+            $decisions = $this->instanceDecisions($condition, $current->sort);
+        } catch (VerificationRejected) {
+            return $env;
+        }
+
+        return $this->narrowMembers($condition->expr, 'instance', $truth, $env, $decisions);
+    }
+
+    /**
+     * @param array<string, Term> $env
+     */
+    private function instanceOf(Expr\Instanceof_ $expr, array $env, Term $pc): Term
+    {
+        $subject = $this->translate($expr->expr, $env, $pc);
+        $decisions = $this->instanceDecisions($expr, $subject->sort);
+        $nullable = $subject->sort->isNullable() && $subject->sort->inner !== null;
+        $plain = $nullable ? $subject->sort->inner : $subject->sort;
+        if (!$plain->isUnion()) {
+            // A data class or enum, which is a C (the check is rejected otherwise): true when it holds a value.
+            return $nullable ? Smt::not(Smt::isNone($subject)) : Smt::bool(true);
+        }
+
+        $value = $nullable ? Smt::unwrap($subject) : $subject;
+        $testers = [];
+        foreach ($decisions as $position => $isInstance) {
+            if ($isInstance) {
+                $testers[] = Smt::unionIs($value, $position);
+            }
+        }
+        $any = Smt::any(...$testers);
+
+        return $nullable ? Smt::all(Smt::not(Smt::isNone($subject)), $any) : $any;
+    }
+
+    /**
+     * For each member of a union, or the only member of a nullable data class or enum, whether every value of
+     * that member is a C. A member that is not a class (an int, a string) never is. The check is rejected when
+     * a subclass of a member could be a C without the member being one, and when no member can be a C: the check
+     * would be always false. A data class that is a C is accepted (it is what a union is narrowed to), and is true.
+     *
+     * @return array<int, bool> by position in the union (position 0 for the only member of a nullable)
+     */
+    private function instanceDecisions(Expr\Instanceof_ $expr, Sort $sort): array
+    {
+        if (!$expr->class instanceof Name) {
+            throw $this->reject($expr, '$x instanceof with a class that is not written as a name is not supported: write the class name.');
+        }
+        $original = $expr->class->getAttribute('originalName');
+        $written = $original instanceof Name ? $original->toString() : $expr->class->toString();
+        $className = $this->classes->resolve($expr->class, $this->lineOf($expr));
+        if (!$this->lookups->hasClass($className)) {
+            throw $this->reject($expr, sprintf('Cannot resolve class %s; write its fully qualified name.', $written));
+        }
+        $target = $this->lookups->getClass($className);
+
+        $nullable = $sort->isNullable() && $sort->inner !== null;
+        $plain = $nullable ? $sort->inner : $sort;
+        $path = $this->pathOf($expr->expr);
+        $subject = $path === null ? $this->printer->prettyPrintExpr($expr->expr) : '$' . $path;
+        $members = $plain->isUnion() ? array_map(static fn (UnionMember $member): Sort => $member->sort, $plain->union->members ?? []) : [$plain];
+        $literals = $plain->isUnion() ? array_map(static fn (UnionMember $member): bool => $member->literal !== null, $plain->union->members ?? []) : [false];
+        $decisions = [];
+        foreach ($members as $position => $member) {
+            $memberClass = $literals[$position] ? null : self::classNameOf($member);
+            if ($memberClass === null || !$this->lookups->hasClass($memberClass)) {
+                $decisions[$position] = false;
+                continue;
+            }
+            $class = $this->lookups->getClass($memberClass);
+            $decision = InstanceCheck::decide(
+                $class->is($target->getName()),
+                $class->isEnum() || $class->isFinalByKeyword(),
+                InstanceCheck::isImplementable($target->getName(), $target->isInterface()),
+                $target->is($class->getName()),
+            );
+            if ($decision === InstanceCheck::Undecided) {
+                $short = substr($class->getName(), (int) strrpos('\\' . $class->getName(), '\\'));
+
+                throw $this->reject($expr, sprintf(
+                    '%s instanceof %s cannot be decided from the type %s: %s is not final, so a subclass of %s could also be an instance of %s. Make %s final, or compare with a member of the union.',
+                    $subject,
+                    $written,
+                    $sort->describe(),
+                    $short,
+                    $short,
+                    $written,
+                    $short,
+                ));
+            }
+            $decisions[$position] = $decision === InstanceCheck::Always;
+        }
+
+        if (!in_array(true, $decisions, true)) {
+            throw $this->reject($expr, sprintf(
+                '%s is not a member of the type %s, so %s instanceof %s is always false; remove the check.',
+                $written,
+                $sort->describe(),
+                $subject,
+                $written,
+            ));
+        }
+
+        return $decisions;
+    }
+
+    private static function classNameOf(Sort $sort): ?string
+    {
+        return $sort->record->className ?? $sort->enum->className ?? null;
     }
 
     public function reject(Node $at, string $message): VerificationRejected
@@ -2226,7 +2356,30 @@ final class ExpressionTranslator
             throw $this->reject($expr, sprintf('An array shape is read with [\'%1$s\'], not ->%1$s.', $property));
         }
 
+        if ($object->sort->isUnion()) {
+            $classes = array_values(array_filter(array_map(
+                static fn (UnionMember $member): ?string => $member->hasPayload() ? self::shortClassName($member->sort) : null,
+                $object->sort->union->members ?? [],
+            )));
+            if ($classes !== []) {
+                $subject = $this->pathOf($expr->var);
+
+                throw $this->reject($expr, sprintf(
+                    'Property access ->%s is not supported on a %s: check its class first, such as with %s instanceof %s.',
+                    $property,
+                    $object->sort->describe(),
+                    $subject === null ? '$value' : '$' . $subject,
+                    $classes[0],
+                ));
+            }
+        }
+
         throw $this->reject($expr, sprintf('Property access ->%s is not supported on a %s.', $property, $object->sort->describe()));
+    }
+
+    private static function shortClassName(Sort $sort): ?string
+    {
+        return $sort->record?->shortName() ?? $sort->enum?->shortName();
     }
 
     /**
@@ -2539,11 +2692,12 @@ final class ExpressionTranslator
      * can still be null stays nullable. A condition that no member can satisfy (or all members always satisfy)
      * leaves the view alone: the path it guards is dead, and nothing is assumed about it.
      *
-     * @param 'int'|'float'|'string'|'bool'|'false'|'true' $kind
+     * @param 'int'|'float'|'string'|'bool'|'false'|'true'|'instance' $kind
      * @param array<string, Term> $env
+     * @param array<int, bool> $instances for `instance`, whether each member by its position in the view is a C
      * @return array<string, Term>
      */
-    private function narrowMembers(Expr $subject, string $kind, bool $holds, array $env): array
+    private function narrowMembers(Expr $subject, string $kind, bool $holds, array $env, array $instances = []): array
     {
         $path = $this->pathOf($subject);
         $current = $path === null ? null : $this->viewOf($subject, $path, $env);
@@ -2557,7 +2711,7 @@ final class ExpressionTranslator
 
         if (!$plain->isUnion() || $plain->union === null) {
             // `is_int($x)` on `?int` is true only for a value that is not null.
-            if ($holds && $nullable && Smt::sortHasType($plain, $kind)) {
+            if ($holds && $nullable && ($kind === 'instance' ? ($instances[0] ?? false) : Smt::sortHasType($plain, $kind))) {
                 $env[$path] = $this->encoding->define('nn', Smt::unwrap($current));
             }
 
@@ -2565,7 +2719,8 @@ final class ExpressionTranslator
         }
 
         $literal = $kind === 'true' || $kind === 'false';
-        $maybe = static fn (UnionMember $member): bool => match ($kind) {
+        $maybe = static fn (UnionMember $member, int $position): bool => match ($kind) {
+            'instance' => $instances[$position] ?? false,
             'int' => $member->sort->isInt(),
             'float' => $member->sort->isFloat(),
             'string' => $member->sort->isString(),
@@ -2574,11 +2729,11 @@ final class ExpressionTranslator
             'false' => $member->literal === false || ($member->literal === null && $member->sort->isBool()),
         };
         // `=== false` is certainly true of the literal `false` member, but only possibly of a `bool` member.
-        $certain = static fn (UnionMember $member): bool => $literal ? $member->literal === ($kind === 'true') : $maybe($member);
+        $certain = static fn (UnionMember $member, int $position): bool => $literal ? $member->literal === ($kind === 'true') : $maybe($member, $position);
 
         $kept = [];
         foreach ($plain->union->members as $position => $member) {
-            if ($holds ? $maybe($member) : !$certain($member)) {
+            if ($holds ? $maybe($member, $position) : !$certain($member, $position)) {
                 $kept[$position] = $member;
             }
         }

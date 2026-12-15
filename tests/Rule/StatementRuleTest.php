@@ -41,7 +41,7 @@ final class StatementRuleTest extends RuleFixtureTestCase
                 'spaceship' => ['contracts.unsupported: Operator "<=>" is not part of the verified subset'],
                 'truthiness' => ['contracts.unsupported: implicit truthiness is not supported'],
                 'variableVariable' => ['contracts.unsupported: Variable variables ($$name) are forbidden'],
-                'instanceOfCheck' => ['contracts.unsupported: is not part of the verified subset'],
+                'instanceOfCheck' => ['contracts.unsupported: Segment is not a member of the type Point, so $point instanceof Segment is always false; remove the check.'],
                 'unknownConstant' => ['contracts.unsupported: Constant PHP_EOL is not part of the verified subset'],
             ],
         ]);

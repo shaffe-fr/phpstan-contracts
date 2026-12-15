@@ -446,7 +446,7 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
             return $this->decodeEnum($name, $literal);
         }
         // A union holds a value of any of its members, which the literal itself tells apart: 5, 5.0, 'a', false.
-        if ($name === 'array' || $name === 'union') {
+        if ($name === 'array' || $name === 'union' || class_exists($name)) {
             $position = 0;
             $value = $this->parseValue($literal, $position, $label);
             $this->skipSpaces($literal, $position);
@@ -629,11 +629,12 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
 
             return true;
         }
+        // Every property, private and protected ones included, as == on objects compares them; floats still compare as in the arms below.
+        if (is_object($expected) && is_object($actual)) {
+            return $expected::class === $actual::class && $this->same((array) $expected, (array) $actual);
+        }
         if (is_float($expected) && is_float($actual) && is_nan($expected) && is_nan($actual)) {
             return true;
-        }
-        if (is_object($expected) && is_object($actual)) {
-            return $expected == $actual;
         }
 
         return $expected === $actual;

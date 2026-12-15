@@ -212,7 +212,7 @@ final class StatementFixture
     #[Pure]
     public static function instanceOfCheck(Point $point): bool
     {
-        return $point instanceof Point;
+        return $point instanceof Segment;
     }
 
     #[Pure]

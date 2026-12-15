@@ -743,6 +743,55 @@ final class ReplayFixture
     {
         return is_numeric($code);
     }
+
+    #[Ensures('$result === ($mass !== null)')]
+    public static function anInstanceCheckIsNotTheNullCheck(ReplayKg|ReplayLb|null $mass): bool
+    {
+        return $mass instanceof ReplayKg;
+    }
+
+    #[Ensures('$result instanceof ReplayLb')]
+    public static function theWrongClassIsBuilt(float $value): ReplayKg|ReplayLb
+    {
+        return new ReplayKg($value);
+    }
+
+    #[Ensures('$result >= 0.0')]
+    public static function aPropertyHoldingAUnionIsNarrowed(ReplayWeighing $weighing): float
+    {
+        if ($weighing->mass instanceof ReplayKg) {
+            return $weighing->mass->value;
+        }
+        return $weighing->mass->value * 0.5;
+    }
+
+    #[Ensures('$result >= 0.0')]
+    public static function aCallThatTakesAUnion(ReplayKg|ReplayLb $mass): float
+    {
+        return self::inKilograms($mass);
+    }
+
+    #[Ensures('$result instanceof ReplayKg')]
+    public static function aCallThatReturnsAUnion(float $value): ReplayKg|ReplayLb
+    {
+        return self::lighter($value);
+    }
+
+    private static function inKilograms(ReplayKg|ReplayLb $mass): float
+    {
+        if ($mass instanceof ReplayKg) {
+            return $mass->value;
+        }
+        return $mass->value * 0.5;
+    }
+
+    private static function lighter(float $value): ReplayKg|ReplayLb
+    {
+        if ($value > 0.0) {
+            return new ReplayKg($value);
+        }
+        return new ReplayLb($value);
+    }
     private static function twice(int $x): int
 
     {
@@ -761,5 +810,26 @@ final class ReplayFactoryException extends \RuntimeException
     public static function forValue(int $value): self
     {
         return new self('Invalid value ' . $value);
+    }
+}
+
+final readonly class ReplayKg
+{
+    public function __construct(public float $value)
+    {
+    }
+}
+
+final readonly class ReplayLb
+{
+    public function __construct(public float $value)
+    {
+    }
+}
+
+final readonly class ReplayWeighing
+{
+    public function __construct(public ReplayKg|ReplayLb $mass)
+    {
     }
 }
