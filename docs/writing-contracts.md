@@ -163,13 +163,17 @@ A contract on a method without a body, in an interface or on an abstract method,
 | `echo`, `global`, `static`, `unset` | `Side effects and global or static state are forbidden in verified methods.` |
 | assignment to a property or a variable variable | `Only assignments to local variables are allowed (no property, array or dynamic writes); appending is supported on a list built in the method ($list = []; $list[] = $value), or write $list = [...$list, $value].` |
 | `$list[$i] = $x`, `$list[$i] += $x` | `Only appending to a list ($list[] = $value) is supported: writing $list[$i] can add a key out of order, which turns the list into another kind of array.` |
-| `$shape['key'] = $x` | `Writing to an array shape is not supported: build a new shape literal, such as ['net' => $net, 'vat' => $vat].` |
+| `$shape['key'] = $x`, `$map[$key] = $x` where the array is a parameter, a property or a copy of one | `Writing to $totals, an array received from outside the method, is not supported: an element of it can be a PHP reference shared with the caller, and the write would change the caller's variable too. Build a new array in the method.` |
+| `$shape['key'] = $x` on a shape that is not exactly one literal (a ternary of two literals, for example) | `Writing to an array shape is not supported: build a new shape literal, such as ['net' => $net, 'vat' => $vat].` |
+| `$map[] = $x` on an array with keys built in the method | `Appending ($counts[] = $value) to an array<string, int> is not supported: PHP appends at the next free int key, which depends on the history of the array. Write the key, $counts[$key] = $value.` |
+| `$counts[$id] = $x` on an `array<string, V>`, or `$counts[$name] = $x` on an `array<int, V>` | `The key of an array<string, int> must be a string, not an int: PHP converts '1' to the key 1, so mixing int and string keys is not modelled.` |
+| `$counts['5'] = $x`, a literal string key that PHP turns into an int | `The key '5' is converted by PHP to the int key 5: write the int 5, or a key that is not a decimal number.` |
 | `$a[$i][$j] = $x`, `$a[$i][] = $x` | `Nested writes such as $a[$i][$j] = ... are not supported: only appending to a local list variable ($list[] = $value) is.` |
 | `$items[] = $x` where `$items` is a parameter, or a copy of one | `Appending to $items, a list received from outside the method, is not supported: PHP appends at the array's next free key, which can be past count($items) after an unset() by the caller, so the result may not be a list. Write $items = [...$items, $value] instead, which always builds a list.` |
 | `$l[] = $x` on a variable that is not defined yet | `Appending to $missing, which is not defined at this point, would create an array; start with $missing = [].` |
 | `$shape[] = $x` | `Appending to an array shape is not supported: build a new shape literal.` |
 | `[$a, $b] = $list`, `list($a, $b) = $list` | `Destructuring ([$a, $b] = ...) is not supported: read the elements with $list[0] and $list[1], or with their key, such as $shape['net'].` |
-| `unset($list[$i])` | `unset() is not supported: removing an element leaves a gap in the keys of a list, which is then no longer a list. Build the list without that element, with a literal or with $list[] = $value.` |
+| `unset($list[$i])`, `unset($map[$key])` | `unset() is not supported: removing a key is not modelled. Build the array without that key.` |
 | a bare `return;` | `A bare return is not supported: verified methods must return a value.` |
 | a variable that changes type | `Variable $x changes type from int to bool.` |
 | `$x = null;` for a variable with no type yet | `Cannot infer a type for $x from null; assign a value of the type it will hold, or give a nullable parameter.` |
@@ -245,7 +249,8 @@ Everything in the table in [the contract language](#the-contract-language) works
 | a tuple or an int key, `array{int, string}` | `Type array{int, string} is not supported: array shapes are only supported with string keys. Use array{amount: int, label: string} or a data class.` |
 | the empty shape `array{}` | `Type array{} is not supported: declare list<T> for a list that may be empty.` |
 | a list or a shape of floats as an input | `Type list<float> is not supported for an input: PHP does not convert the values of an array and PHPStan accepts an int for a float in a list, so an element may hold an int. Use int (for example cents) or a list of data classes with a native float property.` |
-| an array literal with int keys, or with string keys that PHP converts to ints, such as `'1'` | `Integer keys, and string keys that PHP converts to integers such as '1', are not supported in array literals: write a list without keys, or use non-numeric string keys.` |
+| an array literal with string keys that PHP converts to ints, such as `'1'` | `The key '1' is converted by PHP to the int key 1: write the int 1, or a key that is not a decimal number.` |
+| an array literal with both int and string keys, `[1 => 'a', 'b' => 'c']` | `An array literal with both int and string keys is not supported: declare array<string, V> or array<int, V>, and use keys of one type.` |
 | a literal mixing keys and no keys, `[1, 'a' => 2]` | `An array literal is either a list without keys, such as [1, 2], or a shape with string keys, such as ['net' => 1]; mixing the two is not supported.` |
 | a duplicate key in a literal | `Key 'net' appears twice in this array literal; PHP keeps the last value. Write it once.` |
 | elements of different types, `[1, 'a']`, `[1, 2.0]` | `The elements of this list have different types (int and string); a list must hold a single type. Convert the elements first, such as (float) $x, or use an array shape with a key per value.` |
@@ -829,6 +834,7 @@ Besides your contracts, every checked method must satisfy a set of safety condit
 | Representable cast | `(int) $float` can receive `NAN`, an infinity, or a value outside the `int` range | `contracts.invalidCast` |
 | Existing list key | `$list[$i]` can read a key that does not exist: PHP warns and yields `null` | `contracts.undefinedKey` |
 | Loop bound | a `foreach` over a list that can have more elements than the proof unrolls: a limit of the proof, not a bug in the code | `contracts.loopBound` |
+| String keys only | `$map[$key] = $value` on an `array<string, V>` built in the method can use a key that PHP converts to an int, such as `'0'` | `contracts.intKey` |
 | Return type respected | the returned value can leave the domain of its declared type, such as a PHPDoc range or a field range of a data class | `contracts.returnType` |
 | No undeclared exception | a `throw` can be reached where the [`#[Throws]`](#exceptions) declarations do not allow it | `contracts.unexpectedThrow` |
 | Callee preconditions respected | a [call to another method](#calls-to-other-methods), in any file, can break one of its `#[Requires]` | `contracts.requiresViolated` |
@@ -850,6 +856,7 @@ Each condition is checked **under the path that reaches it**. In `$parts > 0 && 
 | `contracts.invalidCast` | `(int)` of a float that can be `NAN`, infinite or out of range: PHP 8.3 and 8.4 wrap the value or return 0, PHP 8.5 also raises a warning. | Bound the float, or exclude `NAN` and infinities with `#[Requires]`. |
 | `contracts.undefinedKey` | A list read `$list[$i]` whose key may not exist. | Guard the read with `$i >= 0 && $i < count($list)` or `isset($list[$i])`, or state the range with `#[Requires]`. |
 | `contracts.loopBound` | A `foreach` over a list that can have more elements than the proof unrolls. This is a limit of the proof, not a bug in the code. | Bound the list with `#[Requires('count($list) <= 50')]`, or raise `contracts.loopUnroll`. |
+| `contracts.intKey` | A write `$map[$key] = $value` to an array built in the method whose key can be a decimal number such as `'0'`: PHP stores it under the int key, so the array no longer has only string keys. | Declare the key `non-decimal-int-string`, check it with `!is_numeric($key)`, or use literal keys. |
 | `contracts.returnType` | The method can return a value that its declared type excludes. | Fix the computation, or widen the declared type. |
 | `contracts.unexpectedThrow` | A `throw` can be reached where no `#[Throws]` allows it, or where the `#[Throws]` declarations do not allow it; the message then lists the conditions that allow it. | Declare it with its condition, or fix the guard. |
 | `contracts.throwsViolated` | The method can return although the condition of a `#[Throws]` holds. | Fix the guard, or the condition. |

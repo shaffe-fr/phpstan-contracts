@@ -1381,6 +1381,99 @@ final class SemanticsTest extends TestCase
     }
 
     /**
+     * `$map[$key] = $value` on a map, through `Smt::emptyMapOf()`, `Smt::mapLiteral()` and `Smt::mapPut()`, against
+     * the PHP array built by the same writes: an existing key keeps its position and takes the new value, a new key
+     * goes to the end, and `1` and `'1'` are the same key. After every write the count, the order of the keys, the
+     * presence and the value of every key of the pool, and `in_array()` are those of PHP.
+     */
+    public function testMapWritesMatchPhpArrays(): void
+    {
+        $stringKeys = [1, '1', '01', '-0', 0, '0', -1, 'a', '', ' 1', 'b', '9223372036854775807', '9223372036854775808', PHP_INT_MIN];
+        $intKeys = [0, 1, -1, 2, 42, PHP_INT_MAX, PHP_INT_MIN, -5];
+        $values = [0, 1, -7, PHP_INT_MAX, 100];
+
+        mt_srand(29);
+        foreach (['string' => [Sort::string(), $stringKeys], 'int' => [Sort::int(), $intKeys]] as $name => [$keySort, $pool]) {
+            $mapSort = Sort::map($keySort, Sort::int());
+            $encoding = new Encoding();
+            $encoding->registerSort($mapSort);
+            $declarations = [...(new ScriptRenderer())->declarations($encoding), sprintf('(declare-const base %s)', $mapSort->smt)];
+            $base = Smt::symbol('base', $mapSort);
+
+            $definitions = [];
+            $claims = [];
+            for ($run = 0; $run < 14; ++$run) {
+                $php = [];
+                $definitions[] = sprintf('(define-fun %s_%d_0 () %s %s)', $name, $run, $mapSort->smt, Smt::emptyMapOf($mapSort, $base)->smt);
+                $steps = $run === 0 ? 0 : mt_rand(1, 7);
+                $current = Smt::symbol(sprintf('%s_%d_0', $name, $run), $mapSort);
+                for ($step = 1; $step <= $steps; ++$step) {
+                    $key = $pool[mt_rand(0, count($pool) - 1)];
+                    $value = $values[mt_rand(0, count($values) - 1)];
+                    $php[$key] = $value;
+                    $next = sprintf('%s_%d_%d', $name, $run, $step);
+                    $definitions[] = sprintf('(define-fun %s () %s %s)', $next, $mapSort->smt, Smt::mapPut($current, $this->keyTerm($keySort, $key), Smt::int($value))->smt);
+                    $current = Smt::symbol($next, $mapSort);
+
+                    $claims = [...$claims, ...$this->claimsAboutAMap($current, $keySort, $php, $pool, $values)];
+                }
+                $claims = [...$claims, ...$this->claimsAboutAMap($current, $keySort, $php, $pool, $values)];
+            }
+
+            // A literal of distinct keys is the writes of those keys in order.
+            $literalKeys = $keySort->isString() ? ['b', '01', 'a', '1'] : [5, -1, 0, PHP_INT_MAX];
+            $php = [];
+            foreach ($literalKeys as $position => $key) {
+                $php[$key] = $values[$position];
+            }
+            $literal = Smt::mapLiteral($mapSort, array_map(fn (int|string $key): Term => $this->keyTerm($keySort, $key), $literalKeys), array_map(static fn (int $value): Term => Smt::int($value), array_slice($values, 0, count($literalKeys))), $base);
+            $definitions[] = sprintf('(define-fun %s_literal () %s %s)', $name, $mapSort->smt, $literal->smt);
+            $claims = [...$claims, ...$this->claimsAboutAMap(Smt::symbol($name . '_literal', $mapSort), $keySort, $php, $pool, $values)];
+
+            $failed = [];
+            foreach ($this->z3->holds($claims, $declarations, $definitions) as $position => $holds) {
+                if (!$holds) {
+                    $failed[] = $claims[$position];
+                }
+            }
+            self::assertSame([], array_slice($failed, 0, 5), sprintf('%d of %d claims about writes to maps with %s keys differ from PHP.', count($failed), count($claims), $name));
+            self::assertGreaterThan(300, count($claims));
+        }
+    }
+
+    /**
+     * What PHP says about the array `$php`, as claims about the map term: count, the keys in order, and for every
+     * key of the pool whether it is there and its value, and the search of values.
+     *
+     * @param array<array-key, int> $php
+     * @param list<int|string> $pool
+     * @param list<int> $values
+     * @return list<string>
+     */
+    private function claimsAboutAMap(Term $map, Sort $keySort, array $php, array $pool, array $values): array
+    {
+        $claims = [sprintf('(= %s %d)', Smt::mapLength($map)->smt, count($php))];
+        foreach (array_keys($php) as $position => $key) {
+            $claims[] = Smt::eq(Smt::mapKeyAt($map, Smt::int($position)), $this->keyTerm($keySort, $key))->smt;
+        }
+        foreach ($pool as $probe) {
+            $key = $this->keyTerm($keySort, $probe);
+            $claims[] = Smt::eq(Smt::mapHasKey($map, $key), Smt::bool(array_key_exists($probe, $php)))->smt;
+            if (array_key_exists($probe, $php)) {
+                $claims[] = Smt::eq(Smt::mapValue($map, $key), Smt::int($php[$probe]))->smt;
+            }
+        }
+        foreach ([...$values, 3] as $needle) {
+            $claims[] = Smt::eq(
+                Smt::mapContains($map, static fn (Term $value): Term => Smt::phpEquals($value, Smt::int($needle))),
+                Smt::bool(in_array($needle, $php, true)),
+            )->smt;
+        }
+
+        return $claims;
+    }
+
+    /**
      * The map `$php` as a term: the keys at their positions in insertion order, the position of each key,
      * and the values. The cells outside the keys are junk (`$base`) or absent (`pos` is -1).
      *

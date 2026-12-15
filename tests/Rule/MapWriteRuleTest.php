@@ -1,0 +1,95 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhpstanContracts\Tests\Rule;
+
+use PhpstanContracts\Tests\Fixtures\MapWriteFixture;
+use PhpstanContracts\Tests\Support\RuleFixtureTestCase;
+
+final class MapWriteRuleTest extends RuleFixtureTestCase
+{
+    public function testArraysBuiltInTheMethodAreProvenOrRefutedAndEverythingElseIsRejectedWithAReason(): void
+    {
+        $this->assertOutcomes([
+            MapWriteFixture::class => [
+                'summary' => [],
+                'summaryBroken' => ['contracts.intKey: `$result[$label] = $kilograms * 2.20462262185` can use a key that PHP converts to an int, such as \'0\': the array would then have an int key, not only string keys. Declare the key non-decimal-int-string, check it with `!is_numeric()`, or use literal keys.'],
+                'summaryWithADeclaredLabel' => [],
+                'summaryWithACheckedLabel' => [],
+                'aLabelThatOverwritesAKey' => ['contracts.ensuresViolated: Postcondition #[Ensures(\'$result["kg"] === $kilograms\')] can be violated.'],
+                'buildsAShapeFieldByField' => [],
+                'overwritesAShapeField' => [],
+                'overwritesAShapeFieldWithAnotherType' => [],
+                'overwritesAShapeFieldWithTheWrongValue' => ['contracts.ensuresViolated: Postcondition #[Ensures(\'$result["net"] === $net + 5\')] can be violated.'],
+                'addsToAShapeField' => [],
+                'buildsAMapWithAKey' => [],
+                'buildsAMapWithAnUncheckedKey' => ['contracts.intKey: `$factors[$unit] = $factor` can use a key that PHP converts to an int, such as \'0\': the array would then have an int key, not only string keys. Declare the key non-decimal-int-string, check it with `!is_numeric()`, or use literal keys.'],
+                'twoKeysGiveOneOrTwoEntries' => [],
+                'twoKeysMayBeTheSame' => ['contracts.ensuresViolated: Postcondition #[Ensures(\'count($result) === 2\')] can be violated.'],
+                'theLastWriteOfAKeyWins' => [],
+                'readsAKeyThatWasNotWritten' => ['contracts.undefinedKey: `$counts[$second]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists($second, $counts)` or `isset($counts[$second])`, or state the range with #[Requires].'],
+                'readsALiteralKeyThatWasNotWritten' => ['contracts.undefinedKey: `$counts[\'total\']` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists(\'total\', $counts)` or `isset($counts[\'total\'])`, or state the range with #[Requires].'],
+                'readsAnIntKeyThatWasNotWritten' => ['contracts.undefinedKey: `$names[$second]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists($second, $names)` or `isset($names[$second])`, or state the range with #[Requires].'],
+                'aWriteToACopyDoesNotChangeTheOriginal' => [],
+                'buildsAnIntKeyedMap' => [],
+                'anIntKeyedLiteral' => [],
+                'anIntKeyedLiteralClaimedToHaveThreeKeys' => ['contracts.ensuresViolated: Postcondition #[Ensures(\'count($result) === 3\')] can be violated.'],
+                'overwritesAnIntKey' => [],
+                'addsToAnIntKey' => [],
+                'addsToAKeyThatWasJustWritten' => [],
+                'setsAKeyOnlyIfItIsMissing' => [],
+                'addsToAKeyThatMayBeMissing' => ['contracts.undefinedKey: `$totals[$key]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists($key, $totals)` or `isset($totals[$key])`, or state the range with #[Requires].'],
+                'readsATableWithAKey' => [],
+                'readsATableWithAKeyThatIsNotThere' => ['contracts.undefinedKey: `$table[$unit]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists($unit, $table)` or `isset($table[$unit])`, or state the range with #[Requires].'],
+                'readsATableWithADefault' => [],
+                'testsTheKeysOfATable' => [],
+                'countsALiteral' => [],
+                'searchesTheValuesOfALiteral' => [],
+                'returnsALiteralAsAMap' => [],
+                'returnsAnEmptyMap' => [],
+                'returnsAnEmptyMapThatWasAssigned' => [],
+                'writesInOneBranch' => [],
+                'writesInOneBranchAndClaimsItAlways' => ['contracts.ensuresViolated: Postcondition #[Ensures(\'count($result) === 1\')] can be violated.'],
+                'writesInBothBranches' => [],
+                'appendsToAMapBuiltHere' => ['contracts.unsupported: Appending ($counts[] = $value) to an array{a: int} is not supported: PHP appends at the next free int key, which depends on the history of the array. Write the key, $counts[$key] = $value.'],
+                'appendsToAMapOfWrittenKeys' => ['contracts.unsupported: Appending ($counts[] = $value) to an array<string, int> is not supported: PHP appends at the next free int key, which depends on the history of the array. Write the key, $counts[$key] = $value.'],
+                'unsetsAKey' => ['contracts.unsupported: unset() is not supported: removing a key is not modelled. Build the array without that key.'],
+                'writesToAnInputMap' => ['contracts.unsupported: Writing to $counts, an array received from outside the method, is not supported: an element of it can be a PHP reference shared with the caller, and the write would change the caller\'s variable too. Build a new array in the method.'],
+                'writesToACopyOfAnInputMap' => ['contracts.unsupported: Writing to $copy, an array received from outside the method, is not supported: an element of it can be a PHP reference shared with the caller, and the write would change the caller\'s variable too. Build a new array in the method.'],
+                'writesToAnInputShape' => ['contracts.unsupported: Writing to $totals, an array received from outside the method, is not supported: an element of it can be a PHP reference shared with the caller, and the write would change the caller\'s variable too. Build a new array in the method.'],
+                'addsToAnInputMap' => ['contracts.unsupported: Writing to $counts, an array received from outside the method, is not supported: an element of it can be a PHP reference shared with the caller, and the write would change the caller\'s variable too. Build a new array in the method.'],
+                'writesToAnUndefinedVariable' => ['contracts.unsupported: Writing to $missing, which is not defined at this point, would create an array; start with $missing = [].'],
+                'writesToANestedKey' => ['contracts.unsupported: Nested writes such as $a[$i][$j] = ... are not supported: only appending to a local list variable ($list[] = $value) is.'],
+                'writesAnIntKeyIntoAStringMap' => ['contracts.unsupported: The key of an array<string, int> must be a string, not an int: PHP converts \'1\' to the key 1, so mixing int and string keys is not modelled.'],
+                'writesAStringKeyIntoAnIntMap' => ['contracts.unsupported: The key of an array<int, int> must be an int, not a string: PHP converts \'1\' to 1 but keeps \'01\', which is not modelled.'],
+                'writesAFloatKey' => ['contracts.unsupported: A float key is not supported: PHP truncates it to an int, with a deprecation for a fractional part.'],
+                'writesABoolKey' => ['contracts.unsupported: A bool key is not supported: PHP converts true to 1 and false to 0; write 1 or 0.'],
+                'writesADecimalStringKeyToAnEmptyArray' => ['contracts.unsupported: The key \'5\' is converted by PHP to the int key 5: write the int 5, or a key that is not a decimal number.'],
+                'writesADecimalStringKeyToAShape' => ['contracts.unsupported: The key \'5\' is converted by PHP to the int key 5: write the int 5, or a key that is not a decimal number.'],
+                'writesADecimalStringKeyToAMap' => ['contracts.unsupported: The key \'5\' is converted by PHP to the int key 5, so the array would not have only string keys: write a key that is not a decimal number.'],
+                'writesAValueOfAnotherTypeToAMap' => ['contracts.unsupported: Writing a string into an array<string, float> would make an array of values of different types, which is not modelled for an array built by writes: declare the values with one type, such as array<string, float|string> for the result and write every value the same way, or convert the value first, such as (float) $x.'],
+                'writesAnArrayIntoAMap' => ['contracts.unsupported: An array holding arrays is not supported yet: an array of arrays is not modelled. Use an array of data classes or of array shapes.'],
+                'writesNullIntoAMap' => ['contracts.unsupported: An array holding only null has no value type; give it a value of the type it will hold.'],
+                'writesNullIntoAShape' => ['contracts.unsupported: A value of type null cannot be written into an array built in the method: it has no type of its own. Write a value of the type the array will hold.'],
+                'aLiteralMixingIntAndStringKeys' => ['contracts.unsupported: An array literal with both int and string keys is not supported: declare array<string, V> or array<int, V>, and use keys of one type.'],
+                'aLiteralWithADecimalStringKey' => ['contracts.unsupported: The key \'1\' is converted by PHP to the int key 1: write the int 1, or a key that is not a decimal number.'],
+                'aLiteralWithADuplicateIntKey' => ['contracts.unsupported: Key 1 appears twice in this array literal; PHP keeps the last value. Write it once.'],
+                'aLiteralWithValuesOfTwoTypes' => [],
+                'aLiteralWithMixedAndNullValues' => ['contracts.unsupported: The values of this array have different types and some are null, which one array type cannot hold: give the values one type, or no null.'],
+                'aLiteralWithArrayValues' => ['contracts.unsupported: An array holding arrays is not supported yet: an array of arrays is not modelled. Use an array of data classes or of array shapes.'],
+                'aLiteralWithOnlyNullValues' => ['contracts.unsupported: An array holding only null has no value type; give it a value of the type it will hold.'],
+                'aTableReturnedAsAnotherMapType' => ['contracts.unsupported: Returns array{a: float, b: int} but the method is declared to return array<string, float|string>.'],
+                'aMapWhoseValuesDoNotFitTheReturnType' => ['contracts.unsupported: Returns array{a: float, b: string} but the method is declared to return array<string, float>.'],
+                'readsAnEmptyArrayWithAStringKey' => [],
+                'readsAnEmptyArrayWithADividedKey' => ['contracts.divisionByZero: Possible division by zero in `intdiv(10, $x)`.'],
+                'readsAnEmptyArrayWithAModuloKey' => ['contracts.divisionByZero: Possible division by zero in `10 % $x`.'],
+                'readsAnEmptyArrayWithAKeyThatMayBeMissing' => ['contracts.undefinedKey: `$list[5]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `count($list) > 5` or `isset($list[5])`, or state the range with #[Requires].'],
+                'readsAnEmptyArrayWithAFloatKey' => ['contracts.unsupported: A float key is not supported: PHP truncates it to an int, with a deprecation for a fractional part.'],
+                'aLiteralThenAVariableKeyWriteInOneBranch' => [],
+                'twoLiteralsWithKeysInADifferentOrder' => ['contracts.unsupported: Returns array{x: int, y: int} but the method is declared to return array<string, int>. If the branches build this array with their keys in a different order, the order of the keys is not known here: write the keys in the same order in each branch.'],
+                'writesToAShapeThatIsNotOneLiteral' => ['contracts.unsupported: Writing to an array shape is not supported: build a new shape literal, such as [\'net\' => $net, \'vat\' => $vat].'],
+            ],
+        ]);
+    }
+}

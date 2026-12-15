@@ -330,6 +330,10 @@ final class VerifyContractRule implements Rule
                 $obligation->expression,
             ),
             ObligationKind::LoopBound => $this->describeLoopBound($obligation),
+            ObligationKind::IntKey => sprintf(
+                '`%s` can use a key that PHP converts to an int, such as \'0\': the array would then have an int key, not only string keys. Declare the key non-decimal-int-string, check it with `!is_numeric()`, or use literal keys.',
+                $obligation->expression,
+            ),
             ObligationKind::UnexpectedThrow => $obligation->allowedWhere === null
                 ? sprintf('`%s` can be reached where no #[Throws] allows it.', $obligation->expression)
                 : sprintf('`%s` can be reached where the #[Throws] declarations do not allow it: they allow it only where %s.', $obligation->expression, $obligation->allowedWhere),
@@ -443,6 +447,7 @@ final class VerifyContractRule implements Rule
             ObligationKind::ReturnType => sprintf('the return type `%s`', $obligation->expression),
             ObligationKind::UndefinedKey => sprintf('an existing key in `%s`', $obligation->expression),
             ObligationKind::LoopBound => sprintf('the loop bound `%s`', $obligation->expression),
+            ObligationKind::IntKey => sprintf('string keys only in `%s`', $obligation->expression),
         };
 
         return $through === null ? $claim : sprintf('%s, in the call to %s', $claim, $through);

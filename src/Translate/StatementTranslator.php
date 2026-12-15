@@ -199,6 +199,10 @@ final class StatementTranslator
                 return $this->append($target->var->name, $value, $state, $at);
             }
 
+            if ($target->dim !== null && $target->var instanceof Variable && is_string($target->var->name) && $target->var->name !== 'this') {
+                return $this->write($target->var->name, $target, $value, $state, $at);
+            }
+
             throw $this->expressions->reject($at, $this->arrayWriteRefusal($target, $state));
         }
         if (!$target instanceof Variable || !is_string($target->name) || $target->name === 'this') {
@@ -228,6 +232,27 @@ final class StatementTranslator
     }
 
     /**
+     * `$array[$key] = $value` on an array built in the method (`[]`, a literal, or the result of earlier writes): the
+     * variable holds a new array and any other variable that held the old one is unchanged. Only such an array can be
+     * written to: one received from outside can hold PHP references that a write would carry to the caller.
+     */
+    private function write(string $name, Expr\ArrayDimFetch $target, Expr $value, State $state, Expr $at): State
+    {
+        $array = $state->view()[$name] ?? null;
+        if ($array === null) {
+            throw $this->expressions->reject($at, sprintf('Writing to $%1$s, which is not defined at this point, would create an array; start with $%1$s = [].', $name));
+        }
+        $writable = $this->isBuiltTerm($array) && ($array->sort->isEmptyList() || $array->sort->isMap() || $this->encoding->closedOrder($array) !== null);
+        if (!$writable) {
+            throw $this->expressions->reject($at, $this->arrayWriteRefusal($target, $state));
+        }
+
+        $written = $this->expressions->write($at, $target, $array, $this->valueOf($value, $state, $at), $state->view(), $state->reached);
+
+        return $this->bind($name, $written, $state, $at, true, true);
+    }
+
+    /**
      * `$list[] = $value`: a copy of the list with one more element at the key `count($list)`.
      * Every version of a variable is an immutable term, so the copy-on-write of PHP is free:
      * what the variable held before, and any other variable that held the same list, is unchanged.
@@ -247,6 +272,7 @@ final class StatementTranslator
                 $name,
             )),
             $list->sort->isList() => $this->appendTo($list, $element, $at),
+            $list->sort->isShape() && $this->encoding->closedOrder($list) !== null => throw $this->expressions->reject($at, sprintf('Appending ($%s[] = $value) to an %s is not supported: PHP appends at the next free int key, which depends on the history of the array. Write the key, $%s[$key] = $value.', $name, $list->sort->describe(), $name)),
             $list->sort->isShape() => throw $this->expressions->reject($at, 'Appending to an array shape is not supported: build a new shape literal.'),
             $list->sort->isMap() => throw $this->expressions->reject($at, sprintf('Appending ($%s[] = $value) to an %s is not supported: PHP appends at the next free int key, which depends on the history of the array. Write the key, $%s[$key] = $value.', $name, $list->sort->describe(), $name)),
             $list->sort->isNullable() && $list->sort->inner?->isList() === true => throw $this->expressions->reject($at, sprintf('Appending to $%1$s, which may be null here, would create a list; check it first with `!== null`, or start with $%1$s = [].', $name)),
@@ -293,7 +319,7 @@ final class StatementTranslator
     /**
      * Gives a local variable its new value.
      */
-    private function bind(string $name, Term $term, State $state, Node $at, bool $built = false): State
+    private function bind(string $name, Term $term, State $state, Node $at, bool $built = false, bool $written = false): State
     {
         $previous = $state->variables[$name] ?? null;
 
@@ -316,7 +342,12 @@ final class StatementTranslator
         }
 
         $stored = $term;
-        if ($previous !== null && !$previous->sort->equals($term->sort) && !($previous->sort->isEmptyList() && $term->sort->isList())) {
+        // The array that a write returns is a shape or a map whose type follows what was written: `[]` becomes a shape or a map, a shape a shape with another field or a map.
+        $grown = $written
+            && $previous !== null
+            && ($previous->sort->isEmptyList() || $previous->sort->isShape() || $previous->sort->isMap())
+            && ($term->sort->isShape() || $term->sort->isMap());
+        if (!$grown && $previous !== null && !$previous->sort->equals($term->sort) && !($previous->sort->isEmptyList() && $term->sort->isList())) {
             if (!$previous->sort->isNullable()) {
                 throw $this->expressions->reject($at, sprintf(
                     'Variable $%s changes type from %s to %s.%s',
@@ -382,9 +413,12 @@ final class StatementTranslator
         if (!$value->sort->equals($this->resultSort)) {
             if (!$this->expressions->canCoerceValue($value, $this->resultSort)) {
                 throw $this->expressions->reject($statement, sprintf(
-                    'Returns %s but the method is declared to return %s.',
+                    'Returns %s but the method is declared to return %s.%s',
                     $value->sort->describe(),
                     $this->resultSort->describe(),
+                    $value->sort->isShape() && $this->resultSort->isMap() && $this->isBuiltTerm($value) && $this->encoding->closedOrder($value) === null
+                        ? ' If the branches build this array with their keys in a different order, the order of the keys is not known here: write the keys in the same order in each branch.'
+                        : '',
                 ));
             }
             $value = $this->expressions->coerce($statement, $value, $this->resultSort);
@@ -409,14 +443,18 @@ final class StatementTranslator
         }
         $base = $target->var instanceof Variable && is_string($target->var->name) ? ($state->view()[$target->var->name] ?? null) : null;
         if ($base !== null && $base->sort->isShape()) {
-            return $target->dim === null
-                ? 'Appending to an array shape is not supported: build a new shape literal.'
-                : 'Writing to an array shape is not supported: build a new shape literal, such as [\'net\' => $net, \'vat\' => $vat].';
+            if ($target->dim === null) {
+                return 'Appending to an array shape is not supported: build a new shape literal.';
+            }
+
+            return $this->isBuiltTerm($base)
+                ? 'Writing to an array shape is not supported: build a new shape literal, such as [\'net\' => $net, \'vat\' => $vat].'
+                : sprintf('Writing to $%s, an array received from outside the method, is not supported: an element of it can be a PHP reference shared with the caller, and the write would change the caller\'s variable too. Build a new array in the method.', $target->var->name);
         }
         if ($base !== null && $base->sort->isMap()) {
             return $target->dim === null
                 ? sprintf('Appending ($%1$s[] = $value) to an %2$s is not supported: PHP appends at the next free int key, which depends on the history of the array. Write the key, $%1$s[$key] = $value.', $target->var->name, $base->sort->describe())
-                : sprintf('Writing to an %s is not supported yet: build a new array literal with the keys and values you need.', $base->sort->describe());
+                : sprintf('Writing to $%s, an array received from outside the method, is not supported: an element of it can be a PHP reference shared with the caller, and the write would change the caller\'s variable too. Build a new array in the method.', $target->var->name);
         }
         if ($base !== null && ($base->sort->isList() || $base->sort->isEmptyList() || ($base->sort->isNullable() && $base->sort->inner?->isList() === true))) {
             return 'Only appending to a list ($list[] = $value) is supported: writing $list[$i] can add a key out of order, which turns the list into another kind of array.';
@@ -489,6 +527,11 @@ final class StatementTranslator
                     $thenValue = $this->expressions->coerce($at, $thenValue, $elseValue->sort);
                 } elseif ($elseValue->sort->isEmptyList() && $this->expressions->canCoerce($elseValue->sort, $thenValue->sort)) {
                     $elseValue = $this->expressions->coerce($at, $elseValue, $thenValue->sort);
+                } elseif ($elseValue->sort->isMap() && $thenValue->sort->isShape() && $this->expressions->canCoerceValue($thenValue, $elseValue->sort)) {
+                    // A literal on one side is exactly the map it is in PHP: same keys, same order.
+                    $thenValue = $this->expressions->coerce($at, $thenValue, $elseValue->sort);
+                } elseif ($thenValue->sort->isMap() && $elseValue->sort->isShape() && $this->expressions->canCoerceValue($elseValue, $thenValue->sort)) {
+                    $elseValue = $this->expressions->coerce($at, $elseValue, $thenValue->sort);
                 } else {
                     throw $this->expressions->reject($at, sprintf('Variable $%s has a different type in each branch.', $name));
                 }
@@ -499,6 +542,10 @@ final class StatementTranslator
                 : $this->encoding->define($name, Smt::ite($condition, $thenValue, $elseValue));
             if ($built) {
                 $this->built[$variables[$name]->smt] = true;
+            }
+            $order = $this->encoding->closedOrder($thenValue);
+            if ($order !== null && $order === $this->encoding->closedOrder($elseValue)) {
+                $this->encoding->markClosed($variables[$name], $order);
             }
         }
 
@@ -743,7 +790,7 @@ final class StatementTranslator
             $statement instanceof Stmt\Static_
                 => 'Side effects and global or static state are forbidden in verified methods.',
             $statement instanceof Stmt\Unset_
-                => 'unset() is not supported: removing an element leaves a gap in the keys of a list, which is then no longer a list. Build the list without that element, with a literal or with $list[] = $value.',
+                => 'unset() is not supported: removing a key is not modelled. Build the array without that key.',
             $statement instanceof Stmt\TryCatch
                 => 'try/catch is not supported: verified methods must not rely on exceptions.',
             default => sprintf('Statement %s is not part of the verified subset.', $statement->getType()),

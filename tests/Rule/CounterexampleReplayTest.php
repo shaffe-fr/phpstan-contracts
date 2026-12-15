@@ -151,6 +151,12 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
             return;
         }
 
+        if ($diagnostic->identifier === 'contracts.intKey') {
+            $this->replayIntKey($method, $diagnostic, $label);
+
+            return;
+        }
+
         if ($diagnostic->identifier === 'contracts.returnType') {
             $this->replayReturnType($method, $diagnostic, $label);
 
@@ -239,6 +245,20 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
         } finally {
             restore_error_handler();
         }
+    }
+
+    /**
+     * The key that the counterexample gives is one that PHP turns into an int: the array the method returns,
+     * which the declared type says has only string keys, has an int key.
+     */
+    private function replayIntKey(ReflectionMethod $method, Diagnostic $diagnostic, string $label): void
+    {
+        [$object, $arguments] = $this->arguments($method, $this->between($diagnostic->message, 'Counterexample: ', '.'), $label);
+        $returned = $method->invoke($object, ...$arguments);
+
+        self::assertIsArray($returned, $label);
+        $intKeys = array_filter(array_keys($returned), is_int(...));
+        self::assertNotSame([], $intKeys, sprintf('PHP kept only string keys in %s. %s', var_export($returned, true), $label));
     }
 
     /**

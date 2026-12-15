@@ -482,7 +482,7 @@ final class TypeMapper
                 $line,
             );
         }
-        if ($valueSort->isUnion()) {
+        if ($input && $valueSort->isUnion()) {
             throw $this->mixedMapValues($description, $valueType, $line);
         }
         if ($input && self::acceptsIntAsFloat($valueSort)) {

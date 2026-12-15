@@ -104,6 +104,9 @@ final class Encoding
 
     private readonly IntervalProver $intervals;
 
+    /** @var array<string, list<string>> the keys, in the order written, of the array shapes that are exactly a literal, by SMT text */
+    private array $closed = [];
+
     public function __construct()
     {
         $this->mapKeys = new MapKeys(new DomainBuilder());
@@ -301,6 +304,28 @@ final class Encoding
         foreach ($this->mapKeys->addKey($key) as $instance) {
             $this->assert($instance);
         }
+    }
+
+    /**
+     * Records that a shape term is exactly the array literal that built it, with these keys in this order: unlike
+     * a shape received from outside, it has no other key, and its order is known, so it can become an
+     * `array<string, V>` where a map is needed.
+     *
+     * @param list<string> $order
+     */
+    public function markClosed(Term $shape, array $order): void
+    {
+        $this->closed[$shape->smt] = $order;
+    }
+
+    /**
+     * The keys, in the order written, of a shape that is exactly a literal, or null for any other term.
+     *
+     * @return list<string>|null
+     */
+    public function closedOrder(Term $term): ?array
+    {
+        return $term->sort->isShape() ? ($this->closed[$term->smt] ?? null) : null;
     }
 
     public function define(string $hint, Term $value): Term

@@ -566,6 +566,61 @@ final class Smt
         return self::compare('>=', self::mapPosition($map, $key), self::int(0));
     }
 
+    /**
+     * `[k0 => v0, k1 => v1]` of a given map sort: the keys, which must be distinct, in this order, on top of a
+     * fresh, unconstrained `$base` map whose cells nothing else reads. A key that the literal does not hold has
+     * the position -1, like the key of `[]`.
+     *
+     * @param list<Term> $keys
+     * @param list<Term> $values
+     */
+    public static function mapLiteral(Sort $map, array $keys, array $values, Term $base): Term
+    {
+        $key = $map->key ?? throw new LogicException('mapLiteral() needs a map sort.');
+        $keysOf = sprintf('(%s_keys %s)', $map->smt, $base->smt);
+        $positions = sprintf('((as const (Array %s Int)) %s)', $key->smt, self::int(-1)->smt);
+        $valuesOf = sprintf('(%s_vals %s)', $map->smt, $base->smt);
+        foreach ($keys as $position => $literal) {
+            $keysOf = sprintf('(store %s %d %s)', $keysOf, $position, $literal->smt);
+            $positions = sprintf('(store %s %s %d)', $positions, $literal->smt, $position);
+            $valuesOf = sprintf('(store %s %s %s)', $valuesOf, $literal->smt, $values[$position]->smt);
+        }
+
+        return new Term(sprintf('(mk_%s %d %s %s %s)', $map->smt, count($keys), $keysOf, $positions, $valuesOf), $map);
+    }
+
+    /**
+     * `[]` of a given map sort.
+     */
+    public static function emptyMapOf(Sort $map, Term $base): Term
+    {
+        return self::mapLiteral($map, [], [], $base);
+    }
+
+    /**
+     * `$map[$key] = $value`: a key that is there keeps its position and changes its value, a new key goes
+     * to the end, as PHP does. `$map` and `$key` must be atoms, since they appear several times.
+     */
+    public static function mapPut(Term $map, Term $key, Term $value): Term
+    {
+        self::assertMap($map);
+        $name = $map->sort->smt;
+        $length = self::mapLength($map)->smt;
+
+        return new Term(
+            sprintf(
+                '(ite %1$s (mk_%2$s %3$s (%2$s_keys %4$s) (%2$s_pos %4$s) (store (%2$s_vals %4$s) %5$s %6$s)) (mk_%2$s (+ %3$s 1) (store (%2$s_keys %4$s) %3$s %5$s) (store (%2$s_pos %4$s) %5$s %3$s) (store (%2$s_vals %4$s) %5$s %6$s)))',
+                self::mapHasKey($map, $key)->smt,
+                $name,
+                $length,
+                $map->smt,
+                $key->smt,
+                $value->smt,
+            ),
+            $map->sort,
+        );
+    }
+
     private static function assertMap(Term $map): void
     {
         if (!$map->sort->isMap()) {

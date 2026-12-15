@@ -13,6 +13,7 @@ use PhpstanContracts\Smt\Sort;
 use PhpstanContracts\Smt\SortKind;
 use PhpstanContracts\Smt\Term;
 use PhpstanContracts\Smt\UnionMember;
+use PhpstanContracts\Smt\UnionSort;
 use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
@@ -235,6 +236,12 @@ final class ExpressionTranslator
 
                 return $target->isNullable() ? Smt::some($empty) : $empty;
             }
+            if ($list !== null && $list->isMap()) {
+                $empty = $this->emptyMapOf($list);
+                $this->encoding->registerSort($target);
+
+                return $target->isNullable() ? Smt::some($empty) : $empty;
+            }
         }
         if ($term->sort->isNull() && $target->isNullable()) {
             return $this->none($target);
@@ -270,6 +277,11 @@ final class ExpressionTranslator
 
                 return $target->isNullable() ? Smt::some($rebuilt) : $rebuilt;
             }
+        }
+        if ($term->sort->isShape() && $this->canConvertToMap($term, $plainTarget)) {
+            $map = $this->closedToMap($at, $term, $plainTarget->element);
+
+            return $target->isNullable() ? $this->some($map) : $map;
         }
 
         throw $this->reject($at, sprintf('Cannot use a %s where a %s is expected.', $term->sort->describe(), $target->describe()));
@@ -1060,7 +1072,20 @@ final class ExpressionTranslator
         $this->rejectQuietListChain($expr->left, $env, $pc, '??');
         $read = $expr->left instanceof Expr\ArrayDimFetch && $expr->left->dim !== null ? $expr->left : null;
         if ($read !== null) {
-            $base = $this->translate($read->var, $env, $pc);
+            $base = $this->keyedBase($read, $this->translate($read->var, $env, $pc));
+            if ($base->sort->isEmptyList()) {
+                // `[]` has no key at all, but PHP still evaluates the key and checks its type before the lookup.
+                $key = $this->translate($read->dim ?? throw new LogicException('A read has a key.'), $env, $pc);
+                if (!$key->sort->isInt() && !$key->sort->isString()) {
+                    $name = $key->sort->isFloat() || $key->sort->isBool() || $key->sort->isNull()
+                        ? $this->wrongKey($base->sort, Sort::string(), $key->sort)
+                        : sprintf('The key of an array must be an int or a string, not a %s.', $key->sort->describe());
+
+                    throw $this->reject($read->dim, $name);
+                }
+
+                return $this->translateBranch($expr->right, $env, $pc, $tail);
+            }
             if ($base->sort->isList() || $base->sort->isMap()) {
                 return $this->coalesceListRead($expr, $this->elementPresence($read, $base, $env, $pc), $env, $pc, $tail);
             }
@@ -1899,6 +1924,9 @@ final class ExpressionTranslator
      */
     private function inArrayOfList(FuncCall $call, Term $needle, bool $strict, Term $list): Term
     {
+        if ($list->sort->isShape() && $this->encoding->closedOrder($list) !== null) {
+            $list = $this->closedToMap($call, $list);
+        }
         if ($list->sort->isShape()) {
             throw $this->reject($call, 'in_array() is only supported on a list or a list literal, not on an array shape; compare the values, such as $x === $totals[\'net\'] || $x === $totals[\'vat\'].');
         }
@@ -2631,7 +2659,7 @@ final class ExpressionTranslator
             $this->rejectQuietListChain($variable, $env, $pc, 'isset()');
             $read = $variable instanceof Expr\ArrayDimFetch && $variable->dim !== null ? $variable : null;
             if ($read !== null) {
-                $base = $this->translate($read->var, $env, $pc);
+                $base = $this->keyedBase($read, $this->translate($read->var, $env, $pc));
                 if ($base->sort->isList() || $base->sort->isMap()) {
                     $checks[] = $this->elementPresence($read, $base, $env, $pc)[0];
                     continue;
@@ -3118,20 +3146,36 @@ final class ExpressionTranslator
             return $this->listLiteral($expr, $env, $pc);
         }
 
+        /** @var list<int|string> $keys */
         $keys = [];
+        $ints = 0;
         foreach ($expr->items as $item) {
             $key = $item->key;
-            if ($key instanceof Int_ || ($key instanceof String_ && (string) (int) $key->value === $key->value)) {
-                throw $this->reject($expr, 'Integer keys, and string keys that PHP converts to integers such as \'1\', are not supported in array literals: write a list without keys, or use non-numeric string keys.');
-            }
-            if (!$key instanceof String_) {
+            $int = self::intKeyOf($key);
+            if ($int !== null) {
+                ++$ints;
+                $label = (string) $int;
+            } elseif ($key instanceof String_ && (string) (int) $key->value === $key->value) {
+                throw $this->reject($expr, sprintf('The key \'%1$s\' is converted by PHP to the int key %1$s: write the int %1$s, or a key that is not a decimal number.', $key->value));
+            } elseif ($key instanceof String_) {
+                $int = null;
+                $label = $key->value;
+            } else {
                 throw $this->reject($expr, 'The keys of an array literal must be string literals, such as [\'net\' => $net].');
             }
-            if (in_array($key->value, $keys, true)) {
-                throw $this->reject($expr, sprintf('Key \'%s\' appears twice in this array literal; PHP keeps the last value. Write it once.', $key->value));
+            if (in_array($int ?? $label, $keys, true)) {
+                throw $this->reject($expr, sprintf('Key %s appears twice in this array literal; PHP keeps the last value. Write it once.', $int !== null ? $label : "'" . $label . "'"));
             }
-            $keys[] = $key->value;
+            $keys[] = $int ?? $label;
         }
+        if ($ints > 0 && $ints < count($keys)) {
+            throw $this->reject($expr, 'An array literal with both int and string keys is not supported: declare array<string, V> or array<int, V>, and use keys of one type.');
+        }
+        if ($ints > 0) {
+            /** @var list<int> $keys */
+            return $this->intKeyedLiteral($expr, $keys, $env, $pc);
+        }
+        /** @var list<string> $keys */
 
         /** @var array<string, Term> $values */
         $values = [];
@@ -3150,7 +3194,65 @@ final class ExpressionTranslator
 
         // A `null` value has no datatype of its own: the literal stays a pair of terms until
         // coerce() gives it the type that makes the value `?T`.
-        return $sort->containsNull() ? $term : $this->encoding->define('shape', $term);
+        if ($sort->containsNull()) {
+            return $term;
+        }
+
+        $defined = $this->encoding->define('shape', $term);
+        $this->encoding->markClosed($defined, $keys);
+
+        return $defined;
+    }
+
+    /**
+     * The value of an int literal key: `5` and `-5`.
+     */
+    private static function intKeyOf(?Expr $key): ?int
+    {
+        if ($key instanceof Int_) {
+            return $key->value;
+        }
+        if ($key instanceof UnaryMinus && $key->expr instanceof Int_) {
+            return -$key->expr->value;
+        }
+
+        return null;
+    }
+
+    /**
+     * `[5 => 'a', -1 => 'b']`: an `array<int, V>` in the order written. PHP keeps the order of the literal and
+     * the keys are distinct, which the caller checked.
+     *
+     * @param list<int> $keys
+     * @param array<string, Term> $env
+     */
+    private function intKeyedLiteral(Expr\Array_ $expr, array $keys, array $env, Term $pc): Term
+    {
+        $values = [];
+        foreach ($expr->items as $item) {
+            $value = $this->translate($item->value, $env, $pc);
+            if ($value->sort->isNever()) {
+                throw $this->reject($item->value, 'A value that always throws cannot be stored in an array literal; write a throw statement.');
+            }
+            $values[] = $value;
+        }
+
+        $valueSort = $this->commonValueSort($expr, array_map(static fn (Term $value): Sort => $value->sort, $values), 'array');
+        foreach ($values as $value) {
+            if (!$this->canCoerceValue($value, $valueSort)) {
+                throw $this->reject($expr, sprintf('Cannot use a %s where an array<int, %s> is expected.', $value->sort->describe(), $valueSort->describe()));
+            }
+        }
+
+        $map = Sort::map(Sort::int(), $valueSort);
+        $keyTerms = array_map(static fn (int $key): Term => Smt::int($key), $keys);
+        $coerced = array_map(fn (Term $value): Term => $this->coerce($expr, $value, $valueSort), $values);
+        $term = $this->encoding->define('map', Smt::mapLiteral($map, $keyTerms, $coerced, $this->encoding->fresh('base', $map)));
+        foreach ($keyTerms as $key) {
+            $this->encoding->registerKey($key);
+        }
+
+        return $term;
     }
 
     /**
@@ -3334,6 +3436,9 @@ final class ExpressionTranslator
                 default => sprintf('Reading [...] is only supported on lists and array shapes, not on a %s.', $base->sort->describe()),
             });
         }
+        if (!$expr->dim instanceof String_ && $this->encoding->closedOrder($base) !== null) {
+            return $this->mapRead($expr, $this->closedToMap($expr, $base), $env, $pc);
+        }
         if (!$expr->dim instanceof String_) {
             throw $this->reject($expr, 'The key of an array shape must be a string literal naming one of its keys, such as $totals[\'net\'].');
         }
@@ -3350,6 +3455,19 @@ final class ExpressionTranslator
         }
 
         return Smt::shapeField($base, $expr->dim->value);
+    }
+
+    /**
+     * The array that a read through a key looks into: a shape that is exactly a literal, read with a key that is not
+     * a string literal, is the map it is in PHP.
+     */
+    private function keyedBase(Expr\ArrayDimFetch $read, Term $base): Term
+    {
+        if ($base->sort->isShape() && !$read->dim instanceof String_ && $this->encoding->closedOrder($base) !== null) {
+            return $this->closedToMap($read, $base);
+        }
+
+        return $base;
     }
 
     /**
@@ -3448,7 +3566,7 @@ final class ExpressionTranslator
             return true;
         }
         if ($from->isEmptyList()) {
-            return $to->isList() || ($to->isNullable() && $to->inner?->isList() === true);
+            return $to->isList() || $to->isMap() || ($to->isNullable() && ($to->inner?->isList() === true || $to->inner?->isMap() === true));
         }
         if ($to->isNullable() && $to->inner !== null) {
             if ($from->isNullable() && $from->inner !== null) {
@@ -3498,6 +3616,9 @@ final class ExpressionTranslator
         }
 
         $plain = $target->isNullable() && $target->inner !== null ? $target->inner : $target;
+        if ($value->sort->isShape() && $this->canConvertToMap($value, $plain)) {
+            return true;
+        }
 
         return $plain->union !== null
             && $value->sort->isBool()
@@ -3556,7 +3677,220 @@ final class ExpressionTranslator
             $parts[] = $this->coerce($at, $part, $to->fields[$key]);
         }
 
-        return $this->encoding->define('shape', Smt::shape($target, $parts));
+        $rebuilt = $this->encoding->define('shape', Smt::shape($target, $parts));
+        $order = $this->encoding->closedOrder($term);
+        if ($order !== null) {
+            $this->encoding->markClosed($rebuilt, $order);
+        }
+
+        return $rebuilt;
+    }
+
+    /**
+     * Whether a shape that is exactly a literal can be given the type of a map: its fields all fit the value type.
+     */
+    private function canConvertToMap(Term $shape, Sort $target): bool
+    {
+        $order = $this->encoding->closedOrder($shape);
+        if ($order === null || !$target->isMap() || $target->key?->isString() !== true || $target->element === null) {
+            return false;
+        }
+        foreach ($order as $key) {
+            if (!$this->canCoerceValue(Smt::shapeField($shape, $key), $target->element)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * An array shape that is exactly a literal, as the `array<string, V>` it is in PHP: the same keys in the same
+     * order, with the value type `$valueSort`, or the one that all its values share (a union of their types when
+     * they differ). A shape received from outside is never converted: it may hold other keys, in any order.
+     */
+    private function closedToMap(Node $at, Term $shape, ?Sort $valueSort = null): Term
+    {
+        $order = $this->encoding->closedOrder($shape) ?? throw new LogicException('Only a closed shape becomes a map.');
+        $fields = [];
+        foreach ($order as $key) {
+            $fields[] = Smt::shapeField($shape, $key);
+        }
+        $valueSort ??= $this->commonValueSort($at, array_map(static fn (Term $field): Sort => $field->sort, $fields), 'array');
+        foreach ($fields as $field) {
+            if (!$this->canCoerceValue($field, $valueSort)) {
+                throw $this->reject($at, sprintf('Cannot use a %s where an array<string, %s> is expected.', $shape->sort->describe(), $valueSort->describe()));
+            }
+        }
+
+        $map = Sort::map(Sort::string(), $valueSort);
+        $keys = array_map(static fn (string $key): Term => Smt::stringLiteral($key), $order);
+        $values = array_map(fn (Term $field): Term => $this->coerce($at, $field, $valueSort), $fields);
+        $term = $this->encoding->define('map', Smt::mapLiteral($map, $keys, $values, $this->encoding->fresh('base', $map)));
+        foreach ($keys as $key) {
+            $this->encoding->registerKey($key);
+        }
+
+        return $term;
+    }
+
+    /**
+     * `[]` as an `array<K, V>`.
+     */
+    private function emptyMapOf(Sort $map): Term
+    {
+        return $this->encoding->define('map', Smt::emptyMapOf($map, $this->encoding->fresh('base', $map)));
+    }
+
+    /**
+     * The value type of an array that holds values of these types: the type they share, or the union of their types
+     * when they differ and each is an int, a float, a string, a bool, an enum or a data class.
+     *
+     * @param list<Sort> $sorts
+     */
+    private function commonValueSort(Node $at, array $sorts, string $what): Sort
+    {
+        $bare = [];
+        $nullable = false;
+        foreach ($sorts as $sort) {
+            if ($sort->isNull()) {
+                $nullable = true;
+                continue;
+            }
+            $plain = $sort->isNullable() && $sort->inner !== null ? $sort->inner : $sort;
+            if ($plain->isList() || $plain->isMap() || $plain->isEmptyList()) {
+                throw $this->reject($at, sprintf('An %s holding arrays is not supported yet: an array of arrays is not modelled. Use an array of data classes or of array shapes.', $what));
+            }
+            if ($sort->containsNull()) {
+                throw $this->reject($at, sprintf('A %s with a null value cannot be a value of an %s: build it from values that have the type it will hold.', $sort->describe(), $what));
+            }
+            $nullable = $nullable || $sort->isNullable();
+            $bare[$plain->smt] = $plain;
+        }
+        if ($bare === []) {
+            throw $this->reject($at, sprintf('An %s holding only null has no value type; give it a value of the type it will hold.', $what));
+        }
+
+        $bare = array_values($bare);
+        if (count($bare) === 1) {
+            return $nullable ? Sort::nullable($bare[0]) : $bare[0];
+        }
+        $members = [];
+        foreach ($bare as $sort) {
+            if (!in_array($sort->kind, [SortKind::Int, SortKind::Float, SortKind::String, SortKind::Bool, SortKind::Enum, SortKind::Record], true)) {
+                throw $this->reject($at, sprintf(
+                    'The values of this %s have different types (%s and %s), which one array type cannot hold: convert them to one type, or give the values a union of ints, floats, strings, bools, enums or data classes.',
+                    $what,
+                    $bare[0]->describe(),
+                    $sort->describe(),
+                ));
+            }
+            $members[] = new UnionMember($sort);
+        }
+        if ($nullable) {
+            throw $this->reject($at, sprintf('The values of this %s have different types and some are null, which one array type cannot hold: give the values one type, or no null.', $what));
+        }
+
+        return Sort::union(UnionSort::of($members));
+    }
+
+    /**
+     * `$array[$key] = $value` on an array built in the method: `[]` or an array literal that becomes a shape or a
+     * map, or a map built by earlier writes. The result is a new array; the old one is untouched.
+     *
+     * - a string literal key on `[]` or on a literal shape: the shape with that field set, in place if the key is
+     *   there and at the end if not (its type can change, as for PHPStan's array shapes);
+     * - any other key: a map `array<K, V>` (a literal shape is converted first), written like PHP does.
+     *
+     * @param array<string, Term> $env
+     */
+    public function write(Expr $at, Expr\ArrayDimFetch $target, Term $array, Term $value, array $env, Term $pc): Term
+    {
+        $dim = $target->dim ?? throw new LogicException('A write has a key.');
+        $closed = $this->encoding->closedOrder($array);
+        if ($dim instanceof String_ && ($array->sort->isEmptyList() || $closed !== null)) {
+            return $this->writeField($at, $dim, $array->sort->isEmptyList() ? null : $array, $closed ?? [], $value);
+        }
+
+        $key = $this->translate($dim, $env, $pc);
+        $map = match (true) {
+            $array->sort->isMap() => $array,
+            $closed !== null => $this->closedToMap($at, $array),
+            $array->sort->isEmptyList() => $this->emptyMapForKey($at, $dim, $key, $value),
+            default => throw $this->reject($at, sprintf('Cannot write to a %s.', $array->sort->describe())),
+        };
+
+        return $this->put($at, $dim, $map, $key, $value, $pc);
+    }
+
+    /**
+     * `$shape['key'] = $value` where `$shape` is `[]` or a literal.
+     *
+     * @param list<string> $order
+     */
+    private function writeField(Expr $at, String_ $dim, ?Term $shape, array $order, Term $value): Term
+    {
+        if ((string) (int) $dim->value === $dim->value) {
+            throw $this->reject($at, sprintf('The key \'%1$s\' is converted by PHP to the int key %1$s: write the int %1$s, or a key that is not a decimal number.', $dim->value));
+        }
+        $fields = [];
+        foreach ($order as $key) {
+            $fields[$key] = Smt::shapeField($shape ?? throw new LogicException('A field of a shape needs the shape.'), $key);
+        }
+        $fields[$dim->value] = $value;
+        $written = array_map(strval(...), array_keys($fields));
+        uksort($fields, static fn (int|string $a, int|string $b): int => strcmp((string) $a, (string) $b));
+        $sort = Sort::shape(ShapeSort::of(array_map(static fn (Term $field): Sort => $field->sort, $fields)), $written);
+        if ($sort->containsNull()) {
+            throw $this->reject($at, sprintf('A value of type %s cannot be written into an array built in the method: it has no type of its own. Write a value of the type the array will hold.', $value->sort->describe()));
+        }
+        $term = $this->encoding->define('shape', Smt::shape($sort, array_values($fields)));
+        $this->encoding->markClosed($term, $written);
+
+        return $term;
+    }
+
+    /**
+     * The map `[]` becomes when its first key is written: `array<int, V>` or `array<string, V>` after the key and the value.
+     */
+    private function emptyMapForKey(Expr $at, Expr $dim, Term $key, Term $value): Term
+    {
+        $valueSort = $this->commonValueSort($at, [$value->sort], 'array');
+        if (!$key->sort->isInt() && !$key->sort->isString()) {
+            throw $this->reject($dim, $this->wrongKey(Sort::map(Sort::string(), $valueSort), Sort::string(), $key->sort));
+        }
+
+        return $this->emptyMapOf(Sort::map($key->sort, $valueSort));
+    }
+
+    /**
+     * `$map[$key] = $value` on a map: a key that is there keeps its position and takes the value, a new key goes at the
+     * end. A string key that PHP would convert to an int key is not a string key any more, so the write carries the
+     * obligation that it is not one (a literal key is checked here).
+     */
+    private function put(Expr $at, Expr $dim, Term $map, Term $key, Term $value, Term $pc): Term
+    {
+        $map = $this->encoding->define('map', $map);
+        if ($dim instanceof String_ && $map->sort->key?->isString() === true && (string) (int) $dim->value === $dim->value) {
+            throw $this->reject($at, sprintf('The key \'%1$s\' is converted by PHP to the int key %1$s, so the array would not have only string keys: write a key that is not a decimal number.', $dim->value));
+        }
+        $key = $this->mapKeyOf($dim, $map, $key);
+
+        $valueSort = $map->sort->element ?? throw new LogicException('A map has a value sort.');
+        if (!$this->canCoerceValue($value, $valueSort)) {
+            throw $this->reject($at, sprintf(
+                'Writing a %s into an %s would make an array of values of different types, which is not modelled for an array built by writes: declare the values with one type, such as array<string, float|string> for the result and write every value the same way, or convert the value first, such as (float) $x.',
+                $value->sort->describe(),
+                $map->sort->describe(),
+            ));
+        }
+        $stored = $this->encoding->define('value', $this->coerce($at, $value, $valueSort));
+
+        if ($map->sort->key?->isString() === true && !$dim instanceof String_) {
+            $this->obligate(ObligationKind::IntKey, $at, $pc, Smt::not(Smt::isIntLike($key)));
+        }
+
+        return $this->encoding->define('map', Smt::mapPut($map, $key, $stored));
     }
 
     private function shapeIdentityRefusal(): string
@@ -3575,11 +3909,13 @@ final class ExpressionTranslator
         }
 
         $subject = $this->translate($arguments[0], $env, $pc);
+        $closed = $this->encoding->closedOrder($subject);
 
         return match (true) {
             $subject->sort->isList() => Smt::listLength($subject),
             $subject->sort->isMap() => Smt::mapLength($subject),
             $subject->sort->isEmptyList() => Smt::int(0),
+            $closed !== null => Smt::int(count($closed)),
             $subject->sort->isShape() => throw $this->reject($call, 'count() of an array shape is not supported: the type array{...} does not rule out extra keys. count() is supported on lists.'),
             $subject->sort->isNullable() && $subject->sort->inner?->isList() === true => throw $this->reject($call, sprintf('count() needs a list, not a %s, which may be null here: PHP throws a TypeError for count(null). Check it first with `!== null`.', $subject->sort->describe())),
             $subject->sort->isNullable() && $subject->sort->inner?->isMap() === true => throw $this->reject($call, sprintf('count() needs an array, not a %s, which may be null here: PHP throws a TypeError for count(null). Check it first with `!== null`.', $subject->sort->describe())),
@@ -3642,11 +3978,19 @@ final class ExpressionTranslator
 
         return match (true) {
             $array->sort->isMap() => Smt::mapHasKey($array, $this->mapKeyOf($arguments[0], $array, $key)),
+            $array->sort->isShape() && $this->encoding->closedOrder($array) !== null => $this->closedKeyExists($call, $arguments[0], $array, $key),
             $array->sort->isList() => Smt::hasKey($array, $this->listKeyOf($arguments[0], $key)),
             $array->sort->isNullable() && ($array->sort->inner?->isList() === true || $array->sort->inner?->isMap() === true) => throw $this->reject($call, sprintf('array_key_exists() needs an array, not a %s, which may be null here: PHP throws a TypeError for null. Check it first with `!== null`.', $array->sort->describe())),
             $array->sort->isShape() => throw $this->reject($call, 'array_key_exists() on an array shape is not supported: the type array{...} does not rule out extra keys. Read a key that the shape declares, such as $totals[\'net\'].'),
             default => throw $this->reject($call, sprintf('array_key_exists() is only supported on lists and on arrays with keys such as array<string, int>, not on a %s.', $array->sort->describe())),
         };
+    }
+
+    private function closedKeyExists(FuncCall $call, Expr $keyExpr, Term $shape, Term $key): Term
+    {
+        $map = $this->closedToMap($call, $shape);
+
+        return Smt::mapHasKey($map, $this->mapKeyOf($keyExpr, $map, $key));
     }
 
     private function listKeyOf(Node $at, Term $key): Term

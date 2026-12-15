@@ -834,6 +834,67 @@ final class ReplayFixture
         return isset($rates[$country]);
     }
 
+    /**
+     * @return array<string, float>
+     */
+    #[Pure]
+    public static function anIntKeyWrittenToAStringMap(string $label, float $kilograms): array
+    {
+        $result = [];
+        $result[$label] = $kilograms;
+
+        return $result;
+    }
+
+    /**
+     * @return array<string, float|string>
+     */
+    #[Pure]
+    public static function aSummaryWhoseLabelIsAnIntKey(float $kilograms, string $label): array
+    {
+        $result = ['kg' => $kilograms, 'unit' => 'kg'];
+        $result[$label] = $kilograms * 2.20462262185;
+
+        return $result;
+    }
+
+    /**
+     * @return array<string, float|string>
+     */
+    #[Requires('is_finite($kilograms) && !is_numeric($label)')]
+    #[Ensures('$result["kg"] === $kilograms')]
+    public static function aLabelThatOverwritesAKey(float $kilograms, string $label): array
+    {
+        $result = ['kg' => $kilograms, 'unit' => 'kg'];
+        $result[$label] = 'x';
+
+        return $result;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    #[Ensures('count($result) === 3')]
+    public static function anIntKeyedLiteralWithTwoKeys(): array
+    {
+        return [5 => 'a', -1 => 'b'];
+    }
+
+    /**
+     * @param non-decimal-int-string $first
+     * @param non-decimal-int-string $second
+     * @return array<string, int>
+     */
+    #[Ensures('count($result) === 2')]
+    public static function twoWritesToTheSameKey(string $first, string $second): array
+    {
+        $counts = [];
+        $counts[$first] = 1;
+        $counts[$second] = 2;
+
+        return $counts;
+    }
+
     private static function inKilograms(ReplayKg|ReplayLb $mass): float
     {
         if ($mass instanceof ReplayKg) {

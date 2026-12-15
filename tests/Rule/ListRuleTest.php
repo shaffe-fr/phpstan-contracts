@@ -99,7 +99,7 @@ final class ListRuleTest extends RuleFixtureTestCase
                 'appendsToANullableList' => ['contracts.unsupported: Appending to $items, which may be null here'],
                 'appendsANullToAnEmptyList' => ['contracts.unsupported: Cannot infer the element type of $items from a null'],
                 'destructuresAList' => ['contracts.unsupported: Destructuring ([$a, $b] = ...) is not supported: read the elements with $list[0] and $list[1]'],
-                'unsetsAnElement' => ['contracts.unsupported: unset() is not supported: removing an element leaves a gap in the keys of a list'],
+                'unsetsAnElement' => ['contracts.unsupported: unset() is not supported: removing a key is not modelled. Build the array without that key.'],
                 'loopsOverAList' => [],
                 'mixesKeysAndNoKeys' => ['contracts.unsupported: An array literal is either a list without keys'],
                 'aLiteralOfDifferentTypes' => ['contracts.unsupported: The elements of this list have different types (int and string); a list must hold a single type.'],
