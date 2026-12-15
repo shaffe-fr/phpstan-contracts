@@ -727,7 +727,24 @@ final class ReplayFixture
         return false;
     }
 
+
+    #[Ensures('$result === ($x === 1)')]
+    public static function aFloatOneIsLooselyEqualToAnIntOne(int|float $x): bool
+    {
+        return $x == 1;
+    }
+    #[Ensures('$result === false')]
+    public static function aFloatMemberCanBeNan(int|float $x): bool
+    {
+        return is_nan($x);
+    }
+    #[Ensures('$result === false')]
+    public static function aStringCanBeNumeric(string $code): bool
+    {
+        return is_numeric($code);
+    }
     private static function twice(int $x): int
+
     {
         return $x * 2;
     }

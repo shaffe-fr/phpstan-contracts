@@ -62,12 +62,13 @@ final class Z3Evaluator
      *
      * @param list<string> $formulas closed boolean SMT-LIB terms
      * @param list<string> $declarations datatypes as ScriptRenderer::declarations() writes them, then any constants the formulas hold for
+     * @param list<string> $afterPrelude definitions that use the functions of the prelude
      * @return list<bool>
      */
-    public function holds(array $formulas, array $declarations = []): array
+    public function holds(array $formulas, array $declarations = [], array $afterPrelude = []): array
     {
         $checks = array_map(static fn (string $formula): string => "(push 1)\n(assert (not " . $formula . "))\n(check-sat)\n(pop 1)", $formulas);
-        $body = implode("\n", $declarations) . "\n" . implode("\n", $checks) . "\n";
+        $body = implode("\n", $declarations) . "\n" . implode("\n", $afterPrelude) . "\n" . implode("\n", $checks) . "\n";
         $output = $this->ask($body);
 
         $answers = preg_split('/\s+/', trim($output)) ?: [];

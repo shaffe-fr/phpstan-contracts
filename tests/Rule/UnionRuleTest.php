@@ -11,7 +11,8 @@ final class UnionRuleTest extends RuleFixtureTestCase
 {
     public function testUnionsOfSeveralTypesAreProvenAndRefuted(): void
     {
-        $unionRefusal = 'a union is otherwise only supported as a parameter, a return value or a property, and with === and match.';
+        $stringMember = 'its string member would be converted to a number, which is not supported: PHP\'s conversion of numeric strings (leading and trailing whitespace, exponents, \'12abc\' read as 12, rounding of the decimal digits) is not modelled. Convert the string where it enters the application, and give the verified method an int|float parameter, such as normalizeRate(int|float $rate).';
+        $unionRefusal = 'a union is otherwise supported as a parameter, a return value or a property, with === and match, and in operations that every one of its members supports.';
 
         $this->assertOutcomes([
             UnionFixture::class => [
@@ -61,13 +62,13 @@ final class UnionRuleTest extends RuleFixtureTestCase
                 'aDataClassMemberIsComparedByIdentity' => ['contracts.unsupported: Objects are compared by identity with ===; compare their fields instead.'],
                 'anIntAgainstADataClassUnion' => [],
                 'aPhpDocFloatOrStringNeedsTheNativeType' => ['contracts.unsupported: Parameter $rate has the PHPDoc type float|string but the native type mixed, which is what PHP converts its argument to: an int argument stays an int. Declare float|string in the signature.'],
-                'additionIsRejected' => ['contracts.unsupported: Expected a number (int or float) but got int|float: check its type first with is_int($x) or is_float($x); ' . $unionRefusal],
-                'negationIsRejected' => ['contracts.unsupported: Expected a number but got int|float: check its type first with is_int($x) or is_float($x); ' . $unionRefusal],
-                'comparisonIsRejected' => ['contracts.unsupported: Expected a number (int or float) but got int|float: check its type first with is_int($x) or is_float($x); ' . $unionRefusal],
+                'additionOverflowsInTheIntMember' => ['contracts.overflow: Possible integer overflow: `$x + 1` can leave the PHP int range. Counterexample: $x = 9223372036854775807.'],
+                'negationOverflowsInTheIntMember' => ['contracts.overflow: Possible integer overflow: `-$x` can leave the PHP int range. Counterexample: $x = -9223372036854775808.'],
+                'comparisonOfAUnion' => [],
                 'looseEqualityIsRejected' => ['contracts.unsupported: A value of type int|string compared with == is compared with type juggling'],
-                'concatenationIsRejected' => ['contracts.unsupported: A value of type int|string cannot be concatenated or interpolated: check its type first with is_int($x) or is_string($x); ' . $unionRefusal],
-                'castToFloatIsRejected' => ['contracts.unsupported: Expected a number (int or float) but got int|string: check its type first with is_int($x); ' . $unionRefusal],
-                'castToIntIsRejected' => ['contracts.unsupported: (int) of a value of type float|string is not supported: check its type first with is_float($x); ' . $unionRefusal],
+                'concatenationOfIntOrString' => [],
+                'castToFloatIsRejected' => ['contracts.unsupported: Expected a number (int or float) but got int|string: ' . $stringMember],
+                'castToIntIsRejected' => ['contracts.unsupported: (int) of a value of type float|string is not supported: ' . $stringMember],
                 'aMemberIsNotTheUnion' => ['contracts.unsupported: Returns int|float but the method is declared to return int.'],
                 'aUnionIsNotAMemberTypeOfTheOtherBranch' => ['contracts.unsupported: Branches have different types (int|float and string).'],
                 'anArgumentOfAnotherTypeToAUnionParameter' => ['contracts.unsupported: Argument $x of PhpstanContracts\Tests\Fixtures\UnionFixture::takesIntOrFloat() is string, but the parameter is int|float.'],

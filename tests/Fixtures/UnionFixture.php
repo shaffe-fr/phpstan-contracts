@@ -10,7 +10,7 @@ use PhpstanContracts\Attribute\Requires;
 
 /**
  * Unions of several types: the value is one member, which `===` and `match` tell apart.
- * Every other operation on a union is rejected until its members are narrowed.
+ * An operation that some member does not take is rejected until the members are narrowed.
  */
 final class UnionFixture
 {
@@ -336,19 +336,19 @@ final class UnionFixture
     }
 
     #[Pure]
-    public static function additionIsRejected(int|float $x): int|float
+    public static function additionOverflowsInTheIntMember(int|float $x): int|float
     {
         return $x + 1;
     }
 
     #[Pure]
-    public static function negationIsRejected(int|float $x): int|float
+    public static function negationOverflowsInTheIntMember(int|float $x): int|float
     {
         return -$x;
     }
 
     #[Pure]
-    public static function comparisonIsRejected(int|float $x): bool
+    public static function comparisonOfAUnion(int|float $x): bool
     {
         return $x < 1;
     }
@@ -360,7 +360,7 @@ final class UnionFixture
     }
 
     #[Pure]
-    public static function concatenationIsRejected(int|string $x): string
+    public static function concatenationOfIntOrString(int|string $x): string
     {
         return $x . 'a';
     }

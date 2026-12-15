@@ -151,7 +151,7 @@ final class UnionNarrowingFixture
     }
 
     #[Pure]
-    public static function aSmallerUnionStillNeedsNarrowing(int|float|string $x): float
+    public static function aSmallerUnionIsLifted(int|float|string $x): float
     {
         if (is_string($x)) {
             return 0.0;

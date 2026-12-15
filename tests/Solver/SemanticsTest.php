@@ -16,6 +16,7 @@ use PhpstanContracts\Translate\DomainBuilder;
 use PhpstanContracts\Translate\Encoding;
 use PhpstanContracts\Translate\ListConcat;
 use PhpstanContracts\Translate\StringFact;
+use PhpstanContracts\Translate\UnionLift;
 use PhpstanContracts\Translate\VarSpec;
 use PhpstanContracts\Tests\Support\RequiresZ3;
 use PhpstanContracts\Tests\Support\Z3Evaluator;
@@ -603,9 +604,9 @@ final class SemanticsTest extends TestCase
                     }
                 }
             }
-            $declarations = [...(new ScriptRenderer())->declarations($encoding), ...$encoding->commands()];
+            $declarations = (new ScriptRenderer())->declarations($encoding);
             $failed = [];
-            foreach ($this->z3->holds($claims, $declarations) as $position => $holds) {
+            foreach ($this->z3->holds($claims, $declarations, $encoding->commands()) as $position => $holds) {
                 if (!$holds) {
                     $failed[] = $claims[$position];
                 }
@@ -1018,6 +1019,132 @@ final class SemanticsTest extends TestCase
     }
 
     /**
+     * An operation on `int|float` operands, applied member by member by {@see UnionLift}, gives what PHP gives
+     * for every pair of values: an int with an int stays an int, anything with a float is computed on floats
+     * with the int converted first, and NAN, the infinities and both zeros behave as in PHP. Pairs of ints whose
+     * result leaves the int range are left out: PHP then yields a float, which the overflow obligation reports.
+     *
+     * Limit: the per-member operations are written again here, so the translator's own dispatch (negation,
+     * absolute value, casts, float tests) is covered by the rule fixtures, not by this comparison.
+     */
+    public function testLiftedOperationsOnIntOrFloatPromoteLikePhp(): void
+    {
+        $union = Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::float())]));
+        $encoding = new Encoding();
+        $encoding->registerSort($union);
+        $lift = new UnionLift($encoding);
+        $values = [0, 1, -1, 7, 9007199254740993, -9007199254740993, PHP_INT_MAX, PHP_INT_MIN, 1.0, 0.0, -0.0, 0.5, -2.5, 1.0E+300, NAN, INF, -INF];
+        $toFloat = static fn (Term $term): Term => $term->sort->isFloat() ? $term : Smt::intToFloat($term);
+        $arithmetic = [
+            '+' => [static fn (mixed $a, mixed $b): int|float => $a + $b, 'add'],
+            '-' => [static fn (mixed $a, mixed $b): int|float => $a - $b, 'sub'],
+            '*' => [static fn (mixed $a, mixed $b): int|float => $a * $b, 'mul'],
+        ];
+        $comparisons = [
+            '<' => [static fn (mixed $a, mixed $b): bool => $a < $b, 'fp.lt'],
+            '<=' => [static fn (mixed $a, mixed $b): bool => $a <= $b, 'fp.leq'],
+            '>' => [static fn (mixed $a, mixed $b): bool => $a > $b, 'fp.gt'],
+            '>=' => [static fn (mixed $a, mixed $b): bool => $a >= $b, 'fp.geq'],
+            '==' => [static fn (mixed $a, mixed $b): bool => $a == $b, 'fp.eq'],
+        ];
+        $claims = [];
+        foreach ($values as $a) {
+            foreach ($values as $b) {
+                $left = $this->unionTerm($union, $a);
+                $right = $this->unionTerm($union, $b);
+                self::assertNotNull($left);
+                self::assertNotNull($right);
+                // The second operand is also tried as a plain term of its type, as in `$x * 2`.
+                foreach ([[$left, $right], [$left, $this->valueTerm(is_int($b) ? Sort::int() : Sort::float(), $b)]] as $operands) {
+                    foreach ($arithmetic as $operator => [$php, $floatOperation]) {
+                        $expected = $php($a, $b);
+                        if (is_int($a) && is_int($b) && is_float($expected)) {
+                            continue;
+                        }
+                        $lifted = $lift->apply($operands, Smt::bool(true), static fn (array $members): Term => $members[0]->sort->isInt() && $members[1]->sort->isInt()
+                            ? Smt::arithmetic($operator, $members[0], $members[1])
+                            : Smt::fpArithmetic($floatOperation, $toFloat($members[0]), $toFloat($members[1])));
+                        $claims[] = Smt::eq($lifted, $lifted->sort->isUnion() ? $this->unionTerm($lifted->sort, $expected) ?? throw new LogicException('Unexpected result type.') : $this->valueTerm($lifted->sort, $expected))->smt;
+                    }
+                    foreach ($comparisons as [$php, $floatFunction]) {
+                        $lifted = $lift->apply($operands, Smt::bool(true), static fn (array $members): Term => $members[0]->sort->isInt() && $members[1]->sort->isInt()
+                            ? ($floatFunction === 'fp.eq' ? Smt::eq($members[0], $members[1]) : Smt::compare(['fp.lt' => '<', 'fp.leq' => '<=', 'fp.gt' => '>', 'fp.geq' => '>='][$floatFunction], $members[0], $members[1]))
+                            : Smt::fpCompare($floatFunction, $toFloat($members[0]), $toFloat($members[1])));
+                        $claims[] = Smt::eq($lifted, Smt::bool($php($a, $b)))->smt;
+                    }
+                }
+            }
+        }
+        self::assertGreaterThan(1000, count($claims));
+        self::assertSame([], array_slice($this->failedClaims($encoding, $claims), 0, 3), 'Some lifted operations on int|float differ from PHP.');
+    }
+
+    /**
+     * The unary operations and conversions of an `int|float` value, applied member by member, give what PHP gives:
+     * the int member is converted to a float first (rounded to nearest even above 2**53), `floor()`, `ceil()` and
+     * `sqrt()` always return a float, and the int member of `-` and `abs()` stays an int. `PHP_INT_MIN` is left
+     * out of `-` and `abs()`: PHP then yields a float, which the overflow obligation reports.
+     */
+    public function testLiftedUnaryOperationsOnIntOrFloatMatchPhp(): void
+    {
+        $union = Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::float())]));
+        $encoding = new Encoding();
+        $encoding->registerSort($union);
+        $lift = new UnionLift($encoding);
+        $values = [0, 1, -1, 4, 9007199254740993, -9007199254740993, 9223372036854775806, PHP_INT_MAX, PHP_INT_MIN, 1.0, 0.0, -0.0, 0.5, -2.5, 1.0E+300, NAN, INF, -INF];
+        $toFloat = static fn (Term $term): Term => $term->sort->isFloat() ? $term : Smt::intToFloat($term);
+        $operations = [
+            'unary -' => [static fn (mixed $a): int|float => -$a, static fn (Term $m): Term => $m->sort->isInt() ? Smt::negate($m) : Smt::fpUnary('fp.neg', $m), true],
+            'abs' => [static fn (mixed $a): int|float => abs($a), static fn (Term $m): Term => $m->sort->isInt() ? Smt::ite(Smt::compare('>=', $m, Smt::int(0)), $m, Smt::negate($m)) : Smt::fpUnary('fp.abs', $m), true],
+            '(float)' => [static fn (mixed $a): float => (float) $a, $toFloat, false],
+            'floor' => [static fn (mixed $a): float => floor($a), static fn (Term $m): Term => Smt::fpRound('RTN', $toFloat($m)), false],
+            'ceil' => [static fn (mixed $a): float => ceil($a), static fn (Term $m): Term => Smt::fpRound('RTP', $toFloat($m)), false],
+            'sqrt' => [static fn (mixed $a): float => sqrt($a), static fn (Term $m): Term => Smt::fpSqrt($toFloat($m)), false],
+            'is_nan' => [static fn (mixed $a): bool => is_nan($a), static fn (Term $m): Term => Smt::fpIs('fp.isNaN', $toFloat($m)), false],
+            'is_infinite' => [static fn (mixed $a): bool => is_infinite($a), static fn (Term $m): Term => Smt::fpIs('fp.isInfinite', $toFloat($m)), false],
+            'is_finite' => [static fn (mixed $a): bool => is_finite($a), static fn (Term $m): Term => Smt::not(Smt::any(Smt::fpIs('fp.isNaN', $toFloat($m)), Smt::fpIs('fp.isInfinite', $toFloat($m)))), false],
+        ];
+        $claims = [];
+        foreach ($values as $a) {
+            $operand = $this->unionTerm($union, $a);
+            self::assertNotNull($operand);
+            foreach ($operations as [$php, $member, $skipsTheMinimum]) {
+                if ($skipsTheMinimum && $a === PHP_INT_MIN) {
+                    continue;
+                }
+                $expected = $php($a);
+                $lifted = $lift->apply([$operand], Smt::bool(true), static fn (array $members): Term => $member($members[0]));
+                $claims[] = Smt::eq($lifted, match (true) {
+                    is_bool($expected) => Smt::bool($expected),
+                    $lifted->sort->isUnion() => $this->unionTerm($lifted->sort, $expected) ?? throw new LogicException('Unexpected result type.'),
+                    default => $this->valueTerm($lifted->sort, $expected),
+                })->smt;
+            }
+        }
+        self::assertGreaterThan(100, count($claims));
+        self::assertSame([], array_slice($this->failedClaims($encoding, $claims), 0, 3), 'Some lifted unary operations on int|float differ from PHP.');
+    }
+
+    /**
+     * An `int|string` value converted to a string, member by member, is the decimal form of the int or the string itself.
+     */
+    public function testLiftedStringConversionOfIntOrStringMatchesPhp(): void
+    {
+        $union = Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::string())]));
+        $encoding = new Encoding();
+        $encoding->registerSort($union);
+        $lift = new UnionLift($encoding);
+        $claims = [];
+        foreach ([0, 7, -1, PHP_INT_MAX, PHP_INT_MIN, '', '12', 'abc', ' 1 '] as $value) {
+            $operand = $this->unionTerm($union, $value);
+            self::assertNotNull($operand);
+            $lifted = $lift->apply([$operand], Smt::bool(true), static fn (array $members): Term => $members[0]->sort->isInt() ? Smt::call('php_int_to_string', Sort::string(), $members[0]) : $members[0]);
+            $claims[] = Smt::eq($lifted, Smt::stringLiteral((string) $value))->smt;
+        }
+        self::assertSame([], $this->failedClaims($encoding, $claims), 'Some lifted string conversions differ from PHP.');
+    }
+
+    /**
      * The value as a term of the union, or null when it is not a member: an int needs an `int` member, `false`
      * needs a `bool` member or the literal `false` member.
      */
@@ -1050,9 +1177,9 @@ final class SemanticsTest extends TestCase
      */
     private function failedClaims(Encoding $encoding, array $claims): array
     {
-        $declarations = [...(new ScriptRenderer())->declarations($encoding), ...$encoding->commands()];
+        $declarations = (new ScriptRenderer())->declarations($encoding);
         $failed = [];
-        foreach ($this->z3->holds($claims, $declarations) as $position => $holds) {
+        foreach ($this->z3->holds($claims, $declarations, $encoding->commands()) as $position => $holds) {
             if (!$holds) {
                 $failed[] = $claims[$position];
             }

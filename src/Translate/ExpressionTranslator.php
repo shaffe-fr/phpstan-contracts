@@ -61,7 +61,8 @@ use PHPStan\Type\VerbosityLevel;
  */
 final class ExpressionTranslator
 {
-    private const UNION_REFUSAL = 'a union is only supported as a parameter, a return value or a property, and with === and match.';
+    private const UNION_REFUSAL = 'a union is otherwise supported as a parameter, a return value or a property, with === and match, and in operations that every one of its members supports.';
+    private const STRING_TO_NUMBER = 'PHP\'s conversion of numeric strings (leading and trailing whitespace, exponents, \'12abc\' read as 12, rounding of the decimal digits) is not modelled. Convert the string where it enters the application, and give the verified method an int|float parameter, such as normalizeRate(int|float $rate).';
 
     /** @var array<string, 'int'|'float'|'string'|'bool'> */
     private const TYPE_PREDICATES = ['is_int' => 'int', 'is_float' => 'float', 'is_string' => 'string', 'is_bool' => 'bool'];
@@ -419,14 +420,20 @@ final class ExpressionTranslator
      */
     private function unaryMinus(UnaryMinus $expr, array $env, Term $pc): Term
     {
-        $operand = $this->translate($expr->expr, $env, $pc);
+        return $this->negation($expr, $this->translate($expr->expr, $env, $pc), $pc);
+    }
 
+    private function negation(UnaryMinus $expr, Term $operand, Term $pc): Term
+    {
         return match (true) {
             $operand->sort->isInt() => $this->checked(Smt::negate($operand), $expr, $pc),
             $operand->sort->isFloat() => Smt::fpUnary('fp.neg', $operand),
+            $this->unionHolds($operand, ['int', 'float']) => $this->lift([$operand], $pc, fn (array $members, Term $memberPc): Term => $this->negation($expr, $members[0], $memberPc)),
+            $operand->sort->isString() => throw $this->reject($expr->expr, $this->stringToNumber('A string operand of unary "-"')),
             default => throw $this->reject($expr->expr, $this->expected('a number', $operand, $expr->expr, ['int', 'float'])),
         };
     }
+
 
     /**
      * @param array<string, Term> $env
@@ -472,8 +479,8 @@ final class ExpressionTranslator
             $expr instanceof BinaryOp\SmallerOrEqual => $this->comparison('<=', $expr, $left, $right),
             $expr instanceof BinaryOp\Greater => $this->comparison('>', $expr, $left, $right),
             $expr instanceof BinaryOp\GreaterOrEqual => $this->comparison('>=', $expr, $left, $right),
-            $expr instanceof BinaryOp\Identical => $this->identical($expr, $left, $right),
-            $expr instanceof BinaryOp\NotIdentical => Smt::not($this->identical($expr, $left, $right)),
+            $expr instanceof BinaryOp\Identical => $this->strictOperands($expr, $left, $right),
+            $expr instanceof BinaryOp\NotIdentical => Smt::not($this->strictOperands($expr, $left, $right)),
             $expr instanceof BinaryOp\Equal => $this->looseEquals($expr, $left, $right),
             $expr instanceof BinaryOp\NotEqual => Smt::not($this->looseEquals($expr, $left, $right)),
             $expr instanceof BinaryOp\Concat => $this->concat($expr, $left, $right),
@@ -487,8 +494,12 @@ final class ExpressionTranslator
      */
     private function arithmetic(string $integerOperator, string $floatOperation, BinaryOp $expr, Term $left, Term $right, Term $pc): Term
     {
-        $this->requireNumber($expr->left, $left);
-        $this->requireNumber($expr->right, $right);
+        $this->requireNumber($expr->left, $left, sprintf('A string operand of "%s"', $expr->getOperatorSigil()));
+        $this->requireNumber($expr->right, $right, sprintf('A string operand of "%s"', $expr->getOperatorSigil()));
+
+        if ($left->sort->isUnion() || $right->sort->isUnion()) {
+            return $this->lift([$left, $right], $pc, fn (array $members, Term $memberPc): Term => $this->arithmetic($integerOperator, $floatOperation, $expr, $members[0], $members[1], $memberPc));
+        }
 
         if ($left->sort->isInt() && $right->sort->isInt()) {
             if ($integerOperator === '*' && !$this->isConstant($left) && !$this->isConstant($right)) {
@@ -497,19 +508,27 @@ final class ExpressionTranslator
             return $this->checked(Smt::arithmetic($integerOperator, $left, $right), $expr, $pc);
         }
 
+
         [$left, $right] = $this->promote($left, $right);
 
         return $this->encoding->define('f', Smt::fpArithmetic($floatOperation, $left, $right));
     }
 
-    private function division(BinaryOp $expr, Term $left, Term $right, Term $pc): Term
+    private function division(BinaryOp $expr, Term $left, Term $right, Term $pc, bool $lifted = false): Term
     {
-        $this->requireNumber($expr->left, $left);
-        $this->requireNumber($expr->right, $right);
+        $this->requireNumber($expr->left, $left, 'A string operand of "/"');
+        $this->requireNumber($expr->right, $right, 'A string operand of "/"');
+
+        if ($left->sort->isUnion() || $right->sort->isUnion()) {
+            return $this->lift([$left, $right], $pc, fn (array $members, Term $memberPc): Term => $this->division($expr, $members[0], $members[1], $memberPc, true));
+        }
 
         if ($left->sort->isInt() && $right->sort->isInt()) {
-            throw $this->reject($expr, 'The "/" operator yields a float when the division is not exact; use intdiv().');
+            throw $this->reject($expr, $lifted
+                ? 'The "/" operator yields a float when the division is not exact; use intdiv(), or convert one operand with (float).'
+                : 'The "/" operator yields a float when the division is not exact; use intdiv().');
         }
+
 
         [$left, $right] = $this->promote($left, $right);
         $this->obligate(ObligationKind::DivisionByZero, $expr, $pc, Smt::not(Smt::fpIs('fp.isZero', $right)));
@@ -517,10 +536,16 @@ final class ExpressionTranslator
         return $this->encoding->define('f', Smt::fpArithmetic('div', $left, $right));
     }
 
+    private function moduloMessage(Term $operand, Node $at): string
+    {
+        $message = 'The "%" operator converts its operands to int; use it on ints.';
+        return $this->holdsUnion($operand->sort) ? $message . ' Here ' . $this->unionRefusal($operand->sort, $at, ['int']) : $message;
+    }
+
     private function modulo(BinaryOp $expr, Term $left, Term $right, Term $pc): Term
     {
-        $this->requireInt($expr->left, $left, 'The "%" operator converts its operands to int; use it on ints.');
-        $this->requireInt($expr->right, $right, 'The "%" operator converts its operands to int; use it on ints.');
+        $this->requireInt($expr->left, $left, $this->moduloMessage($left, $expr->left));
+        $this->requireInt($expr->right, $right, $this->moduloMessage($right, $expr->right));
         $this->requireNonZero($expr, $right, $pc);
         if (!$this->isConstant($right)) {
             $this->encoding->noteNonLinear('modulo', $this->printer->prettyPrintExpr($expr));
@@ -537,16 +562,70 @@ final class ExpressionTranslator
         if ($left->sort->isArrayLike() || $right->sort->isArrayLike()) {
             throw $this->reject($expr, sprintf('Arrays cannot be ordered with %s: PHP compares them by count, then key by key, which is not modelled. Compare count($list) or the elements.', $operator));
         }
-        $this->requireNumber($expr->left, $left);
-        $this->requireNumber($expr->right, $right);
+        if ($left->sort->isString() && $right->sort->isString()) {
+            // Two strings are not a conversion to a number: PHP compares them numerically only when both look like numbers.
+            throw $this->reject($expr, $this->expected('a number (int or float)', $left, $expr->left, ['int', 'float']));
+        }
+        $this->requireNumber($expr->left, $left, sprintf('A string operand of "%s"', $operator));
+        $this->requireNumber($expr->right, $right, sprintf('A string operand of "%s"', $operator));
+
+        if ($left->sort->isUnion() || $right->sort->isUnion()) {
+            return $this->lift([$left, $right], Smt::bool(true), fn (array $members): Term => $this->comparison($operator, $expr, $members[0], $members[1]));
+        }
 
         if ($left->sort->isInt() && $right->sort->isInt()) {
             return Smt::compare($operator, $left, $right);
         }
 
+
         [$left, $right] = $this->promote($left, $right);
 
         return Smt::fpCompare(self::FLOAT_ORDER[$operator], $left, $right);
+    }
+
+    private function strictOperands(BinaryOp $expr, Term $left, Term $right): Term
+    {
+        $this->requireStableIntegerType($expr, $expr->left, $left->sort, $expr->right, $right->sort);
+        return $this->identical($expr, $left, $right);
+    }
+
+    /**
+     * In a contract, integer arithmetic is mathematical: its int member can hold a value that PHP
+     * turns into a float. A strict comparison that looks at the member type, against a float or a
+     * union with a float member, would then answer differently from PHP.
+     */
+    private function requireStableIntegerType(Expr $at, Expr $leftExpr, Sort $left, ?Expr $rightExpr, Sort $right): void
+    {
+        if (!$this->isContract || (!$this->holdsUnion($left) && !$this->holdsUnion($right))) {
+            return;
+        }
+        foreach ([[$leftExpr, $left, $right], [$rightExpr, $right, $left]] as [$operand, $sort, $other]) {
+            if ($operand !== null && !$this->isPlainOperand($operand) && $this->holdsMember($sort, 'int') && $this->holdsMember($other, 'float')) {
+                throw $this->reject($at, sprintf(
+                    'Integer arithmetic in a contract is mathematical, so the PHP type of `%s` (an int that overflows becomes a float) is not modelled when it is compared with ===, !== or in_array(strict: true) against a value that may be a float: compare it with ==, or apply the comparison to a variable, to $result or to a property.',
+                    $this->printer->prettyPrintExpr($operand),
+                ));
+            }
+        }
+    }
+
+    private function holdsUnion(Sort $sort): bool
+    {
+        return ($sort->isNullable() && $sort->inner !== null ? $sort->inner : $sort)->isUnion();
+    }
+
+    private function holdsMember(Sort $sort, string $type): bool
+    {
+        $plain = $sort->isNullable() && $sort->inner !== null ? $sort->inner : $sort;
+        if ($plain->isUnion()) {
+            foreach ($plain->union->members ?? [] as $member) {
+                if ($member->hasPayload() && ($type === 'int' ? $member->sort->isInt() : $member->sort->isFloat())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return $type === 'int' ? $plain->isInt() : $plain->isFloat();
     }
 
     /**
@@ -732,7 +811,7 @@ final class ExpressionTranslator
 
         $element = $left->sort->element ?? throw new LogicException('A list sort has an element sort.');
         $plain = $element->isNullable() && $element->inner !== null ? $element->inner : $element;
-        if ($plain->isFloat()) {
+        if ($this->holdsMember($plain, 'float')) {
             throw $this->reject($expr, 'Lists of floats cannot be compared with ===: PHP first checks whether both are the same array in memory, so [NAN] === [NAN] is false while $a === $a is true for $a = [NAN]. Compare count() and the elements instead, such as count($a) === count($b) && $a[0] === $b[0].');
         }
         if ($plain->isShape()) {
@@ -750,6 +829,9 @@ final class ExpressionTranslator
      */
     private function looseEquals(Expr $expr, Term $left, Term $right): Term
     {
+        if (($left->sort->isUnion() || $right->sort->isUnion()) && $this->numericOperand($left) && $this->numericOperand($right)) {
+            return $this->lift([$left, $right], Smt::bool(true), fn (array $members): Term => $this->looseEquals($expr, $members[0], $members[1]));
+        }
         foreach ([$left, $right] as $operand) {
             if (($operand->sort->isNullable() && $operand->sort->inner !== null ? $operand->sort->inner : $operand->sort)->isUnion()) {
                 throw $this->reject($expr, sprintf('A value of type %s compared with == is compared with type juggling (1 == 1.0, "1e1" == "10"); use ===, which compares the type too.', $operand->sort->describe()));
@@ -819,6 +901,9 @@ final class ExpressionTranslator
         }
         if ($term->sort->isInt()) {
             return Smt::call('php_int_to_string', Sort::string(), $term);
+        }
+        if ($this->unionHolds($term, ['int', 'string'])) {
+            return $this->lift([$term], Smt::bool(true), fn (array $members): Term => $this->toPhpString($at, $members[0], $cast));
         }
 
         if (($term->sort->isNullable() && $term->sort->inner !== null ? $term->sort->inner : $term->sort)->isUnion()) {
@@ -1004,6 +1089,7 @@ final class ExpressionTranslator
             $matches = [];
             foreach ($arm->conds as $condition) {
                 $candidate = $this->translate($condition, $remainingEnv, $remaining);
+                $this->requireStableIntegerType($expr, $expr->cond, $subject->sort, $condition, $candidate->sort);
                 $matches[] = $this->identical($expr, $subject, $candidate);
             }
             // The arm runs when any of its conditions holds, so only a single condition
@@ -1354,7 +1440,7 @@ final class ExpressionTranslator
         }
 
         $arity = match ($name) {
-            'abs', 'strlen', 'is_null', 'is_int', 'is_float', 'is_string', 'is_bool', 'is_nan', 'is_infinite', 'is_finite', 'floor', 'ceil', 'sqrt' => 1,
+            'abs', 'strlen', 'is_numeric', 'is_null', 'is_int', 'is_float', 'is_string', 'is_bool', 'is_nan', 'is_infinite', 'is_finite', 'floor', 'ceil', 'sqrt' => 1,
             'intdiv', 'min', 'max', 'str_starts_with', 'str_ends_with', 'str_contains' => 2,
             default => throw $this->reject($call, sprintf(
                 'Call to %s() is not part of the verified subset: purity cannot be established.',
@@ -1373,14 +1459,15 @@ final class ExpressionTranslator
             'str_starts_with' => Smt::call('str.prefixof', Sort::bool(), $this->requireString($this->operand($call, 1), $terms[1]), $this->requireString($this->operand($call, 0), $terms[0])),
             'str_ends_with' => Smt::call('str.suffixof', Sort::bool(), $this->requireString($this->operand($call, 1), $terms[1]), $this->requireString($this->operand($call, 0), $terms[0])),
             'str_contains' => Smt::call('str.contains', Sort::bool(), $this->requireString($this->operand($call, 0), $terms[0]), $this->requireString($this->operand($call, 1), $terms[1])),
+            'is_numeric' => $this->isNumeric($call, $terms[0]),
             'is_null' => $this->isNull($terms[0]),
             'is_int', 'is_float', 'is_string', 'is_bool' => $this->typePredicate($call, $name, $terms[0]),
-            'is_nan' => Smt::fpIs('fp.isNaN', $this->requireFloat($this->operand($call, 0), $terms[0])),
-            'is_infinite' => Smt::fpIs('fp.isInfinite', $this->requireFloat($this->operand($call, 0), $terms[0])),
-            'is_finite' => $this->isFinite($call, $terms[0]),
-            'floor' => $this->encoding->define('f', Smt::fpRound('RTN', $this->toFloat($this->operand($call, 0), $terms[0]))),
-            'ceil' => $this->encoding->define('f', Smt::fpRound('RTP', $this->toFloat($this->operand($call, 0), $terms[0]))),
-            'sqrt' => $this->encoding->define('f', Smt::fpSqrt($this->toFloat($this->operand($call, 0), $terms[0]))),
+            'is_nan' => $this->floatTest($call, $terms[0], static fn (Term $float): Term => Smt::fpIs('fp.isNaN', $float)),
+            'is_infinite' => $this->floatTest($call, $terms[0], static fn (Term $float): Term => Smt::fpIs('fp.isInfinite', $float)),
+            'is_finite' => $this->floatTest($call, $terms[0], static fn (Term $float): Term => Smt::not(Smt::any(Smt::fpIs('fp.isNaN', $float), Smt::fpIs('fp.isInfinite', $float)))),
+            'floor' => $this->encoding->define('f', Smt::fpRound('RTN', $this->toFloat($this->operand($call, 0), $terms[0], 'floor() of a string'))),
+            'ceil' => $this->encoding->define('f', Smt::fpRound('RTP', $this->toFloat($this->operand($call, 0), $terms[0], 'ceil() of a string'))),
+            'sqrt' => $this->encoding->define('f', Smt::fpSqrt($this->toFloat($this->operand($call, 0), $terms[0], 'sqrt() of a string'))),
         };
     }
 
@@ -1489,7 +1576,9 @@ final class ExpressionTranslator
     {
         [$first, $second] = $arguments;
         if (!$first->sort->isInt() || !$second->sort->isInt()) {
-            throw $this->reject($call, 'min() and max() are only supported on ints: PHP orders NaN and mixed int/float arguments in a way that is not modelled.');
+            $position = $this->holdsUnion($first->sort) ? 0 : ($this->holdsUnion($second->sort) ? 1 : null);
+            throw $this->reject($call, 'min() and max() are only supported on ints: PHP orders NaN and mixed int/float arguments in a way that is not modelled.'
+                . ($position === null ? '' : ' Here ' . $this->unionRefusal([$first, $second][$position]->sort, $this->operand($call, $position), ['int'])));
         }
         $first = $this->encoding->define('a', $first);
         $second = $this->encoding->define('b', $second);
@@ -1506,6 +1595,10 @@ final class ExpressionTranslator
         if ($value->sort->isFloat()) {
             return Smt::fpUnary('fp.abs', $value);
         }
+        if ($this->unionHolds($value, ['int', 'float'])) {
+            return $this->lift([$value], $pc, fn (array $members, Term $memberPc): Term => $this->absolute($call, [$members[0]], $memberPc));
+        }
+
 
         $this->requireInt($this->operand($call, 0), $value);
         $value = $this->encoding->define('a', $value);
@@ -1580,6 +1673,12 @@ final class ExpressionTranslator
             throw $this->reject($call, sprintf('The needle of in_array() cannot be a %s with a null value inside it.', $needle->sort->describe()));
         }
         $needle = $this->encoding->define('needle', $needle);
+        $literalHaystack = $slots['haystack'] instanceof Expr\Array_ || $slots['haystack'] instanceof ClassConstFetch;
+        $haystack = $literalHaystack ? null : $this->translate($slots['haystack'], $env, $pc);
+        $literalElements = $literalHaystack ? $this->listElements($slots['haystack'], $env, $pc) : null;
+        if ($strict) {
+            $this->requireStableNeedle($call, $slots['needle'], $needle, $slots['haystack'], $haystack, $literalElements);
+        }
         if (!$strict && !in_array($needle->sort->kind, [SortKind::Int, SortKind::Float, SortKind::Bool, SortKind::Enum], true)) {
             throw $this->reject($call, sprintf(
                 'in_array() without strict: true compares with ==, which juggles a %s; pass true as the third argument.',
@@ -1587,18 +1686,41 @@ final class ExpressionTranslator
             ));
         }
 
-        if (!$slots['haystack'] instanceof Expr\Array_ && !$slots['haystack'] instanceof ClassConstFetch) {
-            return $this->inArrayOfList($call, $needle, $strict, $this->translate($slots['haystack'], $env, $pc));
+        if ($haystack !== null) {
+            return $this->inArrayOfList($call, $needle, $strict, $haystack);
         }
 
         $matches = [];
-        foreach ($this->listElements($slots['haystack'], $env, $pc) as $element) {
+        foreach ($literalElements ?? [] as $element) {
             $matches[] = $strict
                 ? $this->identical($call, $needle, $element)
                 : $this->looseEquals($call, $needle, $element);
         }
 
         return Smt::any(...$matches);
+    }
+
+    /**
+     * A strict in_array() compares the type of the needle with the type of each element.
+     *
+     * @param list<Term>|null $literalElements the translated elements of a literal haystack
+     */
+    private function requireStableNeedle(FuncCall $call, Expr $needleExpr, Term $needle, Expr $haystack, ?Term $haystackTerm, ?array $literalElements): void
+    {
+        if (!$this->isContract) {
+            return;
+        }
+        if ($literalElements !== null) {
+            foreach ($literalElements as $index => $element) {
+                $item = $haystack instanceof Expr\Array_ ? ($haystack->items[$index] ?? null)?->value : null;
+                $this->requireStableIntegerType($call, $needleExpr, $needle->sort, $item, $element->sort);
+            }
+            return;
+        }
+        $element = $haystackTerm?->sort->element;
+        if ($element !== null) {
+            $this->requireStableIntegerType($call, $needleExpr, $needle->sort, null, $element);
+        }
     }
 
     /**
@@ -1639,6 +1761,29 @@ final class ExpressionTranslator
         }
 
         $list = $this->encoding->define('list', $list);
+        if ($strict && $needle->sort->isUnion() && $needle->sort->union !== null && !$element->isNullable() && !$element->isUnion() && !$needle->sort->equals($element)) {
+            // A needle that is one member of a union is found where an element is identical to its payload; another member's type is never an element.
+            $parts = [];
+            foreach ($needle->sort->union->members as $position => $member) {
+                $item = match (true) {
+                    $member->literal !== null && $element->isBool() => static fn (Term $candidate): Term => $member->literal ? $candidate : Smt::not($candidate),
+                    $member->hasPayload() && $member->sort->equals($element) => static fn (Term $candidate): Term => Smt::phpEquals($candidate, Smt::unionPayload($needle, $position)),
+                    default => null,
+                };
+                if ($item !== null) {
+                    $parts[] = Smt::all(Smt::unionIs($needle, $position), Smt::listContains($list, $item));
+                }
+            }
+
+            if ($parts === []) {
+                throw $this->reject($call, sprintf(
+                    'in_array() with strict: true never finds a %s in a %s: no member of the needle\'s type can be an element of the list. Compare with a needle of the element type instead.',
+                    $needle->sort->describe(),
+                    $list->sort->describe(),
+                ));
+            }
+            return Smt::any(...$parts);
+        }
         $matches = match (true) {
             $needle->sort->equals($element) => static fn (Term $item): Term => Smt::phpEquals($item, $needle),
             $element->isNullable() && $needle->sort->isNull() => static fn (Term $item): Term => Smt::isNone($item),
@@ -1697,12 +1842,51 @@ final class ExpressionTranslator
         };
     }
 
-    private function isFinite(FuncCall $call, Term $term): Term
+    /**
+     * `is_nan()`, `is_infinite()` and `is_finite()`: a float, or an `int|float` union, whose int member PHP
+     * converts to a float for the `float` parameter.
+     *
+     * @param callable(Term): Term $test
+     */
+    private function floatTest(FuncCall $call, Term $term, callable $test): Term
     {
-        $float = $this->requireFloat($this->operand($call, 0), $term);
-
-        return Smt::not(Smt::any(Smt::fpIs('fp.isNaN', $float), Smt::fpIs('fp.isInfinite', $float)));
+        $at = $this->operand($call, 0);
+        if ($this->unionHolds($term, ['int', 'float'])) {
+            return $this->lift([$term], Smt::bool(true), fn (array $members): Term => $test($this->toFloat($at, $members[0])));
+        }
+        return $test($this->requireFloat($at, $term));
     }
+    /**
+     * `is_numeric($x)`, exact and without conversion: an int or a float is numeric, a string is when it matches
+     * what PHP reads as a number, a bool, null or the literal `false` or `true` never is. It narrows nothing.
+     */
+    private function isNumeric(FuncCall $call, Term $term): Term
+    {
+        $nullable = $term->sort->isNullable() && $term->sort->inner !== null;
+        $value = $nullable ? Smt::unwrap($term) : $term;
+        $of = function (Sort $sort, ?Term $payload) use ($call): Term {
+            return match (true) {
+                $payload === null || $sort->isBool() => Smt::bool(false),
+                $sort->isNumeric() => Smt::bool(true),
+                $sort->isString() => Smt::isNumericString($payload),
+                default => throw $this->reject($call, sprintf('is_numeric() is only supported on ints, floats, strings, bools and unions of them, not on a %s.', $sort->describe())),
+            };
+        };
+        if ($term->sort->isNull()) {
+            return Smt::bool(false);
+        }
+        if ($value->sort->isUnion() && $value->sort->union !== null) {
+            $cases = [];
+            foreach ($value->sort->union->members as $position => $member) {
+                $cases[] = Smt::all(Smt::unionIs($value, $position), $of($member->sort, $member->hasPayload() ? Smt::unionPayload($value, $position) : null));
+            }
+            $result = Smt::any(...$cases);
+        } else {
+            $result = $of($value->sort, $value);
+        }
+        return $nullable ? Smt::all(Smt::not(Smt::isNone($term)), $result) : $result;
+    }
+
 
     /**
      * An enum case, or a class constant whose value PHPStan folds to one scalar or
@@ -2274,10 +2458,19 @@ final class ExpressionTranslator
      */
     private function castToInt(Cast\Int_ $expr, array $env, Term $pc): Term
     {
-        $operand = $this->translate($expr->expr, $env, $pc);
+        return $this->castOperandToInt($expr, $this->translate($expr->expr, $env, $pc), $pc);
+    }
 
+    private function castOperandToInt(Cast\Int_ $expr, Term $operand, Term $pc): Term
+    {
         if ($operand->sort->isInt()) {
             return $operand;
+        }
+        if ($this->unionHolds($operand, ['int', 'float'])) {
+            return $this->lift([$operand], $pc, fn (array $members, Term $memberPc): Term => $this->castOperandToInt($expr, $members[0], $memberPc));
+        }
+        if ($operand->sort->isString()) {
+            throw $this->reject($expr, $this->stringToNumber('(int) of a string'));
         }
         if (!$operand->sort->isFloat()) {
             throw $this->reject($expr, ($operand->sort->isNullable() && $operand->sort->inner !== null ? $operand->sort->inner : $operand->sort)->isUnion()
@@ -2299,7 +2492,7 @@ final class ExpressionTranslator
      */
     private function castToFloat(Cast\Double $expr, array $env, Term $pc): Term
     {
-        return $this->toFloat($expr->expr, $this->translate($expr->expr, $env, $pc));
+        return $this->toFloat($expr->expr, $this->translate($expr->expr, $env, $pc), '(float) of a string');
     }
 
     /**
@@ -2452,14 +2645,20 @@ final class ExpressionTranslator
                 $checks[] = $check . '(' . $subject . ')';
             }
         }
+        if ($accepts !== null && !in_array('string', $accepts, true) && in_array('float', $accepts, true)) {
+            foreach ($plain->union->members ?? [] as $member) {
+                if ($member->hasPayload() && $member->sort->isString()) {
+                    return 'its string member would be converted to a number, which is not supported: ' . self::STRING_TO_NUMBER;
+                }
+            }
+        }
         if ($checks === []) {
             return self::UNION_REFUSAL;
         }
-
         $last = array_pop($checks);
         $list = $checks === [] ? $last : implode(', ', $checks) . ' or ' . $last;
 
-        return sprintf('check its type first with %s; a union is otherwise only supported as a parameter, a return value or a property, and with === and match.', $list);
+        return sprintf('check its type first with %s; %s', $list, self::UNION_REFUSAL);
     }
 
     /**
@@ -2571,9 +2770,12 @@ final class ExpressionTranslator
         return $term;
     }
 
-    private function requireNumber(Node $at, Term $term): Term
+    private function requireNumber(Node $at, Term $term, string $stringOperation = 'A string operand'): Term
     {
-        if (!$term->sort->isNumeric()) {
+        if (!$term->sort->isNumeric() && !$this->unionHolds($term, ['int', 'float'])) {
+            if ($term->sort->isString()) {
+                throw $this->reject($at, $this->stringToNumber($stringOperation));
+            }
             throw $this->reject($at, $this->expected('a number (int or float)', $term, $at, ['int', 'float']));
         }
 
@@ -2612,11 +2814,66 @@ final class ExpressionTranslator
             : sprintf('Expected %s but got %s.', $wanted, $got->sort->describe());
     }
 
-    private function toFloat(Node $at, Term $term): Term
+    private function toFloat(Node $at, Term $term, string $stringOperation = '(float) of a string'): Term
     {
-        $this->requireNumber($at, $term);
+        $this->requireNumber($at, $term, $stringOperation);
+        if ($term->sort->isUnion()) {
+            return $this->lift([$term], Smt::bool(true), fn (array $members): Term => $this->toFloat($at, $members[0], $stringOperation));
+        }
 
         return $term->sort->isFloat() ? $term : $this->encoding->define('f', Smt::intToFloat($term));
+    }
+
+    /**
+     * A conversion of a string to a number is not modelled: what to write instead.
+     */
+    private function stringToNumber(string $operation): string
+    {
+        return $operation . ' is not supported: ' . self::STRING_TO_NUMBER;
+    }
+
+    /**
+     * Whether the union holds only members of these kinds, each with a payload: an operation that takes them
+     * can be applied member by member.
+     *
+     * @param list<'int'|'float'|'string'|'bool'> $accepts
+     */
+    private function unionHolds(Term $term, array $accepts): bool
+    {
+        if (!$term->sort->isUnion() || $term->sort->union === null) {
+            return false;
+        }
+        foreach ($term->sort->union->members as $member) {
+            $kind = match (true) {
+                !$member->hasPayload() => null,
+                $member->sort->isInt() => 'int',
+                $member->sort->isFloat() => 'float',
+                $member->sort->isString() => 'string',
+                $member->sort->isBool() => 'bool',
+                default => null,
+            };
+            if ($kind === null || !in_array($kind, $accepts, true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function numericOperand(Term $term): bool
+    {
+        return $term->sort->isNumeric() || $this->unionHolds($term, ['int', 'float']);
+    }
+
+    /**
+     * An operation on union operands, applied member by member, as PHP promotes them.
+     *
+     * @param list<Term> $operands
+     * @param callable(list<Term>, Term): Term $operation
+     */
+    private function lift(array $operands, Term $pc, callable $operation): Term
+    {
+        return (new UnionLift($this->encoding))->apply($operands, $pc, $operation);
     }
 
     /**
