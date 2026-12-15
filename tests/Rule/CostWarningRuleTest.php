@@ -123,6 +123,6 @@ final class CostWarningRuleTest extends RuleFixtureTestCase
 
     private function reportPath(): string
     {
-        return self::getContainer()->getParameter('tmpDir') . '/contracts-timing/report.jsonl';
+        return self::getContainer()->getParameter('tmpDir') . '/contracts-timing/report-' . getenv('TEST_TOKEN') . '.jsonl';
     }
 }

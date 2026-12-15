@@ -10,6 +10,11 @@ use PhpstanContracts\Tests\Support\RuleFixtureTestCase;
 
 final class FloatRuleTest extends RuleFixtureTestCase
 {
+    protected static function configFile(): string
+    {
+        return 'float.neon';
+    }
+
     public function testFloatRules(): void
     {
         $this->assertOutcomes([

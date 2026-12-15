@@ -56,10 +56,12 @@
     },
     "minimum-stability": "stable",
     "require-dev": {
+        "brianium/paratest": "^7.20",
         "phpunit/phpunit": "^12.0"
     },
     "scripts": {
         "test": "phpunit --exclude-testsuite examples",
+        "test:parallel": "paratest --processes=auto --exclude-testsuite examples",
         "test:examples": "phpunit --testsuite examples",
         "test:all": "phpunit",
         "analyse": "phpstan analyse --configuration=phpstan.src.neon --no-progress"

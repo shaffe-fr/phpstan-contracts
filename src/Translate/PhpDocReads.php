@@ -101,7 +101,7 @@ final class PhpDocReads
      */
     private const RESERVED = ['array', 'bool', 'callable', 'false', 'float', 'int', 'iterable', 'list', 'mixed', 'never', 'null', 'object', 'parent', 'self', 'static', 'string', 'true', 'void'];
 
-    /** @var array<string, array{list<string>, Refusals, Dependencies}> sha1 of a file => the classes its aliases are imported from, why its PHPDoc is rejected, and what it names */
+    /** @var array<string, array<string, array{string, list<string>, Refusals, Dependencies}>> path => scope ('*' for all, '' for class-level, or lower-case method) => [content key, imports, refusals, dependencies] */
     private array $files = [];
 
     /** @var array{Refusals, Dependencies}|null why the configured aliases and stubs are rejected, and what they name */
@@ -134,31 +134,36 @@ final class PhpDocReads
     public function record(ClassReflection $class, int $line, ?string $method = null): void
     {
         $refusals = $this->recordConfiguration();
-        $pending = [$class];
+        $targetMethod = $method === null ? null : strtolower($method);
+        /** @var list<array{ClassReflection, string|null}> $pending */
+        $pending = [[$class, $targetMethod]];
         $seen = [];
-        while (($next = array_pop($pending)) !== null) {
-            if (isset($seen[strtolower($next->getName())])) {
+        while (($item = array_pop($pending)) !== null) {
+            [$next, $scope] = $item;
+            $seenKey = strtolower($next->getName()) . ':' . ($scope ?? '*');
+            if (isset($seen[$seenKey])) {
                 continue;
             }
-            $seen[strtolower($next->getName())] = true;
+            $seen[$seenKey] = true;
             $this->lookups->recordClass($next);
             foreach ([$next, ...array_values($next->getAncestors())] as $ancestor) {
                 $file = $ancestor->getFileName();
                 if ($ancestor->isBuiltin() || $file === null || !is_file($file)) {
                     continue;
                 }
-                [$imports, $fileRefusals] = $this->readFile($file);
+                [$imports, $fileRefusals] = $this->readFile($file, $scope);
                 $refusals = [...$refusals, ...$fileRefusals];
                 foreach ($imports as $importedFrom) {
                     if ($this->lookups->hasClass($importedFrom)) {
-                        $pending[] = $this->lookups->getClass($importedFrom);
+                        // Imported `@phpstan-type` aliases are class-level, so methods of the source class need not be read.
+                        $pending[] = [$this->lookups->getClass($importedFrom), $scope === null ? null : ''];
                     }
                 }
             }
         }
 
-        foreach ($refusals as [$scope, $refusal]) {
-            if ($scope === null || ($method !== null && $scope === strtolower($method))) {
+        foreach ($refusals as [$refusalScope, $refusal]) {
+            if ($refusalScope === null || ($targetMethod !== null && $refusalScope === $targetMethod)) {
                 throw new VerificationRejected($refusal, $line);
             }
         }
@@ -200,19 +205,27 @@ final class PhpDocReads
     }
 
     /**
+     * @param string|null $targetMethod null reads every method, `''` reads class-level PHPDoc only, a lower-case name reads class-level PHPDoc plus that method
      * @return array{list<string>, Refusals} the classes the type aliases of the file are imported from, and why its PHPDoc is rejected
      */
-    private function readFile(string $file): array
+    private function readFile(string $file, ?string $targetMethod = null): array
     {
-        $key = sha1_file($file);
-        if ($key !== false && isset($this->files[$key])) {
-            [$imports, $refusals, $dependencies] = $this->files[$key];
+        $scopeKey = $targetMethod ?? '*';
+        $key = $this->sources->contentsKey($file);
+        $known = $this->files[$file][$scopeKey] ?? null;
+        if ($key !== null && $known !== null && $known[0] === $key) {
+            [, $imports, $refusals, $dependencies] = $known;
             $this->lookups->replay($dependencies);
             return [$imports, $refusals];
         }
-        [[$imports, $refusals], $dependencies] = $this->lookups->capture(fn (): array => $this->recordNames($file));
-        if ($key !== false) {
-            $this->files[$key] = [$imports, $refusals, $dependencies];
+        [[$imports, $refusals], $dependencies] = $this->lookups->capture(fn (): array => $this->recordNames($file, $targetMethod));
+        if ($key !== null) {
+            $existing = $this->files[$file] ?? [];
+            $first = $existing === [] ? null : $existing[array_key_first($existing)][0];
+            if ($first !== null && $first !== $key) {
+                $this->files[$file] = [];
+            }
+            $this->files[$file][$scopeKey] = [$key, $imports, $refusals, $dependencies];
         }
         return [$imports, $refusals];
     }
@@ -220,7 +233,7 @@ final class PhpDocReads
     /**
      * @return array{list<string>, Refusals}
      */
-    private function recordNames(string $file): array
+    private function recordNames(string $file, ?string $targetMethod = null): array
     {
         $statements = $this->sources->tryParse($file);
         if (is_string($statements)) {
@@ -231,14 +244,14 @@ final class PhpDocReads
         $global = new NameContext(null);
         foreach ($statements as $statement) {
             if ($statement instanceof Namespace_) {
-                $this->collectDocs($statement, $global, $names);
+                $this->collectDocs($statement, $global, $names, $targetMethod);
                 $inner = new NameContext($statement->name?->toString());
                 foreach ($statement->stmts as $inside) {
-                    $this->collectStatement($inside, $inner, $names);
+                    $this->collectStatement($inside, $inner, $names, $targetMethod);
                 }
                 continue;
             }
-            $this->collectStatement($statement, $global, $names);
+            $this->collectStatement($statement, $global, $names, $targetMethod);
         }
 
         return [array_values($names['imports']), [...$names['refusals'], ...$this->lookUp($names)]];
@@ -352,7 +365,7 @@ final class PhpDocReads
     /**
      * @param Names $names
      */
-    private function collectStatement(Node $statement, NameContext $context, array &$names): void
+    private function collectStatement(Node $statement, NameContext $context, array &$names, ?string $targetMethod = null): void
     {
         if ($statement instanceof Use_ || $statement instanceof GroupUse) {
             $prefix = $statement instanceof GroupUse ? $statement->prefix->toString() . '\\' : '';
@@ -366,16 +379,20 @@ final class PhpDocReads
                 }
             }
         }
-        $this->collectDocs($statement, $context, $names);
+        $this->collectDocs($statement, $context, $names, $targetMethod);
     }
 
     /**
-     * The doc comments of the node and of every node inside it.
+     * The doc comments of the node and of every node inside it, skipping methods other than
+     * `$targetMethod` when a specific method is being verified.
      *
      * @param Names $names
      */
-    private function collectDocs(Node $node, NameContext $context, array &$names): void
+    private function collectDocs(Node $node, NameContext $context, array &$names, ?string $targetMethod = null): void
     {
+        if ($node instanceof ClassMethod && $targetMethod !== null && $node->name->toLowerString() !== $targetMethod) {
+            return;
+        }
         $enclosingClass = $context->className;
         $enclosingSite = $names['site'];
         if ($node instanceof ClassLike && $node->namespacedName !== null) {
@@ -399,7 +416,7 @@ final class PhpDocReads
                 $children = $node->$subNodeName;
                 foreach (is_array($children) ? $children : [$children] as $child) {
                     if ($child instanceof Node) {
-                        $this->collectDocs($child, $context, $names);
+                        $this->collectDocs($child, $context, $names, $targetMethod);
                     }
                 }
             }

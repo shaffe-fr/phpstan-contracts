@@ -289,6 +289,20 @@ final class ScriptRendererTest extends TestCase
         self::assertStringNotContainsString('solver2_timeout', $this->renderer->renderSingleCheck($loop, 0));
     }
 
+    public function testTheFallbackLeavesTimeToTheOtherSolverUnderAShortLimit(): void
+    {
+        $loop = new Encoding();
+        $loop->needsSolverFallback = true;
+
+        foreach ([30_000 => 1000, 4_000 => 1000, 2_000 => 500, 300 => 100, 1 => 100] as $timeoutMs => $fallbackMs) {
+            self::assertStringContainsString(
+                sprintf("(set-option :combined_solver.solver2_timeout %d)\n", $fallbackMs),
+                (new ScriptRenderer($timeoutMs))->render($loop),
+                sprintf('a limit of %d ms', $timeoutMs),
+            );
+        }
+    }
+
     public function testASingleCheckHoldsTheCommandsAndTheEarlierObligationsAlone(): void
     {
         $encoding = new Encoding();

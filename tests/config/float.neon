@@ -1,0 +1,6 @@
+parameters:
+	contracts:
+		# The associativity of + takes most of 30 s alone, and more when other processes share the CPU.
+		timeoutMs: 120000
+		cacheDirectory: null
+		methodBudgetMs: 600000

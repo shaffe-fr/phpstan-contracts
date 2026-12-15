@@ -31,6 +31,16 @@ interface CheckRunner
     public function cacheEnabled(): bool;
 
     /**
+     * The answers that the proof cache holds for this exact script, without asking Z3 and without
+     * spending any budget, or null when there are none. Only a script whose every check was
+     * settled is ever stored, see {@see ProofCache}.
+     *
+     * @return list<SolverResult>|null
+     * @throws SolverFailure
+     */
+    public function cached(string $script, int $checkCount): ?array;
+
+    /**
      * Whether an earlier run tried this check in full, with the limits of this one, and left it undecided.
      */
     public function isRemembered(string $script, int $methodBudgetMs): bool;

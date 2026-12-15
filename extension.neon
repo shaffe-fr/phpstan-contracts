@@ -48,7 +48,10 @@ services:
 		arguments:
 			loopUnroll: %contracts.loopUnroll%
 			maxLoopUnroll: %contracts.maxLoopUnroll%
-	- PhpstanContracts\Solver\ScriptRenderer
+	-
+		class: PhpstanContracts\Solver\ScriptRenderer
+		arguments:
+			timeoutMs: %contracts.timeoutMs%
 	- PhpstanContracts\Solver\SystemClock
 	-
 		class: PhpstanContracts\Solver\RunBudget

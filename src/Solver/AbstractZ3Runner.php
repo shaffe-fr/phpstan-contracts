@@ -343,6 +343,15 @@ abstract class AbstractZ3Runner implements CheckRunner
         return $this->cache->isEnabled();
     }
 
+    public function cached(string $script, int $checkCount): ?array
+    {
+        if (!$this->cache->isEnabled()) {
+            return null;
+        }
+
+        return $this->cache->get($this->cache->key($this->locate(), $script), $checkCount);
+    }
+
     public function isRemembered(string $script, int $methodBudgetMs): bool
     {
         return $this->cache->isEnabled()

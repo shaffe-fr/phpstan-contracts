@@ -275,6 +275,73 @@ final class MethodSolverTest extends TestCase
         self::assertSame(Verdict::Unsat, $answer->results[1]->verdict, 'the retry and the split are asked however long the main run took');
     }
 
+    public function testAnAnswerOfTheProofCacheIsFoundBeforeAnyOtherLookUp(): void
+    {
+        $encoding = $this->encoding();
+        $answers = [new SolverResult(Verdict::Sat, ['x@1' => '1']), new SolverResult(Verdict::Unsat), new SolverResult(Verdict::Unsat)];
+        $this->runner->cache = [$this->renderer->render($encoding) => $answers];
+
+        $answer = $this->solver()->solve($encoding);
+
+        self::assertSame($answers, $answer->results);
+        self::assertSame(1, $this->runner->cacheLookups);
+        self::assertSame(0, $this->runner->queries, 'the memory of undecided checks is not read, whatever the number of checks');
+        self::assertSame([], $this->runner->runs);
+        self::assertSame(0, $answer->notTried() + $answer->remembered());
+    }
+
+    public function testAMethodThatIsNotInTheProofCacheIsAskedWithTheScriptThatWasLookedUp(): void
+    {
+        $encoding = $this->encoding(loop: false);
+        $this->runner->onRun = fn (string $script, int $count): array => array_fill(0, $count, new SolverResult(Verdict::Unsat));
+
+        $this->solver()->solve($encoding);
+
+        self::assertSame(1, $this->runner->cacheLookups);
+        self::assertSame(3, $this->runner->queries, 'then every check is looked up in the memory of undecided checks');
+        self::assertSame($this->renderer->render($encoding), $this->runner->runs[0][0]);
+    }
+
+    public function testACopyOfALoopObligationIsNotAskedAgainOnceAnEarlierOneIsRefuted(): void
+    {
+        // Checks 1 to 3 are the copies of one obligation, 4 is another obligation of the loop, 5 is outside of it.
+        $encoding = new Encoding();
+        $x = $encoding->declareInput('x', Sort::int());
+        $encoding->needsSolverFallback = true;
+        for ($iteration = 0; $iteration < 3; ++$iteration) {
+            $encoding->enterIteration(4, $iteration, 3);
+            $encoding->addObligation(new Obligation(ObligationKind::Overflow, 5, '$sum + $i', Smt::bool(true), Smt::compare('>', $x, Smt::int($iteration))));
+            if ($iteration === 2) {
+                $encoding->addObligation(new Obligation(ObligationKind::Overflow, 6, '$sum * $i', Smt::bool(true), Smt::compare('>', $x, Smt::int(7))));
+            }
+            $encoding->leaveIteration();
+        }
+        $encoding->addObligation(new Obligation(ObligationKind::Overflow, 5, '$sum + $i', Smt::bool(true), Smt::compare('>', $x, Smt::int(8))));
+
+        $asked = [];
+        $this->runner->onRun = function (string $script, int $count) use (&$asked, $encoding): array {
+            if ($count > 1) {
+                return [new SolverResult(Verdict::Sat), ...array_fill(0, $count - 1, self::unknown())];
+            }
+            for ($check = 0; $check < 6; ++$check) {
+                if ($script === $this->renderer->renderSingleCheck($encoding, $check)) {
+                    $asked[] = $check;
+
+                    // The second copy is refuted by its retry.
+                    return [$check === 2 ? new SolverResult(Verdict::Sat, ['x@1' => '1']) : self::unknown()];
+                }
+            }
+            self::fail('A script of none of the checks.');
+        };
+
+        $answer = $this->solver()->solve($encoding);
+
+        self::assertSame([1, 2, 4, 5], $asked, 'the third copy would not be reported, whatever its answer');
+        self::assertSame(Verdict::Unknown, $answer->results[3]->verdict, 'a check that was not asked is never read as a proof');
+        self::assertArrayNotHasKey($this->renderer->renderSingleCheck($encoding, 3), $this->runner->remembered, 'it was not tried in full');
+        self::assertCount(3, $this->runner->remembered);
+    }
+
     public function testANegativeBudgetIsRefused(): void
     {
         $this->expectException(\InvalidArgumentException::class);

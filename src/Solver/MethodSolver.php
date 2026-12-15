@@ -6,6 +6,7 @@ namespace PhpstanContracts\Solver;
 
 use InvalidArgumentException;
 use PhpstanContracts\Translate\Encoding;
+use PhpstanContracts\Translate\Obligation;
 
 /**
  * Asks Z3 every check of one method, within the wall-clock budget of the method.
@@ -46,6 +47,20 @@ final class MethodSolver
         $budget = new MethodBudget($this->clock, $this->methodBudgetMs);
         $checkCount = $this->renderer->checkCount($encoding);
 
+        // A warm proof cache answers the whole method from the script of the main run alone: the
+        // memory of undecided checks is only read when it is cold, as rendering and looking up
+        // every single check costs as much again as the method has checks. Only a script whose
+        // every check was settled is ever stored, so an answer from there needs no retry.
+        $fullScript = null;
+        if ($this->runner->cacheEnabled()) {
+            $started = $this->clock->nowMs();
+            $fullScript = $this->renderer->render($encoding);
+            $cached = $this->runner->cached($fullScript, $checkCount);
+            if ($cached !== null) {
+                return new MethodAnswer($cached, [], $this->clock->nowMs() - $started, 0, 0, $budget->isExhausted());
+            }
+        }
+
         /** @var array<int, string> $scripts the script of each check alone, the key of what is remembered about it */
         $scripts = [];
         $skipped = [];
@@ -61,7 +76,7 @@ final class MethodSolver
         $started = $this->clock->nowMs();
         $results = count($skipped) === $checkCount
             ? array_fill(0, $checkCount, new SolverResult(Verdict::Unknown, [], UnknownReason::Remembered))
-            : $this->runner->run($this->renderer->render($encoding, $skipped), $checkCount, $budget->deadlineMs(), $skipped);
+            : $this->runner->run($skipped === [] && $fullScript !== null ? $fullScript : $this->renderer->render($encoding, $skipped), $checkCount, $budget->deadlineMs(), $skipped);
         $timings = ['main' => $this->clock->nowMs() - $started, 'retry' => 0, 'split' => 0];
 
         $undecidedLengths = [];
@@ -102,6 +117,11 @@ final class MethodSolver
      * The budget of the method is looked at before the retry and the split of each check, and
      * each of them gets no more than what is left.
      *
+     * A copy of a loop obligation is not asked again once an earlier copy of the same obligation
+     * (see {@see Obligation::groupKey()}) is `sat`: only the earliest refuted copy is reported, so
+     * no answer of the later one could change what is reported. It stays `unknown`, and is not
+     * remembered, since it was not tried in full.
+     *
      * @param list<SolverResult> $results
      * @param array{main: int, retry: int, split: int} $timings the measured milliseconds, to which the time of the retries and of the splits is added
      * @return array{list<SolverResult>, array<int, list<int|string>>, array<int, true>} the results, by check number the cases of the split that were not decided, and the checks left `unknown` by the whole strategy
@@ -112,8 +132,19 @@ final class MethodSolver
         $settled = [];
         $split = $encoding->splitLength();
         $cases = $split === null ? null : CaseSplit::cases($split[0], $split[1]);
+        /** @var array<string, true> $refutedGroups the loop obligations of which a copy before the current check is `sat` */
+        $refutedGroups = [];
         foreach ($results as $check => $result) {
+            // The checks before this one have their final answer.
+            $previousGroup = self::loopGroup($encoding, $check - 1);
+            if ($previousGroup !== null && $results[$check - 1]->verdict === Verdict::Sat) {
+                $refutedGroups[$previousGroup] = true;
+            }
             if ($result->verdict !== Verdict::Unknown || $result->reason !== null) {
+                continue;
+            }
+            $group = self::loopGroup($encoding, $check);
+            if ($group !== null && isset($refutedGroups[$group])) {
                 continue;
             }
             $notTried = new SolverResult(Verdict::Unknown, [], UnknownReason::Budget);
@@ -169,5 +200,17 @@ final class MethodSolver
         }
 
         return [$results, $undecided, $settled];
+    }
+
+    /**
+     * What the copies of the loop obligation behind a check have in common, or null when the check
+     * is not a copy of an obligation in a loop. Check 0 is the satisfiability of the assumptions, so
+     * the check n is the obligation n - 1.
+     */
+    private static function loopGroup(Encoding $encoding, int $check): ?string
+    {
+        $obligation = $check >= 1 ? ($encoding->obligations[$check - 1] ?? null) : null;
+
+        return $obligation === null || $obligation->iterations === [] ? null : $obligation->groupKey();
     }
 }

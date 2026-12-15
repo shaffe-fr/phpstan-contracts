@@ -74,7 +74,7 @@ Then the body, in SSA form:
 (assert (= return@11 pc@7))
 ```
 
-Then one check per safety condition. The first one is the overflow of `$price * $percent`:
+Then one check per safety condition that the bounds of the inputs do not already settle. Here they settle all of them: `price@1` is at most 100000 and `percent@6` at most 100, so `$price * $percent` fits in an `int`, and so do the quotient and the difference (see [Safety obligations](#safety-obligations)). Without the bound on `$price`, the overflow of the product would be the check `@@1`:
 
 ```smt
 (echo "@@1")
@@ -86,10 +86,10 @@ Then one check per safety condition. The first one is the overflow of `$price * 
 (assert (or (not pc@7) (and (>= t@8 (- 9223372036854775808)) (<= t@8 9223372036854775807))))
 ```
 
-Checks `@@2` and `@@3` do the same for `t@9` and `t@10`, and the last one is the contract:
+The last check is the contract, which is `@@1` here:
 
 ```smt
-(echo "@@4")
+(echo "@@1")
 (push 1)
 (assert (not (and (>= result@3 0) (<= result@3 price@1))))
 (check-sat)
@@ -97,7 +97,7 @@ Checks `@@2` and `@@3` do the same for `t@9` and `t@10`, and the last one is the
 (pop 1)
 ```
 
-Z3 answers `unsat` to `@@1` to `@@4`, so the method is proven and PHPStan reports nothing. The divisor `100` is a constant, so there is no division-by-zero check to run.
+Z3 answers `unsat`, so the method is proven and PHPStan reports nothing.
 
 ## Symbolic execution and SSA
 
@@ -116,7 +116,7 @@ Mathematical integers do not overflow, PHP's do, so a proof about `price * perce
 
 Obligations are checked in order and **a checked obligation is assumed afterwards** (the `(assert (or (not pc@7) ...))` lines). One mistake is therefore reported once and not again in every later check. This is sound because any failing check already makes the method fail.
 
-A divisor that is a non-zero integer literal is recognised before the script is written, which is why `intdiv(..., 100)` produces no division-by-zero check.
+**What the bounds settle is not asked.** Before an obligation is added, the lower and upper bounds of the ints in it are computed from the same terms that Z3 would get: the domains of the inputs and of the elements of an input list, the `#[Requires]`, the definitions, and the path condition. When the bounds alone prove it, such as `$i + 1` with `$i` in `int<0, 100>` or a divisor under `$divisor > 0`, the script does not hold it. The computation uses only what the script asserts before the check, so Z3 could only have answered `unsat`, and the assumption that would follow already follows from the script: no other answer changes. It can only prove. A bound that does not fit in an `int`, an operation that it does not know or a path that is too long leaves the obligation to Z3.
 
 ## Contract expressions
 
@@ -187,7 +187,7 @@ The checks of an iteration are copies of the checks of the body. They stay separ
 
 It is exact for a list of any length, so it needs no bound of its own. In the body, a `contracts.overflow` obligation states that every partial sum is an `int` (`forall j in 1..len`, with a pattern on the sum), because PHP switches to a float as soon as a partial sum leaves the range, even when a later element would bring it back. In a contract it has none, like `+`. For an input list whose elements have both bounds, the domain also carries `lo * n <= sum of the first n <= hi * n`, which is true by induction and which Z3 does not derive.
 
-**The solver option.** A script with a loop or an `array_sum()` starts with `(set-option :combined_solver.solver2_timeout 1000)`. The scripts use `push` and `pop`, so Z3 runs its incremental solver, which gives up on some checks with quantifiers (the domain of a list) that its other solver settles in a tenth of a second. With the option, Z3 changes solver after one second on a check. A check that is still `unknown` is asked again, in up to two steps. Both are the same question and only change how Z3 searches, and only `sat` and `unsat` are ever read, so neither changes what an answer means. Scripts of methods without a loop or an `array_sum()` are unchanged, and so are their cached answers.
+**The solver option.** A script with a loop or an `array_sum()` starts with `(set-option :combined_solver.solver2_timeout 1000)`. The scripts use `push` and `pop`, so Z3 runs its incremental solver, which gives up on some checks with quantifiers (the domain of a list) that its other solver settles in a tenth of a second. With the option, Z3 changes solver after one second on a check, or after a quarter of `timeoutMs` when that is shorter, and never before 100 ms. A check that is still `unknown` is asked again, in up to two steps. Both are the same question and only change how Z3 searches, and only `sat` and `unsat` are ever read, so neither changes what an answer means. Scripts of methods without a loop or an `array_sum()` are unchanged, and so are their cached answers.
 **The retry without `push`.** The check is asked once more, alone, with the default options and the whole `timeoutMs`, in a script that holds the commands and the obligations that come before it and has no `push` or `pop`. A script that never pushes is answered by Z3's non-incremental solver, which decides some checks that the incremental one leaves `unknown`, and the option of the main script can lose a refutation that the other solver finds. The satisfiability of the assumptions (check 0) is retried the same way.
 **The split by length.** A check that the retry leaves `unknown` is cut by the length of the list that drives the unrolling: the encoder keeps the length term and the bound of the outermost `foreach` loops, and the widest bound wins. The cases are a partition of the integers: one per length `0` to `N`, and one for every other length. Each case is the script of the retry plus one assertion on the length, placed right after the commands. Every case runs in its own Z3 process, with `smt.arith.nl.horner=false` and two random seeds, because the time Z3 needs on a non-linear problem has a heavy tail. At most `contracts.parallelism` processes run at once (see [Configuration](getting-started.md#configuration)), every case gets its first seed before any gets its second, and the first `sat` ends the run and kills the others. The answers combine without any assumption on the length: `unsat` in every case is `unsat` for the check, a `sat` case is a model of the check, and a case that is `unknown`, killed or out of time leaves the check `unknown`, with the lengths that were not decided listed in the message. Above 10 for the bound (more than 12 cases) there is no split, and check 0 is never split. A `sat` or `unsat` answer is stored in the proof cache under the script of the retry, an `unknown` never is.
 ## Time budgets and undecided checks

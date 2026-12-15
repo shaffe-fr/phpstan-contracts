@@ -39,10 +39,19 @@ final class ScriptRenderer
 
     /**
      * Z3 answers the checks of a script with `push`/`pop` with its incremental solver, which with
-     * quantifiers gives up at the timeout. This hands a check to the other solver after 1000 ms.
-     * Both are sound: the option changes which checks are answered, never what an answer means.
+     * quantifiers gives up at the timeout. This hands a check to the other solver after 1000 ms, or after
+     * a quarter of a limit that is shorter than four times that, which would otherwise leave the other
+     * solver little or no time. Both are sound: the option changes which checks are answered, never what
+     * an answer means.
      */
-    private const SOLVER_FALLBACK = '(set-option :combined_solver.solver2_timeout 1000)';
+    private const SOLVER_FALLBACK = '(set-option :combined_solver.solver2_timeout %d)';
+
+    /**
+     * @param int $timeoutMs the limit of one check, `parameters.contracts.timeoutMs`
+     */
+    public function __construct(private readonly int $timeoutMs = 10_000)
+    {
+    }
 
     public function checkCount(Encoding $encoding): int
     {
@@ -57,7 +66,7 @@ final class ScriptRenderer
     {
         $lines = ['(set-option :produce-models true)'];
         if ($encoding->needsSolverFallback) {
-            $lines[] = self::SOLVER_FALLBACK;
+            $lines[] = sprintf(self::SOLVER_FALLBACK, min(1000, max(100, intdiv($this->timeoutMs, 4))));
         }
         array_push($lines, ...$this->declarations($encoding));
 

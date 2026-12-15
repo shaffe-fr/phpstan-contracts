@@ -5,4 +5,5 @@ parameters:
 		# Below the time of any Z3 process: the tests read the structure, the budget keeps Z3 out of the way.
 		methodBudgetMs: 1
 		costWarnings: true
-		timingReport: %tmpDir%/contracts-timing/report.jsonl
+		# One file per process of a parallel run: see phpunit.xml.dist.
+		timingReport: %tmpDir%/contracts-timing/report-%env.TEST_TOKEN%.jsonl

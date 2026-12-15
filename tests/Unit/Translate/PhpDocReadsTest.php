@@ -197,6 +197,28 @@ final class PhpDocReadsTest extends PHPStanTestCase
         self::assertEquals($first, $this->lookups->drain());
     }
 
+    public function testRecordingForOneMethodSkipsUnrelatedMethodPhpDocs(): void
+    {
+        $class = self::createReflectionProvider()->getClass(LookupRanged::class);
+        $this->phpDocs->record($class, 1, 'capped');
+        $capped = $this->lookups->drain();
+
+        self::assertEqualsCanonicalizing(
+            self::filesOf(LookupRanged::class, LookupLimits::class, LookupRate::class, LookupShares::class, LookupCeiling::class),
+            $capped->files,
+            'only class-level PHPDoc and capped() are recorded, not flag() or seven()',
+        );
+
+        $this->phpDocs->record($class, 1, 'flag');
+        $flag = $this->lookups->drain();
+
+        self::assertEqualsCanonicalizing(
+            self::filesOf(LookupRanged::class, LookupFlags::class, LookupRate::class, LookupShares::class, LookupCeiling::class),
+            $flag->files,
+            'switching to another method on the same class records its own PHPDoc and skips capped()',
+        );
+    }
+
     /**
      * @param class-string ...$classes
      * @return list<string>

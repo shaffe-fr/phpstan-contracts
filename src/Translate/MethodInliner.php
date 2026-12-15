@@ -584,7 +584,7 @@ final class MethodInliner
         $view = $entry;
         foreach ($this->contracts->read($node)->requires as $clause) {
             $contract = new ExpressionTranslator($this->encoding, $this->types, $this->enums, $classes, $this->lookups, $this->initializers, true, $line, $thisRefusal, null, $calls);
-            $this->encoding->addObligation(new Obligation(
+            $this->encoding->require(new Obligation(
                 ObligationKind::RequiresViolated,
                 $line,
                 $clause->source,

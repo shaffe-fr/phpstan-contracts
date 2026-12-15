@@ -101,6 +101,13 @@ final class Encoding
 
     private ?int $assumptionBoundary = null;
 
+    private readonly IntervalProver $intervals;
+
+    public function __construct()
+    {
+        $this->intervals = new IntervalProver();
+    }
+
     /**
      * Records a sort that needs a datatype declaration, after the sorts it depends on.
      */
@@ -175,6 +182,7 @@ final class Encoding
             case SortKind::List:
                 if ($spec->element !== null && $spec->element->sort->isInt() && $spec->element->min !== null && $spec->element->max !== null) {
                     $this->boundedInputLists[] = [$term, $spec->element->min, $spec->element->max];
+                    $this->intervals->boundElements($term->smt, $spec->element->min, $spec->element->max);
                 }
                 break;
             case SortKind::Record:
@@ -262,7 +270,8 @@ final class Encoding
         }
 
         $symbol = $this->fresh($hint, $value->sort);
-        $this->assert(Smt::eq($symbol, $value));
+        $this->commands[] = '(assert ' . Smt::eq($symbol, $value)->smt . ')';
+        $this->intervals->define($symbol->smt, $value->smt);
 
         return $symbol;
     }
@@ -271,6 +280,9 @@ final class Encoding
     {
         if (!$term->isTrue()) {
             $this->commands[] = '(assert ' . $term->smt . ')';
+            if ($this->assumptionBoundary === null) {
+                $this->intervals->assume($term->smt);
+            }
         }
     }
 
@@ -330,6 +342,25 @@ final class Encoding
     public function assumptionBoundary(): ?int
     {
         return $this->assumptionBoundary;
+    }
+
+    /**
+     * Adds the obligation, unless the bounds of the ints involved already settle it.
+     */
+    public function require(Obligation $obligation): void
+    {
+        if (!$this->isSettledByBounds($obligation->pathCondition, $obligation->goal)) {
+            $this->addObligation($obligation);
+        }
+    }
+
+    /**
+     * Whether the bounds of the ints involved settle the goal wherever the path condition holds, see
+     * {@see IntervalProver}. Z3 would answer `unsat` to such an obligation, so it needs not be asked.
+     */
+    public function isSettledByBounds(Term $pathCondition, Term $goal): bool
+    {
+        return $this->intervals->proves($pathCondition->smt, $goal->smt);
     }
 
     public function addObligation(Obligation $obligation): void

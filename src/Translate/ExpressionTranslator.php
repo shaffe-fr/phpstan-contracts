@@ -696,14 +696,15 @@ final class ExpressionTranslator
     {
         $this->rejectQuietListChain($expr->left, $env, $pc, '??');
         $read = $expr->left instanceof Expr\ArrayDimFetch && $expr->left->dim !== null ? $expr->left : null;
-        $base = $read === null ? null : $this->translate($read->var, $env, $pc);
-        if ($read !== null && $base !== null && $base->sort->isList()) {
-            return $this->coalesceListRead($expr, $this->listPresence($read, $base, $env, $pc), $env, $pc, $tail);
+        if ($read !== null) {
+            $base = $this->translate($read->var, $env, $pc);
+            if ($base->sort->isList()) {
+                return $this->coalesceListRead($expr, $this->listPresence($read, $base, $env, $pc), $env, $pc, $tail);
+            }
+            $left = $this->arrayDimFetch($read, $env, $pc, $base);
+        } else {
+            $left = $this->translate($expr->left, $env, $pc);
         }
-
-        $left = $read !== null && $base !== null
-            ? $this->arrayDimFetch($read, $env, $pc, $base)
-            : $this->translate($expr->left, $env, $pc);
 
         if ($left->sort->isNull()) {
             return $this->translateBranch($expr->right, $env, $pc, $tail);
@@ -2050,15 +2051,16 @@ final class ExpressionTranslator
         foreach ($expr->vars as $variable) {
             $this->rejectQuietListChain($variable, $env, $pc, 'isset()');
             $read = $variable instanceof Expr\ArrayDimFetch && $variable->dim !== null ? $variable : null;
-            $base = $read === null ? null : $this->translate($read->var, $env, $pc);
-            if ($read !== null && $base !== null && $base->sort->isList()) {
-                $checks[] = $this->listPresence($read, $base, $env, $pc)[0];
-                continue;
+            if ($read !== null) {
+                $base = $this->translate($read->var, $env, $pc);
+                if ($base->sort->isList()) {
+                    $checks[] = $this->listPresence($read, $base, $env, $pc)[0];
+                    continue;
+                }
+                $term = $this->arrayDimFetch($read, $env, $pc, $base);
+            } else {
+                $term = $this->translate($variable, $env, $pc);
             }
-
-            $term = $read !== null && $base !== null
-                ? $this->arrayDimFetch($read, $env, $pc, $base)
-                : $this->translate($variable, $env, $pc);
             $checks[] = $term->sort->isNullable() ? Smt::not(Smt::isNone($term)) : Smt::bool(!$term->sort->isNull());
         }
 
@@ -2185,7 +2187,7 @@ final class ExpressionTranslator
 
     private function obligate(ObligationKind $kind, Expr $at, Term $pc, Term $goal, ?string $allowedWhere = null, ?string $guard = null): void
     {
-        $this->encoding->addObligation(new Obligation(
+        $this->encoding->require(new Obligation(
             $kind,
             $this->lineOf($at),
             $this->printer->prettyPrintExpr($at),

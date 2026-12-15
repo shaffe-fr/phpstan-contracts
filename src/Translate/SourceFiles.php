@@ -21,18 +21,33 @@ use PHPStan\Reflection\ClassReflection;
  * {@see Lookups}, also when the statements come from the cache, so that every proof
  * that reads a file depends on it.
  *
- * The cache is keyed by the contents, so an edited file is parsed again.
+
+ * The cache is keyed by the contents, so an edited file is parsed again. The contents are only read
+ * again when the file changed on disk, see {@see contentsKey()}.
  */
 final class SourceFiles
 {
-    private const CAPACITY = 32;
+    /** The files whose statements are kept. */
+    private const CAPACITY = 256;
+
+    /** The total source they can have, as the statements of a file take about 70 times its size in memory. */
+    private const CAPACITY_BYTES = 1024 * 1024;
+
+    /** How long a file must have been left alone to trust its modification time, which counts whole seconds and can be rounded. */
+    private const SETTLED_SECONDS = 3;
 
     private const UNREADABLE = 'unreadable';
 
     private const UNPARSABLE = 'unparsable';
 
-    /** @var array<string, array<Node>> sha1 of the contents => statements with every name resolved */
+    /** @var array<string, array<Node>|self::UNPARSABLE> sha1 of the contents => statements with every name resolved, the least recently used first */
     private array $parsed = [];
+
+    /** @var array<string, int> sha1 of the contents => their size, for what is in {@see self::$parsed} */
+    private array $sizes = [];
+
+    /** @var array<string, array{string, string}> path => what stat() said when the file was read, and the sha1 of its contents */
+    private array $keys = [];
 
     private readonly Parser $parser;
 
@@ -139,27 +154,92 @@ final class SourceFiles
     {
         $this->lookups->recordFile($path);
 
-        $code = @file_get_contents($path);
-        if ($code === false) {
-            return self::UNREADABLE;
+        $state = self::stateOf($path);
+        $key = $this->knownKey($path, $state);
+        $code = null;
+        if ($key === null || !isset($this->parsed[$key])) {
+            $code = @file_get_contents($path);
+            if ($code === false) {
+                return self::UNREADABLE;
+            }
+            $key = $this->remember($path, $state, sha1($code));
         }
+        if ($code === null || isset($this->parsed[$key])) {
+            $statements = $this->parsed[$key];
+            unset($this->parsed[$key]);
 
-        $key = sha1($code);
-        if (isset($this->parsed[$key])) {
-            return $this->parsed[$key];
+            return $this->parsed[$key] = $statements;
         }
 
         try {
-            $statements = $this->parser->parse($code) ?? [];
+            // Original names too, so that a message can quote a call as it is written.
+            $statements = (new NodeTraverser(new NameResolver(null, ['preserveOriginalNames' => true])))->traverse($this->parser->parse($code) ?? []);
         } catch (Error) {
-            return self::UNPARSABLE;
+            $statements = self::UNPARSABLE;
         }
 
-        if (count($this->parsed) >= self::CAPACITY) {
-            unset($this->parsed[array_key_first($this->parsed)]);
+        $this->parsed[$key] = $statements;
+        $this->sizes[$key] = strlen($code);
+        while (count($this->parsed) > self::CAPACITY || (count($this->parsed) > 1 && array_sum($this->sizes) > self::CAPACITY_BYTES)) {
+            $oldest = array_key_first($this->parsed);
+            unset($this->parsed[$oldest], $this->sizes[$oldest]);
         }
 
-        // Original names too, so that a message can quote a call as it is written.
-        return $this->parsed[$key] = (new NodeTraverser(new NameResolver(null, ['preserveOriginalNames' => true])))->traverse($statements);
+        return $statements;
+    }
+
+    /**
+     * A key that changes with the contents of the file, or null when it cannot be read. The file is only
+     * read again when stat() says that it changed, or when it was written too recently to tell.
+     */
+    public function contentsKey(string $path): ?string
+    {
+        $state = self::stateOf($path);
+        $key = $this->knownKey($path, $state);
+        if ($key !== null) {
+            return $key;
+        }
+        $hash = @sha1_file($path);
+
+        return $hash === false ? null : $this->remember($path, $state, $hash);
+    }
+
+    /**
+     * @param string|null $state what {@see stateOf()} says now
+     */
+    private function knownKey(string $path, ?string $state): ?string
+    {
+        $known = $this->keys[$path] ?? null;
+
+        return $known !== null && $known[0] === $state ? $known[1] : null;
+    }
+
+    /**
+     * @param string|null $state what {@see stateOf()} said before the contents were read
+     */
+    private function remember(string $path, ?string $state, string $key): string
+    {
+        if ($state === null) {
+            unset($this->keys[$path]);
+        } else {
+            $this->keys[$path] = [$state, $key];
+        }
+
+        return $key;
+    }
+
+    /**
+     * What identifies a version of the file without reading it, or null when that cannot be trusted: the
+     * file has no stat(), or it was written so recently that another write could leave the same time.
+     */
+    private static function stateOf(string $path): ?string
+    {
+        clearstatcache(false, $path);
+        $stat = @stat($path);
+        if ($stat === false || $stat['mtime'] > time() - self::SETTLED_SECONDS) {
+            return null;
+        }
+
+        return implode(':', [$stat['mtime'], $stat['ctime'], $stat['size'], $stat['ino']]);
     }
 }

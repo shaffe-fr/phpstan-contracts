@@ -9,6 +9,7 @@ composer install
 php bin/phpstan-contracts-install-z3   # most tests run the solver
 composer analyse                    # the package, and its tests, analysed with its own extension
 composer test                       # everything except the examples, about 3 minutes on Linux and 10 on Windows
+composer test:parallel              # the same tests, split over one process per CPU thread
 composer test:examples              # what the prover says about each example, about two minutes with a cold cache and one minute with a warm one
 ```
 

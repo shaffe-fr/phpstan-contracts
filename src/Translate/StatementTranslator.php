@@ -564,9 +564,8 @@ final class StatementTranslator
             $this->frames[] = ['breaks' => [], 'continues' => []];
             try {
                 $end = $this->execute($loop->stmts, $inside);
-                $frame = $this->frames[array_key_last($this->frames)];
             } finally {
-                array_pop($this->frames);
+                $frame = array_pop($this->frames) ?? ['breaks' => [], 'continues' => []];
                 $this->encoding->leaveIteration();
             }
 
@@ -580,7 +579,7 @@ final class StatementTranslator
         // more elements than that. Once checked, the obligation is assumed, like every other.
         if (!$current->reached->isFalse()) {
             $subject = $this->printer->prettyPrintExpr($loop->expr);
-            $this->encoding->addObligation(new Obligation(
+            $this->encoding->require(new Obligation(
                 ObligationKind::LoopBound,
                 $this->expressions->reportedLine($loop),
                 sprintf('count(%s) <= %d', $subject, $bound),

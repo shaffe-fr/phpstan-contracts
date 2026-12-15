@@ -37,6 +37,11 @@ final class FakeCheckRunner implements CheckRunner
 
     public bool $enabled = true;
 
+    /** @var array<string, list<SolverResult>> the answers of the proof cache, by exact script */
+    public array $cache = [];
+
+    public int $cacheLookups = 0;
+
     public function run(string $script, int $checkCount, ?int $deadlineMs = null, array $skipped = []): array
     {
         $this->runs[] = [$script, $checkCount, $deadlineMs, $skipped];
@@ -59,6 +64,14 @@ final class FakeCheckRunner implements CheckRunner
     public function cacheEnabled(): bool
     {
         return $this->enabled;
+    }
+
+    public function cached(string $script, int $checkCount): ?array
+    {
+        ++$this->cacheLookups;
+        $results = $this->enabled ? ($this->cache[$script] ?? null) : null;
+
+        return $results !== null && count($results) === $checkCount ? $results : null;
     }
 
     public function isRemembered(string $script, int $methodBudgetMs): bool

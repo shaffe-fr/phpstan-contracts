@@ -29,6 +29,11 @@ abstract class RuleFixtureTestCase extends RuleTestCase
      */
     public static function getAdditionalConfigFiles(): array
     {
+        // ParaTest makes it up for each run, and PHPStan compiles a container for each environment: with it,
+        // none could be used again. The number of the process, TEST_TOKEN, stays.
+        putenv('UNIQUE_TEST_TOKEN');
+        unset($_ENV['UNIQUE_TEST_TOKEN'], $_SERVER['UNIQUE_TEST_TOKEN']);
+
         return [__DIR__ . '/../../extension.neon', __DIR__ . '/../config/' . static::configFile()];
     }
 
