@@ -562,7 +562,7 @@ Extracting the inner loop into a smaller method, with its own `#[Requires]`, kee
 
 ### The cost
 
-Unrolling multiplies the size of the problem by `N`, so a loop whose body is linear is nearly free and a loop whose body multiplies two variables is not. Measured with Z3 5.4.1 on the machine used for this documentation, for the whole method (every check of it):
+Unrolling multiplies the size of the problem by `N`, so a loop whose body is linear is nearly free and a loop whose body multiplies two variables is not. Measured with Z3 5.4.1 on the machine used for this documentation, for the whole method (every check of it), before `contracts.methodBudgetMs` existed, so with no limit per method. With the default budget of 60 s, a method that takes longer stops at 60 s and reports the checks it did not reach as `contracts.unknown`:
 
 | Method | 10 elements | 20 | 50 | 100 |
 |---|---|---|---|---|
