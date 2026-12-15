@@ -611,7 +611,7 @@ public static function proportional(int $totalDiscount, array $lineTotals): arra
 ProportionalSplit.php:61: Postcondition #[Ensures('array_sum($result) === $totalDiscount')] can be violated.
 Counterexample: $totalDiscount = 2, $lineTotals = [2, 3] => $result = [0, 1] (return at line 69).
 ```
-The sum is the hard check. It needs the fact that the cents left over are fewer than the lines, so that one pass is enough, and that is a counting argument over every line at once, over products and divisions that Z3 cannot simplify. The time Z3 needs for it grows exponentially with the number of lines. When Z3 leaves a check `unknown`, the proof is asked again, first on its own and then cut by the length of the list, one question per length (see [How it works](how-it-works.md#loops)). That is what decides the sum from 4 to 5 lines, where the main script alone gave up. Measured on the reference machine (24 cores, Windows, Z3 5.4.1, PHP 8.5) with `contracts.timeoutMs` set to 10000, as the duration of one `phpstan analyse` of a file that holds both methods, startup included, and with other programs running on the machine. Before is the repository at commit 661c243, after is this version:
+The sum is the hard check. It needs the fact that the cents left over are fewer than the lines, so that one pass is enough, and that is a counting argument over every line at once, over products and divisions that Z3 cannot simplify. The time Z3 needs for it grows exponentially with the number of lines. When Z3 leaves a check `unknown`, the proof is asked again, first on its own and then cut by the length of the list, one question per length, the lengths from 10 sharing one question when the bound is above 10 (see [How it works](how-it-works.md#loops)). That is what decides the sum from 4 to 5 lines, where the main script alone gave up. Measured on the reference machine (24 cores, Windows, Z3 5.4.1, PHP 8.5) with `contracts.timeoutMs` set to 10000, as the duration of one `phpstan analyse` of a file that holds both methods, startup included, and with other programs running on the machine. Before is the repository at commit 661c243, after is this version:
 | Lines | Before: `proportional()` | Before: `proportionalBroken()` | Before: run | After: `proportional()` | After: `proportionalBroken()` | After: run |
 |---|---|---|---|---|---|---|
 | 3 | proven | refuted | 6.4 s | proven | refuted | 6.4 s |
@@ -623,7 +623,11 @@ The bound of the example is 3, not 5, only to keep the run of the bundled exampl
 ```
 ProportionalSplit.php:25: Not proven: Z3 answered "unknown" after 10000 ms for #[Ensures('array_sum($result) === $totalDiscount')]. The proof unrolls the foreach at line 33 up to 8 iterations and the foreach at line 40 up to 8 iterations, and the code has a product of two variables (`$totalDiscount * $lineTotal`) and a division by a variable (`intdiv($totalDiscount * $lineTotal, $subtotal)`). The split of the proof by the length of $lineTotals did not decide the lengths 5, 6, 7, and 8. Try a smaller bound with #[Requires('count($lineTotals) <= 3')], a longer contracts.timeoutMs, or a #[Requires] that narrows the ranges.
 ```
-The refuted method is still refuted at 8 lines, because one counterexample is enough and the cases that find it end the run.
+The refuted method is still refuted at 8 lines, because one counterexample is enough and the cases that find it end the run. It is refuted at 12 and 20 lines too, with the default settings: a split has at most 12 cases, so the lengths from 10 to the bound share one, and the cases of the short lengths find the counterexample in 0.1 s. At 20 lines:
+```
+ProportionalSplit.php:61: Postcondition #[Ensures('array_sum($result) === $totalDiscount')] can be violated.
+Counterexample: $totalDiscount = 1, $lineTotals = [1, 1] => $result = [0, 0] (return at line 69).
+```
 
 ### Reading a diagnostic from a loop
 
