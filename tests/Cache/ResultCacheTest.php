@@ -627,7 +627,9 @@ final class ResultCacheTest extends TestCase
         $expectedErrorFiles = [];
         $failures = [];
 
-        foreach (['batch1', 'batch2', 'reanalysed', 'typeAliases'] as $batch) {
+        // `reanalysed` runs first: files that already report an error are reanalysed on the next
+        // run on PHPStan 2.3.0, which would inflate its count.
+        foreach (['reanalysed', 'batch1', 'batch2', 'typeAliases'] as $batch) {
             $entries = $byBatch[$batch] ?? [];
             foreach ($entries as [$label, , $file, $search, $replace]) {
                 $this->applyEdit($label, $file, $search, $replace);

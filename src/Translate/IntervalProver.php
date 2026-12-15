@@ -294,12 +294,17 @@ final class IntervalProver
         }
 
         $interval = $facts->narrow($text, $interval);
-        if ($this->steps <= self::MAX_STEPS) {
+        if ($this->withinBudget()) {
             // What is computed after the limit is missing bounds that another obligation can find.
             $facts->computed[$text] = $interval;
         }
 
         return $interval;
+    }
+
+    private function withinBudget(): bool
+    {
+        return $this->steps <= self::MAX_STEPS;
     }
 
     /**

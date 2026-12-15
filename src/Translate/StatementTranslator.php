@@ -562,10 +562,12 @@ final class StatementTranslator
 
             $this->encoding->enterIteration($line, $k, $bound);
             $this->frames[] = ['breaks' => [], 'continues' => []];
+            $frame = ['breaks' => [], 'continues' => []];
             try {
                 $end = $this->execute($loop->stmts, $inside);
+                $frame = $this->frames[count($this->frames) - 1];
             } finally {
-                $frame = array_pop($this->frames) ?? ['breaks' => [], 'continues' => []];
+                array_pop($this->frames);
                 $this->encoding->leaveIteration();
             }
 
