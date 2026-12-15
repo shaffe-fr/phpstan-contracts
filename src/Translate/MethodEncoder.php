@@ -9,6 +9,7 @@ use PhpstanContracts\Contract\MethodContract;
 use PhpstanContracts\Exception\VerificationRejected;
 use PhpstanContracts\Smt\Smt;
 use PhpstanContracts\Smt\Sort;
+use PhpstanContracts\Smt\SortKind;
 use PhpstanContracts\Smt\Term;
 use PhpParser\Node;
 use PhpParser\Node\Expr\Variable;
@@ -95,6 +96,7 @@ final class MethodEncoder
                 $term = $encoding->declareInput('this', $thisSpec->sort);
                 $encoding->assert($this->domains->constraint($thisSpec, $term, true));
                 $encoding->registerInput($term, $thisSpec);
+                $this->registerMaps($encoding, $thisSpec, $term, Smt::bool(true));
                 $signature[] = $thisSpec->sort;
                 $entry['this'] = $term;
             }
@@ -118,6 +120,7 @@ final class MethodEncoder
             $term = $encoding->declareInput($name, $spec->sort);
             $encoding->assert($this->domains->constraint($spec, $term, true));
             $encoding->registerInput($term, $spec);
+            $this->registerMaps($encoding, $spec, $term, Smt::bool(true));
             $signature[] = $spec->sort;
 
             $entry[$name] = $term;
@@ -233,6 +236,64 @@ final class MethodEncoder
         }
 
         return $encoding;
+    }
+
+    /**
+     * Tells the encoding which terms of an input are maps, with their type, so that the link between the keys
+     * and the positions, and the domain of the keys and values, hold at every key that the method mentions
+     * (see {@see MapKeys}). A map inside a data class, a shape, a nullable or a union is one only where the
+     * value around it is that member, which `$guard` says.
+     */
+    private function registerMaps(Encoding $encoding, VarSpec $spec, Term $term, Term $guard): void
+    {
+        if (!self::holdsMap($spec)) {
+            return;
+        }
+
+        switch ($spec->sort->kind) {
+            case SortKind::Map:
+                $encoding->registerMap($term, $spec, $guard);
+                break;
+            case SortKind::Nullable:
+                if ($spec->inner !== null) {
+                    $this->registerMaps($encoding, $spec->inner, Smt::unwrap($term), Smt::all($guard, Smt::not(Smt::isNone($term))));
+                }
+                break;
+            case SortKind::Record:
+                foreach ($spec->fields as $name => $field) {
+                    $this->registerMaps($encoding, $field, Smt::field($term, (string) $name), $guard);
+                }
+                break;
+            case SortKind::Shape:
+                foreach ($spec->fields as $name => $field) {
+                    $this->registerMaps($encoding, $field, Smt::shapeField($term, (string) $name), $guard);
+                }
+                break;
+            case SortKind::Union:
+                foreach ($spec->members as $position => $member) {
+                    $this->registerMaps($encoding, $member, Smt::unionPayload($term, $position), Smt::all($guard, Smt::unionIs($term, $position)));
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    private static function holdsMap(VarSpec $spec): bool
+    {
+        if ($spec->sort->isMap()) {
+            return true;
+        }
+        if ($spec->inner !== null && self::holdsMap($spec->inner)) {
+            return true;
+        }
+        foreach ([...array_values($spec->fields), ...$spec->members] as $part) {
+            if (self::holdsMap($part)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

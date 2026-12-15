@@ -248,6 +248,7 @@ final class StatementTranslator
             )),
             $list->sort->isList() => $this->appendTo($list, $element, $at),
             $list->sort->isShape() => throw $this->expressions->reject($at, 'Appending to an array shape is not supported: build a new shape literal.'),
+            $list->sort->isMap() => throw $this->expressions->reject($at, sprintf('Appending ($%s[] = $value) to an %s is not supported: PHP appends at the next free int key, which depends on the history of the array. Write the key, $%s[$key] = $value.', $name, $list->sort->describe(), $name)),
             $list->sort->isNullable() && $list->sort->inner?->isList() === true => throw $this->expressions->reject($at, sprintf('Appending to $%1$s, which may be null here, would create a list; check it first with `!== null`, or start with $%1$s = [].', $name)),
             default => throw $this->expressions->reject($at, sprintf('Appending to $%s is only supported on a list, not on a %s.', $name, $list->sort->describe())),
         };
@@ -411,6 +412,11 @@ final class StatementTranslator
             return $target->dim === null
                 ? 'Appending to an array shape is not supported: build a new shape literal.'
                 : 'Writing to an array shape is not supported: build a new shape literal, such as [\'net\' => $net, \'vat\' => $vat].';
+        }
+        if ($base !== null && $base->sort->isMap()) {
+            return $target->dim === null
+                ? sprintf('Appending ($%1$s[] = $value) to an %2$s is not supported: PHP appends at the next free int key, which depends on the history of the array. Write the key, $%1$s[$key] = $value.', $target->var->name, $base->sort->describe())
+                : sprintf('Writing to an %s is not supported yet: build a new array literal with the keys and values you need.', $base->sort->describe());
         }
         if ($base !== null && ($base->sort->isList() || $base->sort->isEmptyList() || ($base->sort->isNullable() && $base->sort->inner?->isList() === true))) {
             return 'Only appending to a list ($list[] = $value) is supported: writing $list[$i] can add a key out of order, which turns the list into another kind of array.';

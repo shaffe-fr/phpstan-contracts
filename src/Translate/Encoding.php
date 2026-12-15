@@ -288,7 +288,7 @@ final class Encoding
      */
     public function registerMap(Term $map, ?VarSpec $input = null, ?Term $guard = null): void
     {
-        foreach ($this->mapKeys->addMap($map, $input, $guard ?? Smt::bool(true)) as $instance) {
+        foreach ($this->mapKeys->addMap($map, $input, $guard) as $instance) {
             $this->assert($instance);
         }
     }

@@ -1297,6 +1297,122 @@ final class SemanticsTest extends TestCase
     }
 
     /**
+     * `count()`, `$map[$key]`, `isset()`, `array_key_exists()`, `in_array()` and the order of the keys,
+     * through the terms that the translator emits, against PHP arrays built from the same keys. The key
+     * pool is the one of the conversion rules: ints, decimal strings that PHP turns into ints ('1', '-1'),
+     * and the strings that it keeps ('01', '-0', '+1', ' 1', '1.0', the 2^63 boundary). A map reads a PHP key
+     * as the string it stands for, so a read with '1' finds the key written as `1` and a read with '01' does
+     * not. The map is a literal over a junk base: nothing outside its keys may be read.
+     */
+    public function testMapReadsMatchPhpArrays(): void
+    {
+        $stringKeys = [1, '1', '01', '-0', 0, '0', -1, '-1', 'a', '', ' 1', '1 ', '+1', '1.0', '1e3', 'b', "a\0b", "\xC3\xA9", '9223372036854775807', '9223372036854775808', '-9223372036854775808', '-9223372036854775809', PHP_INT_MAX, PHP_INT_MIN, 42, '42'];
+        $intKeys = [0, 1, -1, 2, 42, PHP_INT_MAX, PHP_INT_MIN, 4611686018427387904, -5];
+        $values = [0, 1, -7, PHP_INT_MAX, PHP_INT_MIN, 100];
+
+        mt_srand(23);
+        $formulas = [];
+        foreach (['string' => [Sort::string(), $stringKeys], 'int' => [Sort::int(), $intKeys]] as $name => [$keySort, $pool]) {
+            $mapSort = Sort::map($keySort, Sort::int());
+            $encoding = new Encoding();
+            $encoding->registerSort($mapSort);
+            $declarations = [...(new ScriptRenderer())->declarations($encoding), sprintf('(declare-const base %s)', $mapSort->smt)];
+            $base = Smt::symbol('base', $mapSort);
+
+            $arrays = [[]];
+            for ($i = 0; $i < 16; ++$i) {
+                $array = [];
+                foreach (range(1, mt_rand(1, 6)) as $ignored) {
+                    $array[$pool[mt_rand(0, count($pool) - 1)]] = $values[mt_rand(0, count($values) - 1)];
+                }
+                $arrays[] = $array;
+            }
+            if ($keySort->isString()) {
+                $arrays[] = [(string) PHP_INT_MAX => 5, '9223372036854775808' => 6];
+                $overwritten = ['1' => 1, '01' => 2];
+                $overwritten[1] = 3;
+                $arrays[] = $overwritten;
+            }
+
+            foreach ($arrays as $php) {
+                $term = $this->mapLiteral($mapSort, $php, $base);
+                $claims = [sprintf('(= %s %d)', Smt::mapLength($term)->smt, count($php))];
+
+                // The keys come back in insertion order, as the strings that PHP prints for them.
+                foreach (array_keys($php) as $position => $key) {
+                    $claims[] = Smt::eq(Smt::mapKeyAt($term, Smt::int($position)), $this->keyTerm($keySort, $key))->smt;
+                }
+
+                foreach ($pool as $probe) {
+                    $key = $this->keyTerm($keySort, $probe);
+                    $claims[] = Smt::eq(Smt::mapHasKey($term, $key), Smt::bool(array_key_exists($probe, $php)))->smt;
+                    if (array_key_exists($probe, $php)) {
+                        $claims[] = Smt::eq(Smt::mapValue($term, $key), Smt::int($php[$probe]))->smt;
+                    }
+                    // `$map[$probe] ?? -3`
+                    $coalesced = Smt::ite(Smt::mapHasKey($term, $key), Smt::mapValue($term, $key), Smt::int(-3));
+                    $claims[] = Smt::eq($coalesced, Smt::int($php[$probe] ?? -3))->smt;
+                }
+
+                foreach ([...$values, 3, -3] as $needle) {
+                    $claims[] = Smt::eq(
+                        Smt::mapContains($term, static fn (Term $value): Term => Smt::phpEquals($value, Smt::int($needle))),
+                        Smt::bool(in_array($needle, $php, true)),
+                    )->smt;
+                }
+
+                foreach ($claims as $claim) {
+                    $formulas[$name][] = [$claim, $declarations];
+                }
+            }
+        }
+
+        foreach ($formulas as $name => $claims) {
+            $declarations = $claims[0][1];
+            $texts = array_map(static fn (array $claim): string => $claim[0], $claims);
+            $failed = [];
+            foreach ($this->z3->holds($texts, $declarations) as $position => $holds) {
+                if (!$holds) {
+                    $failed[] = $texts[$position];
+                }
+            }
+            self::assertSame([], array_slice($failed, 0, 5), sprintf('%d of %d claims about maps with %s keys differ from PHP.', count($failed), count($texts), $name));
+        }
+    }
+
+    /**
+     * The map `$php` as a term: the keys at their positions in insertion order, the position of each key,
+     * and the values. The cells outside the keys are junk (`$base`) or absent (`pos` is -1).
+     *
+     * @param array<array-key, int> $php
+     */
+    private function mapLiteral(Sort $sort, array $php, Term $base): Term
+    {
+        $keys = sprintf('(%s_keys %s)', $sort->smt, $base->smt);
+        $positions = sprintf('((as const (Array %s Int)) (- 1))', $sort->key?->smt);
+        $values = sprintf('(%s_vals %s)', $sort->smt, $base->smt);
+        $position = 0;
+        foreach ($php as $key => $value) {
+            $term = $this->keyTerm($sort->key ?? Sort::string(), $key)->smt;
+            $keys = sprintf('(store %s %d %s)', $keys, $position, $term);
+            $positions = sprintf('(store %s %s %d)', $positions, $term, $position);
+            $values = sprintf('(store %s %s %d)', $values, $term, $value);
+            ++$position;
+        }
+
+        return new Term(sprintf('(mk_%s %d %s %s %s)', $sort->smt, count($php), $keys, $positions, $values), $sort);
+    }
+
+    /**
+     * The model of a PHP key: an int key is itself, and for a map with string keys it is the string
+     * that PHP would print for it, which is what a read with that string finds.
+     */
+    private function keyTerm(Sort $keySort, int|string $key): Term
+    {
+        return $keySort->isString() ? Smt::stringLiteral((string) $key) : Smt::int((int) $key);
+    }
+
+    /**
      * @param list<string> $terms
      * @param list<string> $expected
      * @param list<string> $actual

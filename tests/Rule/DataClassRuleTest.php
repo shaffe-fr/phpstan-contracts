@@ -54,11 +54,11 @@ final class DataClassRuleTest extends RuleFixtureTestCase
                 'inheritedStateThatIsNeverRead' => [],
                 'readsTheModelledPartOfAnObject' => [],
                 'readsAMutableProperty' => ['contracts.unsupported: Property PhpstanContracts\Tests\Fixtures\PartlyMutable::$count must be public and readonly'],
-                'readsAPropertyOfAnUnsupportedType' => ['contracts.unsupported: Property PhpstanContracts\Tests\Fixtures\PartlyMutable::$tags cannot be read in a verified method: Type array<string, string> is not supported'],
+                'readsAPropertyOfAnUnsupportedType' => ['contracts.unsupported: Property PhpstanContracts\Tests\Fixtures\PartlyMutable::$tags cannot be read in a verified method: Type array<int|string, string> is not supported'],
                 'buildsAnObjectWithAnUnmodelledProperty' => ['contracts.unsupported: Cannot instantiate PartlyMutable: its constructor sets $tags, which is not modelled'],
                 'nullsafeReadOfAMutableProperty' => ['contracts.unsupported: Property PhpstanContracts\Tests\Fixtures\PartlyMutable::$count must be public and readonly'],
                 'issetOfAMutableProperty' => ['contracts.unsupported: Property PhpstanContracts\Tests\Fixtures\PartlyMutable::$count must be public and readonly'],
-                'onlyAPropertyOfAnUnsupportedType' => ['contracts.unsupported: Type PhpstanContracts\Tests\Fixtures\OnlyTags is not supported: only enums, readonly data classes, lists, array shapes with string keys and scalars are. None of the public readonly properties of PhpstanContracts\Tests\Fixtures\OnlyTags can be modelled: $tags (array<string, string>): Type array<string, string> is not supported'],
+                'onlyAPropertyOfAnUnsupportedType' => ['contracts.unsupported: Type PhpstanContracts\Tests\Fixtures\OnlyTags is not supported: only enums, readonly data classes, lists, array shapes with string keys and scalars are. None of the public readonly properties of PhpstanContracts\Tests\Fixtures\OnlyTags can be modelled: $tags (array<int|string, string>): Type array<int|string, string> is not supported'],
                 'holdsARecursiveClass' => ['contracts.unsupported: Class PhpstanContracts\Tests\Fixtures\Recursive refers to itself; recursive types are not supported.'],
             ],
             PriceContext::class => [

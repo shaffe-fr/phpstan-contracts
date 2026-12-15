@@ -446,7 +446,7 @@ final class MethodInliner
             $nativeType = $parameter->getNativeType();
             $nativeNullable = TypeCombinator::containsNull($nativeType);
             $inner = $sort->isNullable() && $sort->inner !== null ? $sort->inner : $sort;
-            if ($native === null && ($inner->isShape() || $inner->isList()) && $nativeNullable === $sort->isNullable() && TypeCombinator::removeNull($nativeType)->isArray()->yes()) {
+            if ($native === null && ($inner->isShape() || $inner->isList() || $inner->isMap()) && $nativeNullable === $sort->isNullable() && TypeCombinator::removeNull($nativeType)->isArray()->yes()) {
                 $native = $sort;
             }
             if ($native === null || !$native->equals($sort)) {

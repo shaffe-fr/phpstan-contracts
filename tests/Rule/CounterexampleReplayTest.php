@@ -281,6 +281,42 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
         return false;
     }
 
+    /**
+     * `array<K, V>` and `non-empty-array<K, V>`. PHP turns a string key such as '1' into the int 1, which the
+     * model reads back as the same key, so a key is compared as the string it stands for when K is a string type.
+     */
+    private function isOfArrayType(mixed $value, string $type, string $label): ?bool
+    {
+        if (preg_match('/^(non-empty-)?array<(.*)>$/s', $type, $parts) !== 1) {
+            return null;
+        }
+
+        $depth = 0;
+        $split = null;
+        foreach (str_split($parts[2]) as $position => $character) {
+            $depth += $character === '<' ? 1 : ($character === '>' ? -1 : 0);
+            if ($character === ',' && $depth === 0) {
+                $split = $position;
+                break;
+            }
+        }
+        self::assertNotNull($split, 'Cannot read the key type of ' . $type . '. ' . $label);
+        $keyType = trim(substr($parts[2], 0, $split));
+        $valueType = trim(substr($parts[2], $split + 1));
+
+        if (!is_array($value) || ($parts[1] !== '' && $value === [])) {
+            return false;
+        }
+        foreach ($value as $key => $item) {
+            $shown = str_contains($keyType, 'string') ? (string) $key : $key;
+            if (!$this->isOfType($shown, $keyType, $label) || !$this->isOfType($item, $valueType, $label)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private function isOfSimpleType(mixed $value, string $type, string $label): bool
     {
         if (preg_match('/^list<(.*)>$/s', $type, $list) === 1) {
@@ -294,6 +330,10 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
             }
 
             return true;
+        }
+        $array = $this->isOfArrayType($value, $type, $label);
+        if ($array !== null) {
+            return $array;
         }
 
         if (preg_match('/^int<(-?\\d+), (-?\\d+)>$/', $type, $range) === 1) {

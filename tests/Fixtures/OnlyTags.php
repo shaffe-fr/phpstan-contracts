@@ -10,7 +10,7 @@ namespace PhpstanContracts\Tests\Fixtures;
 final readonly class OnlyTags
 {
     /**
-     * @param array<string, string> $tags
+     * @param array<int|string, string> $tags
      */
     public function __construct(public array $tags)
     {

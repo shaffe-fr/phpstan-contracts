@@ -747,7 +747,7 @@ final class ListFixture
     }
 
     /**
-     * @param non-empty-array<int, int> $items
+     * @param non-empty-array<int|string, int> $items
      */
     #[Pure]
     public static function aNonEmptyArrayWithArbitraryKeys(array $items): int

@@ -901,6 +901,14 @@ final class ExpressionTranslator
      */
     private function identicalArrays(Expr $expr, Term $left, Term $right): Term
     {
+        $isMap = static fn (Sort $sort): bool => ($sort->isNullable() ? $sort->inner : $sort)?->isMap() === true;
+        if ($isMap($left->sort) || $isMap($right->sort)) {
+            throw $this->reject($expr, sprintf(
+                '%s === %s is not supported yet: arrays with keys are not compared as a whole. Compare count() and the values you need, such as count($a) === count($b) && $a[\'kg\'] === $b[\'kg\'].',
+                $left->sort->describe(),
+                $right->sort->describe(),
+            ));
+        }
         $isShape = static fn (Sort $sort): bool => ($sort->isNullable() ? $sort->inner : $sort)?->isShape() === true;
         if ($isShape($left->sort) || $isShape($right->sort)) {
             throw $this->reject($expr, $this->shapeIdentityRefusal());
@@ -1053,8 +1061,8 @@ final class ExpressionTranslator
         $read = $expr->left instanceof Expr\ArrayDimFetch && $expr->left->dim !== null ? $expr->left : null;
         if ($read !== null) {
             $base = $this->translate($read->var, $env, $pc);
-            if ($base->sort->isList()) {
-                return $this->coalesceListRead($expr, $this->listPresence($read, $base, $env, $pc), $env, $pc, $tail);
+            if ($base->sort->isList() || $base->sort->isMap()) {
+                return $this->coalesceListRead($expr, $this->elementPresence($read, $base, $env, $pc), $env, $pc, $tail);
             }
             $left = $this->arrayDimFetch($read, $env, $pc, $base);
         } else {
@@ -1149,6 +1157,32 @@ final class ExpressionTranslator
         $index = $this->listIndex($read, $env, $pc);
         $element = $this->encoding->define('elem', Smt::listItem($list, $index));
         $exists = Smt::hasKey($list, $index);
+
+        if ($element->sort->isNullable() && $element->sort->inner !== null) {
+            return [
+                $this->encoding->define('present', Smt::all($exists, Smt::not(Smt::isNone($element)))),
+                Smt::unwrap($element),
+            ];
+        }
+
+        return [$this->encoding->define('present', $exists), $element];
+    }
+
+    /**
+     * {@see self::listPresence()} for a list, and the same for a map: the key is present and the value is not `null`.
+     *
+     * @param array<string, Term> $env
+     * @return array{Term, Term}
+     */
+    private function elementPresence(Expr\ArrayDimFetch $read, Term $array, array $env, Term $pc): array
+    {
+        if ($array->sort->isList()) {
+            return $this->listPresence($read, $array, $env, $pc);
+        }
+
+        $key = $this->mapKey($read, $array, $env, $pc);
+        $element = $this->encoding->define('elem', Smt::mapValue($array, $key));
+        $exists = Smt::mapHasKey($array, $key);
 
         if ($element->sort->isNullable() && $element->sort->inner !== null) {
             return [
@@ -1565,8 +1599,11 @@ final class ExpressionTranslator
         if ($name === 'array_sum') {
             return $this->arraySum($call, $arguments, $env, $pc);
         }
+        if ($name === 'array_key_exists') {
+            return $this->arrayKeyExists($call, $arguments, $env, $pc);
+        }
         if ($this->isArrayFunction($name) || (in_array($name, ['min', 'max'], true) && count($arguments) === 1)) {
-            throw $this->reject($call, sprintf('Call to %s() is not part of the verified subset: of the array functions, only count(), in_array() and array_sum() are supported. Visit the elements with foreach instead.', $name));
+            throw $this->reject($call, sprintf('Call to %s() is not part of the verified subset: of the array functions, only count(), in_array(), array_key_exists() and array_sum() are supported. Visit the elements with foreach instead.', $name));
         }
 
         $arity = match ($name) {
@@ -1865,16 +1902,17 @@ final class ExpressionTranslator
         if ($list->sort->isShape()) {
             throw $this->reject($call, 'in_array() is only supported on a list or a list literal, not on an array shape; compare the values, such as $x === $totals[\'net\'] || $x === $totals[\'vat\'].');
         }
-        if ($list->sort->isNullable() && $list->sort->inner?->isList() === true) {
-            throw $this->reject($call, sprintf('in_array() needs a list, not a %s, which may be null here: PHP throws a TypeError for in_array() on null. Check it first with `!== null`.', $list->sort->describe()));
+        if ($list->sort->isNullable() && ($list->sort->inner?->isList() === true || $list->sort->inner?->isMap() === true)) {
+            throw $this->reject($call, sprintf('in_array() needs %s, not a %s, which may be null here: PHP throws a TypeError for in_array() on null. Check it first with `!== null`.', $list->sort->inner->isList() ? 'a list' : 'an array', $list->sort->describe()));
         }
         if ($list->sort->isEmptyList()) {
             return Smt::bool(false);
         }
         $element = $list->sort->element;
-        if (!$list->sort->isList() || $element === null) {
+        if ((!$list->sort->isList() && !$list->sort->isMap()) || $element === null) {
             throw $this->reject($call, self::IN_ARRAY_HAYSTACK);
         }
+        $contains = $list->sort->isMap() ? Smt::mapContains(...) : Smt::listContains(...);
 
         $plain = $element->isNullable() && $element->inner !== null ? $element->inner : $element;
         if ($plain->kind === SortKind::Record || $plain->isShape()) {
@@ -1901,7 +1939,7 @@ final class ExpressionTranslator
                     default => null,
                 };
                 if ($item !== null) {
-                    $parts[] = Smt::all(Smt::unionIs($needle, $position), Smt::listContains($list, $item));
+                    $parts[] = Smt::all(Smt::unionIs($needle, $position), $contains($list, $item));
                 }
             }
 
@@ -1926,7 +1964,7 @@ final class ExpressionTranslator
             )),
         };
 
-        return Smt::listContains($list, $matches);
+        return $contains($list, $matches);
     }
 
     /**
@@ -2568,11 +2606,13 @@ final class ExpressionTranslator
             ? $operand->var
             : null;
         while ($node instanceof Expr\ArrayDimFetch || $node instanceof PropertyFetch || $node instanceof NullsafePropertyFetch) {
-            if ($node instanceof Expr\ArrayDimFetch && $node->dim !== null && $this->translate($node->var, $env, $pc)->sort->isList()) {
+            $through = $node instanceof Expr\ArrayDimFetch && $node->dim !== null ? $this->translate($node->var, $env, $pc)->sort : null;
+            if ($through !== null && ($through->isList() || $through->isMap())) {
                 throw $this->reject($operand, sprintf(
-                    '%s on `%s` reads through the list element `%s`, which is not modelled: PHP treats a missing element in the middle of the chain as unset. Check `isset(%s)` first, or read `%s` into a variable.',
+                    '%s on `%s` reads through the %s element `%s`, which is not modelled: PHP treats a missing element in the middle of the chain as unset. Check `isset(%s)` first, or read `%s` into a variable.',
                     $construct,
                     $this->printer->prettyPrintExpr($operand),
+                    $through->isList() ? 'list' : 'array',
                     $this->printer->prettyPrintExpr($node),
                     $this->printer->prettyPrintExpr($node),
                     $this->printer->prettyPrintExpr($node),
@@ -2592,8 +2632,8 @@ final class ExpressionTranslator
             $read = $variable instanceof Expr\ArrayDimFetch && $variable->dim !== null ? $variable : null;
             if ($read !== null) {
                 $base = $this->translate($read->var, $env, $pc);
-                if ($base->sort->isList()) {
-                    $checks[] = $this->listPresence($read, $base, $env, $pc)[0];
+                if ($base->sort->isList() || $base->sort->isMap()) {
+                    $checks[] = $this->elementPresence($read, $base, $env, $pc)[0];
                     continue;
                 }
                 $term = $this->arrayDimFetch($read, $env, $pc, $base);
@@ -3281,11 +3321,15 @@ final class ExpressionTranslator
         if ($base->sort->isList()) {
             return $this->listRead($expr, $base, $env, $pc);
         }
+        if ($base->sort->isMap()) {
+            return $this->mapRead($expr, $base, $env, $pc);
+        }
 
         $shape = $base->sort->shape;
         if (!$base->sort->isShape() || $shape === null) {
             throw $this->reject($expr, match (true) {
                 $base->sort->isString() => 'Reading [...] is only supported on lists and array shapes, not on a string; string offsets are not supported, use str_starts_with() or strlen().',
+                $base->sort->isNullable() && $base->sort->inner?->isMap() === true => sprintf('Reading [...] is only supported on an array that cannot be null, not on a %s, which may be null here: check it first with `!== null`.', $base->sort->describe()),
                 $base->sort->isNullable() => sprintf('Reading [...] is only supported on lists and array shapes, not on a %s, which may be null here: check it first with `!== null`, `isset()` or `??`.', $base->sort->describe()),
                 default => sprintf('Reading [...] is only supported on lists and array shapes, not on a %s.', $base->sort->describe()),
             });
@@ -3331,6 +3375,67 @@ final class ExpressionTranslator
         $this->obligate(ObligationKind::UndefinedKey, $expr, $pc, Smt::hasKey($list, $index), guard: $guard);
 
         return $this->encoding->define('elem', Smt::listItem($list, $index));
+    }
+
+    /**
+     * `$map[$key]`. PHP warns and yields null when the key does not exist, so the read is allowed only
+     * where the key provably exists, like the read of a list.
+     *
+     * @param array<string, Term> $env
+     */
+    private function mapRead(Expr\ArrayDimFetch $expr, Term $map, array $env, Term $pc): Term
+    {
+        $key = $this->mapKey($expr, $map, $env, $pc);
+        $guard = sprintf('array_key_exists(%s, %s)', $this->printer->prettyPrintExpr($expr->dim ?? $expr), $this->printer->prettyPrintExpr($expr->var));
+
+        $this->obligate(ObligationKind::UndefinedKey, $expr, $pc, Smt::mapHasKey($map, $key), guard: $guard);
+
+        return $this->encoding->define('elem', Smt::mapValue($map, $key));
+    }
+
+    /**
+     * The key of a read of a map, which PHP would otherwise convert: only a value of the type of the keys is one.
+     * A string key is the PHP key (an int key `n` is the string `(string) $n`, see {@see MapKeys}), so a read
+     * with a string is exact whatever the caller put in the array.
+     *
+     * @param array<string, Term> $env
+     */
+    private function mapKey(Expr\ArrayDimFetch $read, Term $map, array $env, Term $pc): Term
+    {
+        $dim = $read->dim ?? throw $this->reject($read, 'Cannot use [] for reading.');
+
+        return $this->mapKeyOf($dim, $map, $this->translate($dim, $env, $pc));
+    }
+
+    private function mapKeyOf(Node $at, Term $map, Term $key): Term
+    {
+        $wanted = $map->sort->key ?? throw new LogicException('A map has a key sort.');
+        if (!$key->sort->equals($wanted)) {
+            throw $this->reject($at, $this->wrongKey($map->sort, $wanted, $key->sort));
+        }
+
+        $key = $this->encoding->define('key', $key);
+        $this->encoding->registerMap($map);
+        $this->encoding->registerKey($key);
+
+        return $key;
+    }
+
+    private function wrongKey(Sort $map, Sort $wanted, Sort $got): string
+    {
+        $name = $map->describe();
+        $kind = $wanted->isString() ? 'a string' : 'an int';
+
+        return match (true) {
+            $got->isInt() && $wanted->isString() => sprintf("The key of an %s must be a string, not an int: PHP converts '1' to the key 1, so mixing int and string keys is not modelled.", $name),
+            $got->isString() && $wanted->isInt() => sprintf("The key of an %s must be an int, not a string: PHP converts '1' to 1 but keeps '01', which is not modelled.", $name),
+            $got->isFloat() => 'A float key is not supported: PHP truncates it to an int, with a deprecation for a fractional part.',
+            $got->isBool() => 'A bool key is not supported: PHP converts true to 1 and false to 0; write 1 or 0.',
+            $got->isNull() => "A null key is not supported: PHP uses '' for it, and PHP 8.5 deprecates it; write ''.",
+            $got->isNullable() => sprintf('The key of an %s must be %s, not a %s, which may be null here: check it first with `!== null`.', $name, $kind, $got->describe()),
+            $got->isUnion() => sprintf('The key of an %s must be %s, not a %s: check its type first, such as with %s.', $name, $kind, $got->describe(), $wanted->isString() ? 'is_string($key)' : 'is_int($key)'),
+            default => sprintf('The key of an %s must be %s, not a %s.', $name, $kind, $got->describe()),
+        };
     }
 
     /**
@@ -3473,9 +3578,11 @@ final class ExpressionTranslator
 
         return match (true) {
             $subject->sort->isList() => Smt::listLength($subject),
+            $subject->sort->isMap() => Smt::mapLength($subject),
             $subject->sort->isEmptyList() => Smt::int(0),
             $subject->sort->isShape() => throw $this->reject($call, 'count() of an array shape is not supported: the type array{...} does not rule out extra keys. count() is supported on lists.'),
             $subject->sort->isNullable() && $subject->sort->inner?->isList() === true => throw $this->reject($call, sprintf('count() needs a list, not a %s, which may be null here: PHP throws a TypeError for count(null). Check it first with `!== null`.', $subject->sort->describe())),
+            $subject->sort->isNullable() && $subject->sort->inner?->isMap() === true => throw $this->reject($call, sprintf('count() needs an array, not a %s, which may be null here: PHP throws a TypeError for count(null). Check it first with `!== null`.', $subject->sort->describe())),
             default => throw $this->reject($call, sprintf('count() is only supported on lists, not on a %s.', $subject->sort->describe())),
         };
     }
@@ -3517,6 +3624,41 @@ final class ExpressionTranslator
         }
 
         return $this->encoding->define('sum', Smt::prefixSum($list, Smt::listLength($list)));
+    }
+    /**
+     * `array_key_exists($key, $array)` on a list or a map: whether the key is there, even when its value is `null`.
+     *
+     * @param list<Expr> $arguments
+     * @param array<string, Term> $env
+     */
+    private function arrayKeyExists(FuncCall $call, array $arguments, array $env, Term $pc): Term
+    {
+        if (count($arguments) !== 2) {
+            throw $this->reject($call, 'array_key_exists() takes a key and an array. Write array_key_exists($key, $array).');
+        }
+
+        $key = $this->translate($arguments[0], $env, $pc);
+        $array = $this->translate($arguments[1], $env, $pc);
+
+        return match (true) {
+            $array->sort->isMap() => Smt::mapHasKey($array, $this->mapKeyOf($arguments[0], $array, $key)),
+            $array->sort->isList() => Smt::hasKey($array, $this->listKeyOf($arguments[0], $key)),
+            $array->sort->isNullable() && ($array->sort->inner?->isList() === true || $array->sort->inner?->isMap() === true) => throw $this->reject($call, sprintf('array_key_exists() needs an array, not a %s, which may be null here: PHP throws a TypeError for null. Check it first with `!== null`.', $array->sort->describe())),
+            $array->sort->isShape() => throw $this->reject($call, 'array_key_exists() on an array shape is not supported: the type array{...} does not rule out extra keys. Read a key that the shape declares, such as $totals[\'net\'].'),
+            default => throw $this->reject($call, sprintf('array_key_exists() is only supported on lists and on arrays with keys such as array<string, int>, not on a %s.', $array->sort->describe())),
+        };
+    }
+
+    private function listKeyOf(Node $at, Term $key): Term
+    {
+        if (!$key->sort->isInt()) {
+            throw $this->reject($at, sprintf(
+                'The index of a list must be an int, not a %s: PHP converts some strings and floats to int keys, which is not modelled. Use an int index; for a float, check it and cast it with (int).',
+                $key->sort->describe(),
+            ));
+        }
+
+        return $this->encoding->define('idx', $key);
     }
 
     private function isArrayFunction(string $name): bool

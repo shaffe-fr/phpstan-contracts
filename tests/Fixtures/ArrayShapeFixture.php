@@ -507,7 +507,7 @@ final class ArrayShapeFixture
     }
 
     /**
-     * @param array<string, int> $amounts
+     * @param array<int|string, int> $amounts
      */
     #[Pure]
     public static function arbitraryKeys(array $amounts): int

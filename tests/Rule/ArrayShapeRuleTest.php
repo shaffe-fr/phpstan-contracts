@@ -67,7 +67,7 @@ final class ArrayShapeRuleTest extends RuleFixtureTestCase
                 'anOptionalKey' => ['contracts.unsupported: Type array{net: int, vat?: int} is not supported: the optional key vat may be missing, which is not modelled.'],
                 'aTuple' => ['contracts.unsupported: Type array{int, string} is not supported: array shapes are only supported with string keys.'],
                 'anEmptyShape' => ['contracts.unsupported: Type array{} is not supported: declare list<T> for a list that may be empty.'],
-                'arbitraryKeys' => ['contracts.unsupported: Type array<string, int> is not supported in verified methods: an array with arbitrary keys is not modelled. Use list<T> for a sequence, or an array shape with string keys such as array{net: int, vat: int}.'],
+                'arbitraryKeys' => ['contracts.unsupported: Type array<int|string, int> is not supported in verified methods: declare the type of the keys, array<string, V> or array<int, V>.'],
                 'aUnionOfShapes' => ['contracts.unsupported: Type array{net: int}|array{vat: int} is not supported in verified methods: a union can hold int, float, string, bool, true, false, enums and readonly data classes, not array{net: int}.'],
                 'aUnionFieldType' => ['contracts.unsupported: Type float|string is not supported in verified methods'],
                 'aFloatFieldInAnInput' => ['contracts.unsupported: Type array{rate: float} is not supported for an input: PHP does not convert the values of an array'],

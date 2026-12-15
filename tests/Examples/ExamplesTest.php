@@ -243,7 +243,7 @@ final class ExamplesTest extends RuleFixtureTestCase
                 'partialMatch' => ['contracts.unhandledMatch'],
                 'loop' => ['contracts.unsupported: Only foreach over a list is supported: a while, do or for loop needs a termination argument'],
                 'rounding' => ['contracts.unsupported: Call to round()'],
-                'array' => ['contracts.unsupported: Type array<string, int> is not supported in verified methods'],
+                'array' => ['contracts.unsupported: Type array<int|string, int> is not supported in verified methods'],
                 'looseArrayEquality' => ['contracts.unsupported: Arrays compared with == are compared loosely'],
                 'effect' => ['contracts.unsupported: Side effects'],
                 'validatedConstructor' => ['contracts.unsupported: its constructor contains logic'],

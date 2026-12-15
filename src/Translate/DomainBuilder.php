@@ -90,6 +90,9 @@ final class DomainBuilder
      */
     public function keyConstraint(VarSpec $spec, Term $key, bool $isInput): Term
     {
+        if (!$isInput && $spec->goalRefusal !== null) {
+            throw new VerificationRejected($spec->goalRefusal, 0);
+        }
         if ($spec->alternatives !== []) {
             return Smt::any(...array_map(fn (VarSpec $alternative): Term => $this->keyConstraint($alternative, $key, $isInput), $spec->alternatives));
         }

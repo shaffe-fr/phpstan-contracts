@@ -43,6 +43,13 @@ final class MapSortTest extends TestCase
         self::assertTrue(Sort::map(Sort::string(), Sort::null())->containsNull());
     }
 
+    public function testAMapContainsAFloatWhenItsValuesDo(): void
+    {
+        self::assertTrue(Sort::map(Sort::string(), Sort::float())->containsFloat());
+        self::assertTrue(Sort::nullable(Sort::map(Sort::int(), Sort::nullable(Sort::float())))->containsFloat());
+        self::assertFalse(Sort::map(Sort::string(), Sort::int())->containsFloat());
+    }
+
     public function testAKeyIsAnIntOrAString(): void
     {
         $this->expectException(LogicException::class);

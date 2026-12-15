@@ -95,9 +95,9 @@ final class Rejected
     }
 
     /**
-     * Arrays with arbitrary keys are rejected: use a list<T> or an array shape.
+     * An array whose keys are not declared (int|string) is rejected: declare array<string, V> or array<int, V>.
      *
-     * @param array<string, int> $items
+     * @param array<int|string, int> $items
      */
     #[Pure]
     public static function array(array $items): int

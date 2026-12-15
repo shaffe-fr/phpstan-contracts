@@ -319,10 +319,7 @@ final class TypeMapper
                 return $this->mapList($type, $description, $line, $input);
             }
 
-            throw new VerificationRejected(
-                sprintf('Type %s is not supported in verified methods: an array with arbitrary keys is not modelled. Use list<T> for a sequence, or an array shape with string keys such as array{net: int, vat: int}.', $description),
-                $line,
-            );
+            return $this->mapMap($type, $description, $line, $input);
         }
 
         $array = $constants[0];
@@ -405,6 +402,12 @@ final class TypeMapper
                 $line,
             );
         }
+        if ($elementSort->isMap()) {
+            throw new VerificationRejected(
+                sprintf('Type %s is not supported yet: an array of arrays is not modelled. Use an array of data classes or of array shapes.', $description),
+                $line,
+            );
+        }
         if (self::holdsUnion($elementSort)) {
             throw new VerificationRejected(
                 sprintf(
@@ -428,6 +431,111 @@ final class TypeMapper
             description: $description,
             element: $element,
         );
+    }
+
+    /**
+     * `array<string, V>`, `array<int, V>` and `non-empty-array<…>`: an ordered map whose keys are all of one
+     * type that PHP keeps as it is (see {@see \PhpstanContracts\Translate\MapKeys}) and whose values are all of
+     * one supported type.
+     */
+    private function mapMap(Type $type, string $description, int $line, bool $input): VarSpec
+    {
+        $keyType = $type->getIterableKeyType();
+        if (!$keyType->isInteger()->yes() && !$keyType->isString()->yes()) {
+            throw new VerificationRejected(
+                sprintf('Type %s is not supported in verified methods: declare the type of the keys, array<string, V> or array<int, V>.', $description),
+                $line,
+            );
+        }
+
+        try {
+            $key = $this->map($keyType, $line);
+        } catch (VerificationRejected $unsupported) {
+            throw new VerificationRejected(
+                sprintf('Type %s is not supported in verified methods: the keys have type %s, which is not modelled. Declare the keys string, non-empty-string, non-decimal-int-string, a union of string literals, or int.', $description, $keyType->describe(VerbosityLevel::value())),
+                $line,
+            );
+        }
+        $refusal = $this->keyRefusal($key);
+        if ($refusal !== null) {
+            throw new VerificationRejected(
+                sprintf('Type %s is not supported in verified methods: %s Declare the keys string, non-empty-string, non-decimal-int-string, a union of string literals, or int.', $description, $refusal),
+                $line,
+            );
+        }
+
+        $valueType = $type->getIterableValueType();
+        try {
+            $value = $this->map($valueType, $line, $input);
+        } catch (VerificationRejected $unsupported) {
+            if ($unsupported !== $this->recursion && TypeCombinator::removeNull($valueType) instanceof UnionType) {
+                throw $this->mixedMapValues($description, $valueType, $line);
+            }
+
+            throw $unsupported;
+        }
+
+        $valueSort = self::withoutNull($value->sort);
+        if ($valueSort->isList() || $valueSort->isMap() || $valueSort->isEmptyList()) {
+            throw new VerificationRejected(
+                sprintf('Type %s is not supported yet: an array of arrays is not modelled. Use an array of data classes or of array shapes.', $description),
+                $line,
+            );
+        }
+        if ($valueSort->isUnion()) {
+            throw $this->mixedMapValues($description, $valueType, $line);
+        }
+        if ($input && self::acceptsIntAsFloat($valueSort)) {
+            throw new VerificationRejected(
+                sprintf('Type %s is not supported for an input: PHP does not convert the values of an array and PHPStan accepts an int for a float in an array, so a value may hold an int. Use int (for example cents) or a data class with a native float property.', $description),
+                $line,
+            );
+        }
+
+        return new VarSpec(
+            Sort::map($key->sort, $value->sort),
+            nonEmpty: $type->isIterableAtLeastOnce()->yes(),
+            description: $description,
+            element: $value,
+            key: $key,
+        );
+    }
+
+    private function mixedMapValues(string $description, Type $valueType, int $line): VerificationRejected
+    {
+        return new VerificationRejected(
+            sprintf(
+                'Type %s is not supported in verified methods: its values have type %s, and an array must hold a single supported type (int, bool, float, string, an enum, a readonly data class, an array shape, or a nullable version of these).',
+                $description,
+                $valueType->describe(VerbosityLevel::value()),
+            ),
+            $line,
+        );
+    }
+
+    /**
+     * Why a key type is not modelled, or null. PHP turns a decimal int string into an int key, which the
+     * model reads exactly, but a key type that promises such a string (`decimal-int-string`, `numeric-string`)
+     * describes arrays that PHPStan itself normalises.
+     */
+    private function keyRefusal(VarSpec $key): ?string
+    {
+        foreach ($key->alternatives as $alternative) {
+            $refusal = $this->keyRefusal($alternative);
+            if ($refusal !== null) {
+                return $refusal;
+            }
+        }
+        if ($key->sort->isInt() || $key->alternatives !== []) {
+            return null;
+        }
+        foreach ($key->facts as $fact) {
+            if ($fact !== StringFact::NonDecimalInt) {
+                return sprintf('the key type %s is not modelled.', $key->description);
+            }
+        }
+
+        return null;
     }
 
     public function mapClass(string $className, int $line): VarSpec

@@ -192,7 +192,7 @@ final readonly class Sort
         return match ($this->kind) {
             SortKind::Float => true,
             SortKind::Nullable => $this->inner?->containsFloat() ?? false,
-            SortKind::List => $this->element?->containsFloat() ?? false,
+            SortKind::List, SortKind::Map => $this->element?->containsFloat() ?? false,
             SortKind::Record => array_reduce($this->record->fields ?? [], static fn (bool $found, self $field): bool => $found || $field->containsFloat(), false),
             SortKind::Shape => array_reduce($this->shape->fields ?? [], static fn (bool $found, self $field): bool => $found || $field->containsFloat(), false),
             SortKind::Union => array_reduce($this->union->members ?? [], static fn (bool $found, UnionMember $member): bool => $found || ($member->hasPayload() && $member->sort->containsFloat()), false),

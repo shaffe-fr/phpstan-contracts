@@ -777,6 +777,63 @@ final class ReplayFixture
         return self::lighter($value);
     }
 
+    /**
+     * @param array<string, int<0, 100000>> $rates
+     */
+    #[Ensures('$result >= 0')]
+    public static function aMapReadThatMisses(array $rates, string $country): int
+    {
+        return $rates[$country];
+    }
+
+    /**
+     * @param array<int, int<0, 100>> $byId
+     */
+    #[Ensures('$result >= 0')]
+    public static function anIntKeyedMapReadThatMisses(array $byId, int $id): int
+    {
+        return $byId[$id];
+    }
+
+    /**
+     * @param array<string, int<0, 100>> $rates
+     */
+    #[Requires('array_key_exists("1", $rates)')]
+    #[Ensures('$result >= 0')]
+    public static function aZeroPrefixedKeyIsNotTheIntKey(array $rates): int
+    {
+        return $rates['01'];
+    }
+
+    /**
+     * @param array<string, int<0, 100>> $rates
+     * @return array<string, int<0, 100>>
+     */
+    #[Ensures('count($result) === 0')]
+    public static function aMapThatIsNotEmpty(array $rates): array
+    {
+        return $rates;
+    }
+
+    /**
+     * @param array<string, int> $rates
+     * @return array<string, int<0, 100>>
+     */
+    #[Pure]
+    public static function aMapReturnedOutsideItsType(array $rates): array
+    {
+        return $rates;
+    }
+
+    /**
+     * @param array<string, ?int> $rates
+     */
+    #[Ensures('implies(array_key_exists($country, $rates), $result)')]
+    public static function aNullValueIsNotSet(array $rates, string $country): bool
+    {
+        return isset($rates[$country]);
+    }
+
     private static function inKilograms(ReplayKg|ReplayLb $mass): float
     {
         if ($mass instanceof ReplayKg) {

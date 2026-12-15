@@ -599,6 +599,21 @@ final class Smt
     }
 
     /**
+     * `in_array()` over a map: some position below `count($map)` whose value satisfies `$matches`.
+     * `$map` must be an atom, since it appears under the quantifier.
+     *
+     * @param callable(Term): Term $matches the equality of one value with the needle
+     */
+    public static function mapContains(Term $map, callable $matches): Term
+    {
+        $position = self::symbol('k!0', Sort::int());
+        $key = self::mapKeyAt($map, $position);
+        $value = self::mapValue($map, $key);
+
+        return self::exists('k!0', self::all(self::hasKey($map, $position), $matches($value)), [$key]);
+    }
+
+    /**
      * `$a === $b` on two lists of the same sort whose elements compare by structure: the same
      * count, and the same element at every key below it. Both lists must be atoms.
      */
