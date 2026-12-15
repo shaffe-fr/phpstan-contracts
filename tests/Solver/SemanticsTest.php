@@ -13,6 +13,7 @@ use PhpstanContracts\Solver\ScriptRenderer;
 use PhpstanContracts\Translate\DomainBuilder;
 use PhpstanContracts\Translate\Encoding;
 use PhpstanContracts\Translate\ListConcat;
+use PhpstanContracts\Translate\StringFact;
 use PhpstanContracts\Translate\VarSpec;
 use PhpstanContracts\Tests\Support\RequiresZ3;
 use PhpstanContracts\Tests\Support\Z3Evaluator;
@@ -245,6 +246,132 @@ final class SemanticsTest extends TestCase
         $actual = array_map(static fn (string|array $value): string => Z3Evaluator::integer($value), $this->z3->evaluate($terms));
 
         $this->assertSameResults($terms, $expected, $actual);
+    }
+
+    public function testIntLikeStringsAreTheDecimalFormOfAnIntLikePhp(): void
+    {
+        $strings = [...self::stringCorpus(), '9223372036854775807', '9223372036854775808', '-9223372036854775808', '-9223372036854775809', '-0', '01', '+1', ' 1', '1 ', '0', '', '-', '00', "1\0", '99999999999999999999'];
+
+        $terms = [];
+        $expected = [];
+        foreach ($strings as $string) {
+            $terms[] = Smt::isIntLike(Smt::stringLiteral($string))->smt;
+            $expected[] = (string) (int) $string === $string ? 'true' : 'false';
+        }
+
+        $this->assertSameResults($terms, $expected, array_map(Z3Evaluator::integer(...), $this->z3->evaluate($terms)));
+    }
+
+    public function testIntLikeStringsAroundTheInt64BoundariesAreTheArrayKeyConversionOfPhp(): void
+    {
+        // Every string that differs from a boundary by one digit, for both signs, and the lengths around it.
+        $strings = [];
+        foreach (['9223372036854775807', '9223372036854775808'] as $boundary) {
+            for ($position = 0; $position < strlen($boundary); ++$position) {
+                for ($digit = 0; $digit <= 9; ++$digit) {
+                    $variant = substr($boundary, 0, $position) . $digit . substr($boundary, $position + 1);
+                    $strings[] = $variant;
+                    $strings[] = '-' . $variant;
+                }
+            }
+            $strings[] = substr($boundary, 1);
+            $strings[] = '-' . substr($boundary, 1);
+            $strings[] = $boundary . '0';
+            $strings[] = '-' . $boundary . '0';
+            $strings[] = '0' . $boundary;
+            $strings[] = '-0' . $boundary;
+        }
+
+        $terms = [];
+        $expected = [];
+        foreach (array_values(array_unique($strings)) as $string) {
+            $terms[] = Smt::isIntLike(Smt::stringLiteral($string))->smt;
+            $expected[] = self::isAnIntKey([$string => 1]) ? 'true' : 'false';
+        }
+
+        $this->assertSameResults($terms, $expected, array_map(Z3Evaluator::integer(...), $this->z3->evaluate($terms)));
+    }
+
+    /**
+     * @param array<array-key, int> $array
+     */
+    private static function isAnIntKey(array $array): bool
+    {
+        return is_int(array_key_first($array));
+    }
+
+    public function testNumericStringsAreWhatIsNumericAcceptsLikePhp(): void
+    {
+        $strings = [...self::stringCorpus(), '0x1A', '0b101', '1_000', "1\xA0", "\xA01", '1e', '1e+', '.e1', '5.', '.5', '1e5', ' 1e5 ', '-.5e-3', 'INF', 'NAN', '1e999', str_repeat('9', 400), "12\0", ' ', '', '+', '-', '.', '+.5', '--1', '1..2', "\t1\n", "1\v", "\f1", "\xD9\xA0", "\xEF\xBC\x91", "1\xD9\xA0"];
+
+        $terms = [];
+        $expected = [];
+        foreach ($strings as $string) {
+            $terms[] = Smt::isNumericString(Smt::stringLiteral($string))->smt;
+            $expected[] = is_numeric($string) ? 'true' : 'false';
+        }
+
+        $this->assertSameResults($terms, $expected, array_map(Z3Evaluator::integer(...), $this->z3->evaluate($terms)));
+    }
+
+    public function testAccessoryStringFactsMatchPhpStansDefinitions(): void
+    {
+        $strings = [...self::stringCorpus(), 'abc', 'ABC', 'Abc', 'a1-', 'A1-', "caf\xC3\xA9", "CAF\xC3\x89", "\xE9", "\xC9", '[', '`', '@', '{', '0', '00', ' ', "\0"];
+        for ($byte = 0; $byte < 256; ++$byte) {
+            $strings[] = chr($byte);
+        }
+
+        $terms = [];
+        $expected = [];
+        foreach ($strings as $string) {
+            $term = Smt::stringLiteral($string);
+            $terms[] = StringFact::Lowercase->holds($term)->smt;
+            $expected[] = strtolower($string) === $string ? 'true' : 'false';
+            $terms[] = StringFact::Uppercase->holds($term)->smt;
+            $expected[] = strtoupper($string) === $string ? 'true' : 'false';
+            $terms[] = StringFact::NonFalsy->holds($term)->smt;
+            $expected[] = !in_array($string, ['', '0'], true) ? 'true' : 'false';
+            $terms[] = StringFact::DecimalInt->holds($term)->smt;
+            $expected[] = (string) (int) $string === $string ? 'true' : 'false';
+            $terms[] = StringFact::NonDecimalInt->holds($term)->smt;
+            $expected[] = (string) (int) $string !== $string ? 'true' : 'false';
+            $terms[] = StringFact::Numeric->holds($term)->smt;
+            $expected[] = is_numeric($string) ? 'true' : 'false';
+        }
+
+        $this->assertSameResults($terms, $expected, array_map(Z3Evaluator::integer(...), $this->z3->evaluate($terms)));
+    }
+
+    /**
+     * Every string of up to three bytes over an alphabet of the bytes that matter to numbers and case,
+     * and 3000 random strings of up to 12 bytes over it.
+     *
+     * @return list<string>
+     */
+    private static function stringCorpus(): array
+    {
+        $alphabet = ['0', '1', '9', '.', 'e', 'E', '+', '-', ' ', "\t", "\n", "\r", "\x0B", "\x0C", 'x', "\0", "\xA0", 'a', 'Z'];
+        $corpus = [''];
+        foreach ($alphabet as $a) {
+            $corpus[] = $a;
+            foreach ($alphabet as $b) {
+                $corpus[] = $a . $b;
+                foreach ($alphabet as $c) {
+                    $corpus[] = $a . $b . $c;
+                }
+            }
+        }
+
+        mt_srand(7);
+        for ($n = 0; $n < 3000; ++$n) {
+            $string = '';
+            for ($length = mt_rand(4, 12); $length > 0; --$length) {
+                $string .= $alphabet[mt_rand(0, count($alphabet) - 1)];
+            }
+            $corpus[] = $string;
+        }
+
+        return $corpus;
     }
 
     /**

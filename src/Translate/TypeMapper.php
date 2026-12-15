@@ -12,6 +12,7 @@ use PhpstanContracts\Smt\Sort;
 use PHPStan\Reflection\ClassReflection;
 use PHPStan\Type\Constant\ConstantFloatType;
 use PHPStan\Type\Constant\ConstantIntegerType;
+use PHPStan\Type\StringType;
 use PHPStan\Type\IntegerRangeType;
 use PHPStan\Type\Type;
 use PHPStan\Type\TypeCombinator;
@@ -63,12 +64,25 @@ final class TypeMapper
         }
 
         // typeOnly() would print an array shape as array<string, int>, without its keys.
-        $description = $type->describe(TypeCombinator::removeNull($type)->isArray()->yes() ? VerbosityLevel::value() : VerbosityLevel::typeOnly());
+        $bare = TypeCombinator::removeNull($type);
+        $description = $type->describe(match (true) {
+            $bare->isArray()->yes() => VerbosityLevel::value(),
+            self::describesValue($bare) => VerbosityLevel::precise(),
+            default => VerbosityLevel::typeOnly(),
+        });
 
         if (TypeCombinator::containsNull($type) && !$type->isNull()->yes()) {
             $inner = $this->map(TypeCombinator::removeNull($type), $line, $input);
 
             return new VarSpec(Sort::nullable($inner->sort), inner: $inner, description: $description);
+        }
+
+        if ($type instanceof ConstantFloatType) {
+            throw $this->floatLiteral($description, $line);
+        }
+
+        if ($type instanceof UnionType && self::isUnionOfScalars($type)) {
+            return $this->mapUnion($type, $description, $line, $input);
         }
 
         if ($type instanceof IntegerRangeType) {
@@ -84,27 +98,147 @@ final class TypeMapper
         }
 
         if ($type->isBoolean()->yes()) {
-            return new VarSpec(Sort::bool(), description: $description);
+            return new VarSpec(Sort::bool(), description: $description, constant: $type->isTrue()->yes() ? true : ($type->isFalse()->yes() ? false : null));
         }
 
-        if ($type->isFloat()->yes() || $type instanceof ConstantFloatType) {
+        if ($type->isFloat()->yes()) {
             return new VarSpec(Sort::float(), description: $description);
         }
 
         if ($type->isString()->yes()) {
-            return new VarSpec(Sort::string(), nonEmpty: $type->isNonEmptyString()->yes(), description: $description);
+            return $this->mapString($type, $description);
         }
 
         if ($type->isArray()->yes()) {
             return $this->mapArray($type, $description, $line, $input);
         }
 
-        $classNames = $type->getObjectClassNames();
+        $enumCase = $type->getEnumCaseObject();
+        if ($enumCase !== null) {
+            $enum = $this->mapClass($enumCase->getClassName(), $line);
+
+            return new VarSpec($enum->sort, description: $description, constant: $enumCase->getEnumCaseName());
+        }
+
+        // A union reaching this point mixes classes with other types: its object class names
+        // alone would silently drop the other members.
+        $classNames = $type instanceof UnionType ? [] : $type->getObjectClassNames();
         if (count($classNames) === 1) {
             return $this->mapClass($classNames[0], $line);
         }
 
         throw $this->unsupported($description, $line);
+    }
+
+    /** @var list<string> the string types whose every property is one of the {@see StringFact}s, or non-empty */
+    private const VALUE_STRING_TYPES = ['string', 'non-empty-string', 'non-falsy-string', 'truthy-string', 'lowercase-string', 'uppercase-string', 'numeric-string', 'decimal-int-string', 'non-decimal-int-string'];
+
+    private static function describesValue(Type $type): bool
+    {
+        return $type instanceof UnionType
+            || $type->isConstantScalarValue()->yes()
+            || $type->getEnumCaseObject() !== null
+            || ($type->isString()->yes() && $type::class !== StringType::class);
+    }
+
+    private static function isUnionOfScalars(UnionType $type): bool
+    {
+        foreach ($type->getTypes() as $member) {
+            if (!($member->isInteger()->yes() || $member->isString()->yes() || $member->isBoolean()->yes() || $member->isFloat()->yes() || $member->getEnumCaseObject() !== null)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function floatLiteral(string $description, int $line): VerificationRejected
+    {
+        return new VerificationRejected(
+            sprintf("Type %s is not supported in verified methods: a float literal type is not modelled, and PHPStan does not tell 0.0 from -0.0. Declare float and state the value with a contract, such as #[Ensures('\$result === 1.5')], or a range, such as #[Ensures('\$result >= 0.0 && \$result <= 1.0')].", $description),
+            $line,
+        );
+    }
+
+    /**
+     * A union whose members all map to one sort ('EUR'|'USD', int<0, 10>|int<20, 30>, Status::Paid|Status::Shipped)
+     * is that sort with one alternative per member. A union of several sorts is not modelled yet.
+     */
+    private function mapUnion(UnionType $type, string $description, int $line, bool $input): VarSpec
+    {
+        foreach ($type->getTypes() as $member) {
+            if ($member instanceof ConstantFloatType) {
+                throw $this->floatLiteral($description, $line);
+            }
+        }
+
+        $alternatives = [];
+        foreach ($type->getTypes() as $member) {
+            $alternatives[] = $this->map($member, $line, $input);
+        }
+        $sort = $alternatives[0]->sort;
+        foreach ($alternatives as $alternative) {
+            if ($alternative->sort->smt !== $sort->smt) {
+                throw $this->unsupported($description, $line);
+            }
+        }
+
+        $refusals = array_values(array_filter(array_map(static fn (VarSpec $alternative): ?string => $alternative->goalRefusal, $alternatives)));
+
+        return new VarSpec($sort, description: $description, alternatives: $alternatives, goalRefusal: $refusals[0] ?? null);
+    }
+
+    /**
+     * A string with the facts its accessory types state. Types that say where the string comes from,
+     * or that are not made of such facts, are an assumption on an input and cannot be a goal.
+     */
+    private function mapString(Type $type, string $description): VarSpec
+    {
+        $constants = $type->getConstantStrings();
+        if (count($constants) === 1) {
+            return new VarSpec(Sort::string(), description: $description, constant: $constants[0]->getValue());
+        }
+
+        $facts = [];
+        if ($type->isNonFalsyString()->yes()) {
+            $facts[] = StringFact::NonFalsy;
+        }
+        if ($type->isLowercaseString()->yes()) {
+            $facts[] = StringFact::Lowercase;
+        }
+        if ($type->isUppercaseString()->yes()) {
+            $facts[] = StringFact::Uppercase;
+        }
+        if ($type->isNumericString()->yes()) {
+            $facts[] = StringFact::Numeric;
+        }
+        if ($type->isDecimalIntegerString()->yes()) {
+            $facts[] = StringFact::DecimalInt;
+        } elseif ($type->isDecimalIntegerString()->no()) {
+            $facts[] = StringFact::NonDecimalInt;
+        }
+
+        $known = true;
+        if ($type::class !== StringType::class) {
+            foreach (explode('&', $type->describe(VerbosityLevel::precise())) as $part) {
+                if (!in_array(trim($part), self::VALUE_STRING_TYPES, true)) {
+                    $known = false;
+                }
+            }
+        }
+
+        $refusal = $known ? null : sprintf(
+            'Type %s is not supported as a return type or a property: it states where the string comes from, or what it is used for, not what it holds, which the prover cannot check. Declare string, or a value property such as non-empty-string.',
+            $description,
+        );
+
+        return new VarSpec(
+            Sort::string(),
+            nonEmpty: $type->isNonEmptyString()->yes(),
+            description: $description,
+            facts: $facts,
+            goalRefusal: $refusal,
+        );
     }
 
     private function unsupported(string $description, int $line): VerificationRejected

@@ -150,6 +150,12 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
             return;
         }
 
+        if ($diagnostic->identifier === 'contracts.returnType') {
+            $this->replayReturnType($method, $diagnostic, $label);
+
+            return;
+        }
+
         if ($diagnostic->identifier === 'contracts.requiresViolated') {
             $this->replayPrecondition($method, $diagnostic, $label);
 
@@ -209,25 +215,94 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
     }
 
     /**
-     * PHP returns the value the message shows, and it is outside the range the docblock declares.
-     * Only `int<min, max>` and `list<int<min, max>>` are read here, which is what the fixtures declare.
+     * The method must return the value the message shows, and that value must be outside the declared type.
      */
     private function replayReturnType(ReflectionMethod $method, Diagnostic $diagnostic, string $label): void
     {
-        $pattern = '/declared return type `(list<)?int<(-?\d+), (-?\d+)>>?`\. Counterexample: (.*) => \$result = (.*) \(return at line \d+\)\.$/s';
+        $pattern = '/^The returned value can violate the declared return type `(.*)`\\. Counterexample: (.*) => \\$result = (.*) \\(return at line \\d+\\)\\.$/s';
         if (preg_match($pattern, $diagnostic->message, $matches) !== 1) {
             self::fail('The message has an unexpected shape: ' . $label);
         }
-        [, $isList, $min, $max, $inputs, $shownResult] = $matches;
+        [, $type, $inputs, $shownResult] = $matches;
+
         [$object, $arguments] = $this->arguments($method, $inputs, $label);
         $actual = $method->invoke($object, ...$arguments);
-        $position = 0;
-        self::assertTrue($this->same($this->parseValue($shownResult, $position, $label), $actual), sprintf("PHP returns %s, the message says %s.\n%s", var_export($actual, true), $shownResult, $label));
-        $values = $isList === 'list<' ? $actual : [$actual];
-        self::assertIsArray($values, $label);
-        $outside = array_filter($values, static fn (mixed $value): bool => !is_int($value) || $value < (int) $min || $value > (int) $max);
-        self::assertNotSame([], $outside, 'PHP returns a value inside the declared type. ' . $label);
+
+        self::assertTrue(
+            $this->same($this->decode($shownResult, $this->typeName($method->getReturnType()), $label), $actual),
+            sprintf("PHP returns %s, the message says %s.\n%s", var_export($actual, true), $shownResult, $label),
+        );
+        self::assertFalse($this->isOfType($actual, $type, $label), sprintf('The value %s is of the declared type %s in PHP. %s', var_export($actual, true), $type, $label));
     }
+
+    /**
+     * The declared types of the fixture, in PHP: unions of constants, int ranges and enum cases,
+     * and the accessory string types, with the predicates that SemanticsTest compares with the prover.
+     */
+    private function isOfType(mixed $value, string $type, string $label): bool
+    {
+        foreach (explode('|', $type) as $member) {
+            $holds = true;
+            foreach (explode('&', $member) as $part) {
+                $holds = $holds && $this->isOfSimpleType($value, trim($part), $label);
+            }
+            if ($holds) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isOfSimpleType(mixed $value, string $type, string $label): bool
+    {
+        if (preg_match('/^list<(.*)>$/s', $type, $list) === 1) {
+            if (!is_array($value) || !array_is_list($value)) {
+                return false;
+            }
+            foreach ($value as $item) {
+                if (!$this->isOfType($item, $list[1], $label)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if (preg_match('/^int<(-?\\d+), (-?\\d+)>$/', $type, $range) === 1) {
+            return is_int($value) && $value >= (int) $range[1] && $value <= (int) $range[2];
+        }
+
+        return match (true) {
+            $type === 'null' => $value === null,
+            $type === 'true' => $value === true,
+            $type === 'false' => $value === false,
+            $type === 'string' => is_string($value),
+            $type === 'non-empty-string' => is_string($value) && $value !== '',
+            $type === 'non-falsy-string' => is_string($value) && $value !== '' && $value !== '0',
+            $type === 'lowercase-string' => is_string($value) && strtolower($value) === $value,
+            $type === 'uppercase-string' => is_string($value) && strtoupper($value) === $value,
+            $type === 'numeric-string' => is_string($value) && is_numeric($value),
+            $type === 'decimal-int-string' => is_string($value) && (string) (int) $value === $value,
+            $type === 'non-decimal-int-string' => is_string($value) && (string) (int) $value !== $value,
+            $type === 'int' => is_int($value),
+            preg_match('/^-?\\d+$/', $type) === 1 => $value === (int) $type,
+            str_starts_with($type, "'") => $value === $this->decodeString($type),
+            str_contains($type, '::') => $this->isEnumCase($value, $type, $label),
+            default => self::fail('The declared type ' . $type . ' is not known to the replay. ' . $label),
+        };
+    }
+
+    private function isEnumCase(mixed $value, string $type, string $label): bool
+    {
+        $enum = explode('::', $type, 2)[0];
+        if (!enum_exists($enum)) {
+            self::fail('Unknown enum in ' . $type . '. ' . $label);
+        }
+
+        return $value === $this->decodeEnum($enum, $type);
+    }
+
     private function replayPrecondition(ReflectionMethod $method, Diagnostic $diagnostic, string $label): void
     {
         if (preg_match('/#\[Requires\(\'(.*?)\'\)\]/s', $diagnostic->message, $matches) !== 1) {

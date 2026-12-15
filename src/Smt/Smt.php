@@ -318,6 +318,34 @@ final class Smt
         );
     }
 
+    /**
+     * `(string) (int) $s === $s`: the decimal form of an int. It is also the test PHP applies to turn a string array key into an int.
+     */
+    public static function isIntLike(Term $term): Term
+    {
+        return new Term(sprintf('(php_int_like %s)', $term->smt), Sort::bool());
+    }
+
+    /**
+     * `is_numeric($s)` for a string.
+     */
+    public static function isNumericString(Term $term): Term
+    {
+        return new Term(sprintf('(php_numeric %s)', $term->smt), Sort::bool());
+    }
+
+    /**
+     * No byte of the string is in `$from`..`$to`, which is what `strtolower($s) === $s` (`$from` = "A", `$to` = "Z")
+     * and `strtoupper($s) === $s` say, as both functions only change ASCII letters since PHP 8.2.
+     */
+    public static function hasNoByteBetween(Term $term, string $from, string $to): Term
+    {
+        return new Term(
+            sprintf('(not (str.in_re %s (re.++ (re.* re.allchar) (re.range "%s" "%s") (re.* re.allchar))))', $term->smt, $from, $to),
+            Sort::bool(),
+        );
+    }
+
     public static function concat(Term $left, Term $right): Term
     {
         return new Term(sprintf('(str.++ %s %s)', $left->smt, $right->smt), Sort::string());

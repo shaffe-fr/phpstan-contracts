@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhpstanContracts\Translate;
 
+use PhpstanContracts\Exception\VerificationRejected;
 use PhpstanContracts\Smt\Smt;
 use PhpstanContracts\Smt\Sort;
 use PhpstanContracts\Smt\SortKind;
@@ -27,6 +28,21 @@ final class DomainBuilder
      */
     public function constraint(VarSpec $spec, Term $term, bool $isInput, int $depth = 0): Term
     {
+        if (!$isInput && $spec->goalRefusal !== null) {
+            throw new VerificationRejected($spec->goalRefusal, 0);
+        }
+
+        if ($spec->alternatives !== []) {
+            return Smt::any(...array_map(
+                fn (VarSpec $alternative): Term => $this->constraint($alternative, $term, $isInput, $depth),
+                $spec->alternatives,
+            ));
+        }
+
+        if ($spec->constant !== null) {
+            return $this->constantConstraint($spec, $term);
+        }
+
         return match ($spec->sort->kind) {
             SortKind::Int => $isInput || $spec->min !== null || $spec->max !== null
                 ? Smt::inRange($term, $spec->min ?? PHP_INT_MIN, $spec->max ?? PHP_INT_MAX)
@@ -34,6 +50,7 @@ final class DomainBuilder
             SortKind::String => Smt::all(
                 $isInput ? Smt::isByteString($term) : Smt::bool(true),
                 $spec->nonEmpty ? Smt::compare('>', Smt::length($term), Smt::int(0)) : Smt::bool(true),
+                ...array_map(static fn (StringFact $fact): Term => $fact->holds($term), $spec->facts),
             ),
             SortKind::Nullable => $spec->inner === null
                 ? Smt::bool(true)
@@ -53,6 +70,20 @@ final class DomainBuilder
             )),
             SortKind::List => $this->listConstraint($spec, $term, $isInput, $depth),
             default => Smt::bool(true),
+        };
+    }
+
+    private function constantConstraint(VarSpec $spec, Term $term): Term
+    {
+        $case = $spec->constant;
+        if ($case === null) {
+            return Smt::bool(true);
+        }
+
+        return match (true) {
+            is_bool($case) => Smt::eq($term, Smt::bool($case)),
+            $spec->sort->isString() => Smt::eq($term, Smt::stringLiteral($case)),
+            default => Smt::eq($term, Smt::symbol(($spec->sort->enum ?? throw new \LogicException('An enum case needs an enum sort.'))->constructorOf($case), $spec->sort)),
         };
     }
 

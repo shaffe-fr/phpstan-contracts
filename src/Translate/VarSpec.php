@@ -15,6 +15,10 @@ final readonly class VarSpec
     /**
      * @param array<string, VarSpec> $fields record fields by name, or the fields of an array shape by key in canonical order
      * @param VarSpec|null $element the element of a list
+     * @param list<VarSpec> $alternatives the members of a union of one sort, such as 'kg'|'g' or int<0, 10>|int<20, 30>: the value is in one of them
+     * @param list<StringFact> $facts what the accessory types of a string state about its bytes
+     * @param string|bool|null $constant the only value of a string, bool or enum type: a string constant, a bool constant or the name of an enum case
+     * @param string|null $goalRefusal why the type cannot be a goal (a return type or a property): it holds, as an input, a weaker assumption
      */
     public function __construct(
         public Sort $sort,
@@ -25,6 +29,10 @@ final readonly class VarSpec
         public bool $nonEmpty = false,
         public string $description = '',
         public ?VarSpec $element = null,
+        public array $alternatives = [],
+        public array $facts = [],
+        public string|bool|null $constant = null,
+        public ?string $goalRefusal = null,
     ) {
     }
 }

@@ -567,6 +567,65 @@ final class ReplayFixture
         return array_sum($amounts);
     }
 
+    /** @return 'EUR'|'USD' */
+    #[Pure]
+    public static function codeOutsideTheTwoCurrencies(string $code): string
+    {
+        return $code;
+    }
+
+    /**
+     * @param int<0, 30> $x
+     * @return int<0, 10>|int<20, 30>
+     */
+    #[Pure]
+    public static function valueBetweenTheRanges(int $x): int
+    {
+        return $x;
+    }
+
+    /** @return lowercase-string */
+    #[Pure]
+    public static function anyStringAsLowercase(string $s): string
+    {
+        return $s;
+    }
+
+    /** @return numeric-string */
+    #[Pure]
+    public static function anyStringAsNumeric(string $s): string
+    {
+        return $s;
+    }
+
+    /** @return Suit::Hearts|Suit::Spades */
+    #[Pure]
+    public static function aCaseOutsideTheTwo(Suit $suit): Suit
+    {
+        return $suit;
+    }
+
+    /** @param 'kg'|'g'|'lbs' $unit */
+    #[Ensures('$result === 1 || $result === 2')]
+    public static function unitsTooWide(string $unit): int
+    {
+        return strlen($unit);
+    }
+
+    /** @param numeric-string $s */
+    #[Ensures('$result !== "1"')]
+    public static function numericStringCanBeOne(string $s): string
+    {
+        return $s;
+    }
+
+    /** @param lowercase-string $s */
+    #[Ensures('strlen($result) < 2')]
+    public static function lowercaseStringCanBeLong(string $s): string
+    {
+        return $s;
+    }
+
     private static function twice(int $x): int
     {
         return $x * 2;

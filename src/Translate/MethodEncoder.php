@@ -192,7 +192,11 @@ final class MethodEncoder
             ));
         }
 
-        $returnTypeGoal = $this->domains->constraint($resultSpec, $result, false);
+        try {
+            $returnTypeGoal = $this->domains->constraint($resultSpec, $result, false);
+        } catch (VerificationRejected $refused) {
+            throw new VerificationRejected($refused->getMessage(), $returnLine, $refused->identifier);
+        }
         $returnCondition = $encoding->anyReturn();
         if (!$returnTypeGoal->isTrue() && !$returnCondition->isFalse()) {
             $encoding->returnTypeCheck = new Obligation(
