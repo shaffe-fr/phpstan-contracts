@@ -29,7 +29,11 @@ use PHPStan\Reflection\ClassReflection;
 use PHPStan\Reflection\ConstantReflection;
 use PHPStan\Reflection\InitializerExprContext;
 use PHPStan\Reflection\InitializerExprTypeResolver;
+use PHPStan\Type\MixedType;
+use PHPStan\Type\NeverType;
 use PHPStan\Type\Type;
+use PHPStan\Type\TypeTraverser;
+use PHPStan\Type\VerbosityLevel;
 
 /**
  * Why a class constant or an enum case cannot be read as the value PHPStan folds it to.
@@ -87,11 +91,128 @@ final class ConstantGuard
         return $this->constant($constant, $seen, true);
     }
 
-    public function caseRefusal(ClassReflection $enum, string $case): ?string
+    public function caseRefusal(ClassReflection $enum, string $case, bool $wholeEnum = true): ?string
     {
         $seen = [];
 
-        return $this->enumCase($enum, $case, $seen, true);
+        return $this->enumCase($enum, $case, $seen, true) ?? ($wholeEnum ? $this->enumRefusal($enum) : null);
+    }
+
+    /**
+     * The first class constant fetched from a backed enum, and from()/tryFrom(), make PHP evaluate every
+     * case and every constant of the enum (its own, and those of its interfaces and traits). One that reads
+     * a misfolded table or a deprecated constant fails or reports there, whichever one the method reads.
+     */
+    public function enumRefusal(ClassReflection $enum): ?string
+    {
+        $native = $enum->getNativeReflection();
+        if (!$enum->isBackedEnum() || !$native instanceof ReflectionEnum) {
+            return null;
+        }
+        $backing = $enum->getBackedEnumType();
+        $values = [];
+        foreach ($native->getReflectionConstants() as $member) {
+            if ($member->isEnumCase()) {
+                $case = $native->getCase($member->getName());
+                if (!$case instanceof ReflectionEnumBackedCase) {
+                    continue;
+                }
+                $refusal = $this->initializerRefusal($case->getValueExpression(), $enum)
+                    ?? $this->backingTableRefusal($case->getValueExpression(), $enum)
+                    ?? $this->unfoldedRefusal($case->getValueExpression(), $enum)
+                    ?? $this->backingValueRefusal($case->getValueExpression(), $enum, $backing, $member->getName(), $values);
+                $what = 'case ' . $member->getName();
+            } else {
+                if (!$enum->hasConstant($member->getName())) {
+                    continue;
+                }
+                $constant = $enum->getConstant($member->getName());
+                $owner = $constant->getDeclaringClass();
+                $refusal = $this->initializerRefusal($constant->getValueExpr(), $owner)
+                    ?? $this->backingTableRefusal($constant->getValueExpr(), $owner)
+                    ?? $this->unfoldedRefusal($constant->getValueExpr(), $owner)
+                    ?? $this->typedRefusal($constant);
+                $what = 'constant ' . $member->getName();
+            }
+            if ($refusal !== null) {
+                return sprintf('Enum %s evaluates all its cases and constants when one is read, and its %s is refused: %s', $enum->getDisplayName(), $what, $refusal);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * An initializer PHPStan folds to mixed or never, or to an array holding one, fails in PHP (missing key,
+     * modulo by zero, ...): a direct read of it is refused, and so is the evaluation of a sibling member.
+     */
+    private function unfoldedRefusal(Expr $initializer, ClassReflection $context): ?string
+    {
+        $type = $this->initializers->getType($initializer, InitializerExprContext::fromClassReflection($context));
+        $failing = false;
+        TypeTraverser::map($type, static function (Type $inner, callable $traverse) use (&$failing): Type {
+            if ($inner instanceof MixedType || $inner instanceof NeverType) {
+                $failing = true;
+
+                return $inner;
+            }
+
+            return $traverse($inner);
+        });
+        if ($failing) {
+            return sprintf('PHPStan cannot compute its initializer (it folds to %s), and PHP fails or runs the error handler when it evaluates it. Fix the initializer, or move the constant out of the enum.', $type->describe(VerbosityLevel::typeOnly()));
+        }
+
+        return null;
+    }
+
+    /**
+     * A constant with a native type throws a TypeError when its value does not fit that type, where PHPStan folds the
+     * initializer without checking it. An int is accepted by float, as in PHP.
+     */
+    private function typedRefusal(ClassConstantReflection $constant): ?string
+    {
+        $native = $constant->getNativeType();
+        if (!$constant->hasNativeType() || $native === null) {
+            return null;
+        }
+        $owner = $constant->getDeclaringClass();
+        $folded = $this->initializers->getType($constant->getValueExpr(), InitializerExprContext::fromClassReflection($owner));
+        if ($native->accepts($folded, true)->yes()) {
+            return null;
+        }
+
+        return sprintf(
+            'Constant %s::%s is declared %s but its initializer folds to %s, so PHP throws a TypeError when it evaluates it. Fix the declared type or the value.',
+            $owner->getDisplayName(),
+            $constant->getName(),
+            $native->describe(VerbosityLevel::typeOnly()),
+            $folded->describe(VerbosityLevel::value()),
+        );
+    }
+
+    /**
+     * PHP throws a TypeError when a case value is not of the backing type, and an Error when two cases share a value.
+     *
+     * @param array<string, string> $values folded value => the case that has it
+     */
+    private function backingValueRefusal(Expr $initializer, ClassReflection $context, ?Type $backing, string $case, array &$values): ?string
+    {
+        $type = $this->initializers->getType($initializer, InitializerExprContext::fromClassReflection($context));
+        if ($backing !== null && !$backing->isSuperTypeOf($type)->yes()) {
+            return sprintf('its value is %s, but the enum is backed by %s, so PHP throws a TypeError when it evaluates the enum. Fix the value or the backing type.', $type->describe(VerbosityLevel::value()), $backing->describe(VerbosityLevel::typeOnly()));
+        }
+        $scalars = $type->getConstantScalarValues();
+        if (count($scalars) !== 1) {
+            return null;
+        }
+        $key = get_debug_type($scalars[0]) . ':' . var_export($scalars[0], true);
+        if (isset($values[$key])) {
+            return sprintf('it has the same value as case %s, so PHP throws an Error when it evaluates the enum. Give each case its own value.', $values[$key]);
+        }
+        $values[$key] = $case;
+
+        return null;
     }
 
     /**
@@ -170,7 +291,12 @@ final class ConstantGuard
             return $this->deprecated('Constant ' . $label);
         }
 
-        return $this->walk($constant->getValueExpr(), InitializerExprContext::fromClassReflection($owner), $owner, 'An initializer in ' . $owner->getDisplayName(), $seen, $deprecations);
+        // The walk runs even when the type check refuses: that check folds the initializer through PHPStan,
+        // so the constants it reads decide the refusal and are recorded by the visits of the walk.
+        $typed = $this->typedRefusal($constant);
+        $walked = $this->walk($constant->getValueExpr(), InitializerExprContext::fromClassReflection($owner), $owner, 'An initializer in ' . $owner->getDisplayName(), $seen, $deprecations);
+
+        return $typed ?? $walked;
     }
 
     /**
@@ -258,7 +384,7 @@ final class ConstantGuard
             return null;
         }
         return $unkeyed
-            ? sprintf('%s mixes items with a key and items without one: PHP 8.3 numbers an automatic key after a negative key differently from PHPStan. Write every key, or none.', $where)
+            ? sprintf('%s mixes items with a key and items without one: PHP 8.3 numbers an automatic key after an explicit one differently from PHPStan when that key is negative or near PHP_INT_MAX. Write every key, or none.', $where)
             : sprintf('%s mixes items with a key and a spread of int keys, which numbers them like items without a key, and PHPStan does not number them as PHP does after a negative key or a key near PHP_INT_MAX. Write every key instead of the spread.', $where);
     }
 

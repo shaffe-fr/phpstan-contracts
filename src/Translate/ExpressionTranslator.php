@@ -2188,7 +2188,7 @@ final class ExpressionTranslator
         if ($expr->class instanceof Name && $expr->name instanceof Identifier && $expr->name->toLowerString() !== 'class') {
             $enum = $this->enums->find($this->classes->resolveStatically($expr->class, $this->lineOf($expr)));
             if ($enum !== null && array_key_exists($expr->name->toString(), $enum->cases)) {
-                $refusal = $this->enums->guard()->caseRefusal($this->lookups->getClass($enum->className), $expr->name->toString());
+                $refusal = $this->enums->guard()->caseRefusal($this->lookups->getClass($enum->className), $expr->name->toString(), $expr->getAttribute('contractsTableCase') !== true);
                 if ($refusal !== null) {
                     throw $this->reject($expr, $refusal);
                 }
@@ -2260,6 +2260,10 @@ final class ExpressionTranslator
             };
         }
         $node->setAttributes($at->getAttributes());
+        if ($node instanceof ClassConstFetch) {
+            // A constant initializer evaluates that case only: its siblings are not loaded (see ConstantGuard::tableEnumCase()).
+            $node->setAttribute('contractsTableCase', true);
+        }
 
         return $node;
     }
@@ -2342,7 +2346,7 @@ final class ExpressionTranslator
         }
         $refusal = $enum !== null && $class->hasEnumCase($name)
             ? $this->enums->guard()->caseRefusal($class, $name)
-            : $this->enums->guard()->constantRefusal($constant);
+            : $this->enums->guard()->constantRefusal($constant) ?? $this->enums->guard()->enumRefusal($class);
         if ($refusal !== null) {
             throw $this->reject($expr, $refusal);
         }
@@ -2451,6 +2455,11 @@ final class ExpressionTranslator
         $argument = $expr->args[0] ?? null;
         if (count($expr->args) !== 1 || !$argument instanceof Arg || $argument->unpack || $argument->name !== null) {
             throw $this->reject($expr, sprintf('%s() expects exactly one positional argument.', $expr->name->toString()));
+        }
+
+        $loading = $this->enums->guard()->enumRefusal($this->lookups->getClass($enum->className));
+        if ($loading !== null) {
+            throw $this->reject($expr, $loading);
         }
 
         $value = $this->translate($argument->value, $env, $pc);

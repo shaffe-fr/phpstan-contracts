@@ -27,7 +27,13 @@ final class ConstantTablesFolding
     public const string OS = PHP_OS;
     public const string OF_ENUM = ConstantTablesFoldingEnum::A->value;
     public const array MAX_THEN_SPREAD = [PHP_INT_MAX => 'a', ...['b']];
+    public const array INTS = [-5 => 1, 2];
+    #[\Deprecated]
+    public const string OLD = 'old';
     public const array ALL_KEYED = [-5 => 'a', 0 => 'b'];
+    public const array OF_CASE = ['b' => ConstantTablesFoldingEnumB::B];
+    public const array MAP = ['x' => 'y'];
+    public const int ZERO = 0;
 
     #[Ensures('$result === "b"')]
     public static function negativeThenAutomatic(): string
@@ -132,9 +138,162 @@ final class ConstantTablesFolding
     {
         return self::MAX_THEN_SPREAD[PHP_INT_MAX];
     }
+    #[Ensures('$result === "k"')]
+    public static function plainConstantOfEnum(): string
+    {
+        return ConstantTablesFoldingReadConst::K;
+    }
+    #[Ensures('$result === ConstantTablesFoldingConstSibling::A')]
+    public static function caseWithMisfoldedConstant(): ConstantTablesFoldingConstSibling
+    {
+        return ConstantTablesFoldingConstSibling::A;
+    }
+    #[Ensures('$result === ConstantTablesFoldingConstSibling::A')]
+    public static function fromWithMisfoldedConstant(): ConstantTablesFoldingConstSibling
+    {
+        return ConstantTablesFoldingConstSibling::from('a');
+    }
+    #[Ensures('$result === ConstantTablesFoldingConstSibling::A')]
+    public static function tryFromWithMisfoldedConstant(): ?ConstantTablesFoldingConstSibling
+    {
+        return ConstantTablesFoldingConstSibling::tryFrom('a');
+    }
+    #[Ensures('$result === ConstantTablesFoldingDeprecatedConst::A')]
+    public static function deprecatedConstantOfEnum(): ConstantTablesFoldingDeprecatedConst
+    {
+        return ConstantTablesFoldingDeprecatedConst::A;
+    }
+    #[Ensures('$result === ConstantTablesFoldingInterfaceSibling::A')]
+    public static function deprecatedConstantOfInterface(): ConstantTablesFoldingInterfaceSibling
+    {
+        return ConstantTablesFoldingInterfaceSibling::A;
+    }
+    #[Ensures('$result instanceof ConstantTablesFoldingEnumB')]
+    public static function enumCaseInTable(): ConstantTablesFoldingEnumB
+    {
+        return self::OF_CASE['b'];
+    }
+    #[Ensures('$result === ConstantTablesFoldingEnum::B')]
+    public static function siblingCase(): ConstantTablesFoldingEnum
+    {
+        return ConstantTablesFoldingEnum::B;
+    }
+    #[Ensures('$result === ConstantTablesFoldingInts::B')]
+    public static function siblingIntCase(): ConstantTablesFoldingInts
+    {
+        return ConstantTablesFoldingInts::B;
+    }
+    #[Ensures('$result === ConstantTablesFoldingDeprecated::B')]
+    public static function siblingDeprecated(): ConstantTablesFoldingDeprecated
+    {
+        return ConstantTablesFoldingDeprecated::B;
+    }
+    #[Ensures('$result === "k"')]
+    public static function enumWithoutCases(): string
+    {
+        return ConstantTablesFoldingNoCase::K;
+    }
+    #[Ensures('$result === ConstantTablesFoldingMissingKey::A')]
+    public static function siblingMissingKey(): ConstantTablesFoldingMissingKey
+    {
+        return ConstantTablesFoldingMissingKey::A;
+    }
+    #[Ensures('$result === ConstantTablesFoldingModZero::A')]
+    public static function siblingModuloByZero(): ConstantTablesFoldingModZero
+    {
+        return ConstantTablesFoldingModZero::A;
+    }
+    #[Ensures('$result === ConstantTablesFoldingCaseMissing::A')]
+    public static function siblingCaseMissingKey(): ConstantTablesFoldingCaseMissing
+    {
+        return ConstantTablesFoldingCaseMissing::A;
+    }
+    #[Ensures('$result === ConstantTablesFoldingWithTrait::A')]
+    public static function traitConstantOfEnum(): ConstantTablesFoldingWithTrait
+    {
+        return ConstantTablesFoldingWithTrait::A;
+    }
+    #[Ensures('$result === ConstantTablesFoldingPrivConst::A')]
+    public static function privateConstantOfEnum(): ConstantTablesFoldingPrivConst
+    {
+        return ConstantTablesFoldingPrivConst::A;
+    }
 }
 enum ConstantTablesFoldingEnum: string
 {
     case A = ConstantTablesFolding::NEGATIVE_THEN_AUTO[0];
     case B = 'x';
+}
+enum ConstantTablesFoldingInts: int
+{
+    case A = ConstantTablesFolding::INTS[0];
+    case B = 9;
+}
+enum ConstantTablesFoldingDeprecated: string
+{
+    case A = ConstantTablesFolding::OLD;
+    case B = 'x';
+}
+enum ConstantTablesFoldingEnumB: string
+{
+    case A = ConstantTablesFolding::NEGATIVE_THEN_AUTO[0];
+    case B = 'x';
+}
+enum ConstantTablesFoldingReadConst: string
+{
+    case A = ConstantTablesFolding::NEGATIVE_THEN_AUTO[0];
+    case B = 'x';
+    const string K = 'k';
+}
+enum ConstantTablesFoldingConstSibling: string
+{
+    case A = 'a';
+    const ?string C = ConstantTablesFolding::NEGATIVE_THEN_AUTO[0];
+}
+enum ConstantTablesFoldingDeprecatedConst: string
+{
+    case A = 'a';
+    const D = ConstantTablesFolding::OLD;
+}
+interface ConstantTablesFoldingOldInterface
+{
+    const FROM_IFACE = ConstantTablesFolding::OLD;
+}
+enum ConstantTablesFoldingInterfaceSibling: string implements ConstantTablesFoldingOldInterface
+{
+    case A = 'a';
+}
+enum ConstantTablesFoldingNoCase: string
+{
+    const string K = 'k';
+    const ?string C = ConstantTablesFolding::NEGATIVE_THEN_AUTO[0];
+}
+enum ConstantTablesFoldingMissingKey: string
+{
+    case A = 'a';
+    const ?string C = ConstantTablesFolding::MAP['nope'];
+}
+enum ConstantTablesFoldingModZero: int
+{
+    case A = 1;
+    const int C = 1 % ConstantTablesFolding::ZERO;
+}
+enum ConstantTablesFoldingCaseMissing: string
+{
+    case A = 'a';
+    case B = ConstantTablesFolding::MAP['nope'];
+}
+trait ConstantTablesFoldingTrait
+{
+    const ?string TC = ConstantTablesFolding::NEGATIVE_THEN_AUTO[0];
+}
+enum ConstantTablesFoldingWithTrait: string
+{
+    use ConstantTablesFoldingTrait;
+    case A = 'a';
+}
+enum ConstantTablesFoldingPrivConst: string
+{
+    case A = 'a';
+    private const ?string C = ConstantTablesFolding::NEGATIVE_THEN_AUTO[0];
 }
