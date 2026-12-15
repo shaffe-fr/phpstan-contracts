@@ -60,6 +60,28 @@ final class Z3RunnerBudgetTest extends TestCase
         self::assertSame(UnknownReason::Budget, $results[2]->reason);
     }
 
+    /**
+     * A script far larger than a pipe buffer, whose text after the slow checks Z3 reads only once they
+     * are over: each one gets what is left of the budget, 3 s, so eight of them take 24 s. Handing the
+     * script over must not hold the deadline back until Z3 has read it all.
+     */
+    public function testTheBudgetCutsTheRunOfAScriptLargerThanAPipeBuffer(): void
+    {
+        $runner = new Z3Runner($this->requireZ3(), 60_000, clock: $this->clock);
+        $slow = array_map($this->slow(...), range(1, 8));
+        $script = $this->script($this->easySat(0), ...$slow, ...[$this->filler(), $this->easyUnsat(9)]);
+
+        $start = microtime(true);
+        $results = $runner->run($script, 10, $this->clock->nowMs() + 3_000);
+
+        self::assertLessThan(15, microtime(true) - $start, 'the process is stopped when the budget is spent, not once Z3 has read the whole script');
+        self::assertSame(Verdict::Sat, $results[0]->verdict);
+        foreach (range(1, 9) as $check) {
+            self::assertSame(Verdict::Unknown, $results[$check]->verdict, 'a check that was cut or not tried is never an answer');
+            self::assertSame(UnknownReason::Budget, $results[$check]->reason);
+        }
+    }
+
     public function testAKilledRunNeverYieldsAVerdictForWhatItDidNotAnswer(): void
     {
         $runner = new Z3Runner($this->requireZ3(), 60_000, clock: $this->clock);
@@ -217,6 +239,12 @@ final class Z3RunnerBudgetTest extends TestCase
     private function slow(int $check): string
     {
         return sprintf("(push 1)\n(assert (= (+ (* n n n) (* y y y) (* z z z)) 33))\n(echo \"@@%d\")\n(check-sat)\n(get-value (x))\n(pop 1)", $check);
+    }
+
+    /** About 5 MB of assertions that change nothing, far beyond any pipe buffer. */
+    private function filler(): string
+    {
+        return rtrim(str_repeat("(assert true)\n", 400_000));
     }
 
     private function script(string ...$checks): string
