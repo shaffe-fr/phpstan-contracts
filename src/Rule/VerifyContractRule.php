@@ -464,7 +464,7 @@ final class VerifyContractRule implements Rule
     }
 
     /**
-     * @param list<int|string> $undecidedLengths the cases of the split by length that were not decided: lengths, and the description of the case outside the bound
+     * @param list<int|string> $undecidedLengths the cases of the split by length that were not decided: lengths, and the description of the shared case of the longest lengths and of the case outside the bound
      */
     private function undecided(Encoding $encoding, string $claim, int $line, SolverResult $result, string $forecast, array $undecidedLengths = []): IdentifierRuleError
     {

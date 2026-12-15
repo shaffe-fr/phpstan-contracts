@@ -16,7 +16,7 @@ use LogicException;
 final readonly class SplitOutcome
 {
     /**
-     * @param list<int|string> $undecided the lengths that no case decided, then the description of the case outside the bound if it was not decided
+     * @param list<int|string> $undecided the lengths that no case decided, then the description of the shared case of the longest lengths and of the case outside the bound, each if it was not decided
      */
     public function __construct(
         public SolverResult $result,

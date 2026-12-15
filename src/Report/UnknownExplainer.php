@@ -18,7 +18,7 @@ final class UnknownExplainer
     /**
      * Empty for a check whose method has neither a loop nor a non-linear operation.
      *
-     * @param list<int|string> $undecidedLengths the cases of the split by length that were not decided: lengths, and the description of the case outside the bound
+     * @param list<int|string> $undecidedLengths the cases of the split by length that were not decided: lengths, and the description of the shared case of the longest lengths and of the case outside the bound
      */
     public function explain(Encoding $encoding, array $undecidedLengths = []): string
     {
