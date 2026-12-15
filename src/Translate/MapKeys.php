@@ -43,6 +43,9 @@ final class MapKeys
     /** @var array<string, true> the pairs whose input domain is asserted, as `map|key` */
     private array $constrained = [];
 
+    /** @var list<array{target: Term, source: Term, inject: \Closure(Term): Term}> the maps defined as the widened copy of another */
+    private array $links = [];
+
     public function __construct(private readonly DomainBuilder $domains)
     {
     }
@@ -74,6 +77,27 @@ final class MapKeys
     }
 
     /**
+     * A map that is the copy of another with each value turned into a wider type by `$inject` (see
+     * {@see ContainerWidening}): at every key of the method, the value of the copy is the injected value of the
+     * source. The quantified axiom of the copy says the same at every position; this is the ground form that
+     * Z3 does not have to find by instantiation.
+     *
+     * @param \Closure(Term): Term $inject
+     * @return list<Term> what to assert now
+     */
+    public function addLink(Term $target, Term $source, \Closure $inject): array
+    {
+        $this->links[] = ['target' => $target, 'source' => $source, 'inject' => $inject];
+        $instances = [];
+        foreach ($this->keys as $key) {
+            if ($key->sort->equals($source->sort->key ?? $key->sort)) {
+                $instances[] = $this->widenedValue($target, $source, $inject, $key);
+            }
+        }
+        return $instances;
+    }
+
+    /**
      * @return list<Term> what to assert now
      */
     public function addKey(Term $key): array
@@ -94,8 +118,21 @@ final class MapKeys
                 array_push($instances, ...$this->instances($entry, $key));
             }
         }
+        foreach ($this->links as $link) {
+            if ($link['source']->sort->key?->equals($key->sort) === true) {
+                $instances[] = $this->widenedValue($link['target'], $link['source'], $link['inject'], $key);
+            }
+        }
 
         return $instances;
+    }
+
+    /**
+     * @param \Closure(Term): Term $inject
+     */
+    private function widenedValue(Term $target, Term $source, \Closure $inject, Term $key): Term
+    {
+        return Smt::implies(Smt::mapHasKey($source, $key), Smt::eq(Smt::mapValue($target, $key), $inject(Smt::mapValue($source, $key))));
     }
 
     /**

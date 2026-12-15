@@ -69,7 +69,7 @@ final class ArrayShapeRuleTest extends RuleFixtureTestCase
                 'anEmptyShape' => ['contracts.unsupported: Type array{} is not supported: declare list<T> for a list that may be empty.'],
                 'arbitraryKeys' => ['contracts.unsupported: Type array<int|string, int> is not supported in verified methods: declare the type of the keys, array<string, V> or array<int, V>.'],
                 'aUnionOfShapes' => ['contracts.unsupported: Type array{net: int}|array{vat: int} is not supported in verified methods: a union can hold int, float, string, bool, true, false, enums and readonly data classes, not array{net: int}.'],
-                'aUnionFieldType' => ['contracts.unsupported: Type float|string is not supported in verified methods'],
+                'aUnionFieldType' => ['contracts.unsupported: Type array{net: float|string} is not supported for an input: PHP does not convert the values of an array and PHPStan accepts an int for a float in an array shape, so the field net may hold an int.'],
                 'aFloatFieldInAnInput' => ['contracts.unsupported: Type array{rate: float} is not supported for an input: PHP does not convert the values of an array'],
                 'aNullableFloatFieldInAnInput' => ['contracts.unsupported: Type array{rate: float|null} is not supported for an input'],
                 'readsAFloatShapePropertyOfADataClass' => ['contracts.unsupported: Type PhpstanContracts\\Tests\\Fixtures\\FloatShapeHolder is not supported: only enums, readonly data classes, lists, array shapes with string keys and scalars are. None of the public readonly properties of PhpstanContracts\\Tests\\Fixtures\\FloatShapeHolder can be modelled: $rates (array{rate: float}): Type array{rate: float} is not supported for an input'],

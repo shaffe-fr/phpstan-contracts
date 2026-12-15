@@ -98,7 +98,7 @@ final class MapRuleTest extends RuleFixtureTestCase
                 'aMapOfNullableFloatsAsAnInput' => ['contracts.unsupported: Type array<string, float|null> is not supported for an input: PHP does not convert the values of an array and PHPStan accepts an int for a float in an array, so a value may hold an int. Use int (for example cents) or a data class with a native float property.'],
                 'aMapOfLists' => ['contracts.unsupported: Type array<string, list<int>> is not supported yet: an array of arrays is not modelled. Use an array of data classes or of array shapes.'],
                 'aMapOfMaps' => ['contracts.unsupported: Type array<string, array<string, int>> is not supported yet: an array of arrays is not modelled. Use an array of data classes or of array shapes.'],
-                'aMapOfUnions' => ['contracts.unsupported: Type array<string, int|string> is not supported in verified methods: its values have type int|string, and an array must hold a single supported type (int, bool, float, string, an enum, a readonly data class, an array shape, or a nullable version of these).'],
+                'aMapOfUnions' => [],
                 'aListOfMaps' => ['contracts.unsupported: Type list<array<string, int>> is not supported yet: an array of arrays is not modelled. Use an array of data classes or of array shapes.'],
                 'comparesTwoMapsWithIdentity' => [],
                 'comparesTwoMapsLoosely' => ['contracts.unsupported: Arrays compared with == are compared loosely, with type juggling on every element ([1] == [true], [\'1e1\'] == [\'10\']); use === on lists and maps, or compare the elements.'],

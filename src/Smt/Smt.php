@@ -567,6 +567,24 @@ final class Smt
     }
 
     /**
+     * Whether two maps of the same key sort have the same count, the same keys in the same order and the same positions.
+     */
+    public static function mapSameKeys(Term $first, Term $second): Term
+    {
+        self::assertMap($first);
+        self::assertMap($second);
+        $parts = [];
+        foreach (['len', 'keys', 'pos'] as $part) {
+            // The keys and positions are SMT arrays, which have no Sort: compare the raw accessors.
+            $parts[] = new Term(
+                sprintf('(= (%s_%s %s) (%s_%s %s))', $first->sort->smt, $part, $first->smt, $second->sort->smt, $part, $second->smt),
+                Sort::bool(),
+            );
+        }
+        return self::all(...$parts);
+    }
+
+    /**
      * `[k0 => v0, k1 => v1]` of a given map sort: the keys, which must be distinct, in this order, on top of a
      * fresh, unconstrained `$base` map whose cells nothing else reads. A key that the literal does not hold has
      * the position -1, like the key of `[]`.

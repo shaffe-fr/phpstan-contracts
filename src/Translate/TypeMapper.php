@@ -366,12 +366,6 @@ final class TypeMapper
         $specs = [];
         foreach ($array->getValueTypes() as $position => $valueType) {
             $spec = $this->map($valueType, $line, $input);
-            if (self::holdsUnion($spec->sort)) {
-                throw new VerificationRejected(
-                    sprintf('Type %s is not supported in verified methods: a union inside an array shape is not modelled yet. Declare the field %s with a single type.', $spec->description, $names[$position]),
-                    $line,
-                );
-            }
             if ($input && self::acceptsIntAsFloat($spec->sort)) {
                 throw new VerificationRejected(
                     sprintf('Type %s is not supported for an input: PHP does not convert the values of an array and PHPStan accepts an int for a float in an array shape, so the field %s may hold an int. Use int (for example cents) or a data class with a native float property.', $description, $names[$position]),
@@ -420,16 +414,6 @@ final class TypeMapper
         if ($elementSort->isMap()) {
             throw new VerificationRejected(
                 sprintf('Type %s is not supported yet: an array of arrays is not modelled. Use an array of data classes or of array shapes.', $description),
-                $line,
-            );
-        }
-        if (self::holdsUnion($elementSort)) {
-            throw new VerificationRejected(
-                sprintf(
-                    'Type %s is not supported in verified methods: its elements have type %s, and a list must hold a single supported type (int, bool, float, string, an enum, a readonly data class, an array shape, or a nullable version of these).',
-                    $description,
-                    $elementType->describe(VerbosityLevel::value()),
-                ),
                 $line,
             );
         }
@@ -496,9 +480,6 @@ final class TypeMapper
                 sprintf('Type %s is not supported yet: an array of arrays is not modelled. Use an array of data classes or of array shapes.', $description),
                 $line,
             );
-        }
-        if ($input && $valueSort->isUnion()) {
-            throw $this->mixedMapValues($description, $valueType, $line);
         }
         if ($input && self::acceptsIntAsFloat($valueSort)) {
             throw new VerificationRejected(
@@ -752,10 +733,6 @@ final class TypeMapper
         return $sort->isNullable() && $sort->inner !== null ? $sort->inner : $sort;
     }
 
-    private static function holdsUnion(Sort $sort): bool
-    {
-        return self::withoutNull($sort)->isUnion();
-    }
 
     /**
      * Whether PHP converts an int to a float for a parameter or property of this native type.

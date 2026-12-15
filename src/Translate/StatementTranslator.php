@@ -413,9 +413,10 @@ final class StatementTranslator
         if (!$value->sort->equals($this->resultSort)) {
             if (!$this->expressions->canCoerceValue($value, $this->resultSort)) {
                 throw $this->expressions->reject($statement, sprintf(
-                    'Returns %s but the method is declared to return %s.%s',
+                    'Returns %s but the method is declared to return %s.%s%s',
                     $value->sort->describe(),
                     $this->resultSort->describe(),
+                    $this->expressions->listForMapHint($value->sort, $this->resultSort),
                     $value->sort->isShape() && $this->resultSort->isMap() && $this->isBuiltTerm($value) && $this->encoding->closedOrder($value) === null
                         ? ' If the branches build this array with their keys in a different order, the order of the keys is not known here: write the keys in the same order in each branch.'
                         : '',

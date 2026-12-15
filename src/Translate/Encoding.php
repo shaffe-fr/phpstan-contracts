@@ -297,6 +297,18 @@ final class Encoding
     }
 
     /**
+     * Tells the encoding that `$target` is the copy of `$source` with each value turned into a wider type by `$inject`.
+     *
+     * @param \Closure(Term): Term $inject
+     */
+    public function registerWidenedMap(Term $target, Term $source, \Closure $inject): void
+    {
+        foreach ($this->mapKeys->addLink($target, $source, $inject) as $instance) {
+            $this->assert($instance);
+        }
+    }
+
+    /**
      * Tells the encoding that a key term is used with the maps of the method.
      */
     public function registerKey(Term $key): void

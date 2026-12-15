@@ -513,7 +513,8 @@ final class MethodInliner
             return $value;
         }
         $this->encoding->registerSort($target);
-        if (($value->sort->isShape() || $value->sort->isEmptyList()) && $translator->canCoerce($value->sort, $target)) {
+        $held = $value->sort->isNullable() && $value->sort->inner !== null ? $value->sort->inner : $value->sort;
+        if (($held->isShape() || $held->isEmptyList() || $held->isList() || $held->isMap()) && $translator->canCoerceValue($value, $target)) {
             return $translator->coerce($at, $value, $target);
         }
         if ($target->isNullable() && $value->sort->isNull()) {
@@ -527,7 +528,7 @@ final class MethodInliner
         if ($value->sort->equals($inner)) {
             return $target->isNullable() ? Smt::some($value) : $value;
         }
-        if ($inner->isUnion() && $translator->canCoerceValue($value, $target)) {
+        if (($inner->isUnion() && $translator->canCoerceValue($value, $target)) || ($value->sort->isList() && $inner->isMap())) {
             return $translator->coerce($at, $value, $target);
         }
 

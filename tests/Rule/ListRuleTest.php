@@ -83,7 +83,7 @@ final class ListRuleTest extends RuleFixtureTestCase
                 'readsWithAStringIndex' => ['contracts.unsupported: The index of a list must be an int, not a string: PHP converts some strings and floats to int keys, which is not modelled.'],
                 'readsWithAFloatIndex' => ['contracts.unsupported: The index of a list must be an int, not a float'],
                 'readsWithANullableIndex' => ['contracts.unsupported: The index of a list must be an int, not a ?int'],
-                'aUnionElementType' => ['contracts.unsupported: Type list<float|string> is not supported in verified methods: its elements have type float|string, and a list must hold a single supported type'],
+                'aUnionElementType' => ['contracts.unsupported: Type list<float|string> is not supported for an input: PHP does not convert the values of an array and PHPStan accepts an int for a float in a list, so an element may hold an int.'],
                 'aListOfLists' => ['contracts.unsupported: Type list<list<int>> is not supported yet: a list of lists is not modelled. Use a list of data classes or of array shapes.'],
                 'aListOfFloatsAsAnInput' => ['contracts.unsupported: Type list<float> is not supported for an input: PHP does not convert the values of an array'],
                 'aListOfNullableFloatsAsAnInput' => ['contracts.unsupported: Type list<float|null> is not supported for an input'],

@@ -414,7 +414,7 @@ final class UnionFixture
     }
 
     #[Pure]
-    public static function aListOfUnionsIsRejected(): int
+    public static function aListLiteralPassedAsAListOfUnions(): int
     {
         return self::countOfUnions([1]);
     }

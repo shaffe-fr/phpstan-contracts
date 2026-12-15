@@ -925,6 +925,46 @@ final class ReplayFixture
         return $rates === $other;
     }
 
+    /**
+     * @return array<string, float|string>
+     */
+    #[Requires('$kilograms === $kilograms')]
+    #[Ensures('count($result) === 3')]
+    public static function aWidenedMapOfFloatsWithTheWrongCount(float $kilograms): array
+    {
+        return self::unitFactors($kilograms);
+    }
+
+    /**
+     * @param array<string, int> $counts
+     * @return array<string, int|string>
+     */
+    #[Requires('array_key_exists($key, $counts)')]
+    #[Ensures('is_string($result[$key])')]
+    public static function aWidenedMapOfIntsThatHoldsNoString(array $counts, string $key): array
+    {
+        return $counts;
+    }
+
+    /**
+     * @param list<int> $numbers
+     * @return list<int|string>
+     */
+    #[Requires('count($numbers) > 0')]
+    #[Ensures('is_string($result[0])')]
+    public static function aWidenedListOfIntsThatHoldsNoString(array $numbers): array
+    {
+        return $numbers;
+    }
+
+    /**
+     * @return array<string, float>
+     */
+    private static function unitFactors(float $kilograms): array
+    {
+        return ['kg' => $kilograms, 'g' => $kilograms * 1000.0];
+    }
+
     private static function inKilograms(ReplayKg|ReplayLb $mass): float
     {
         if ($mass instanceof ReplayKg) {

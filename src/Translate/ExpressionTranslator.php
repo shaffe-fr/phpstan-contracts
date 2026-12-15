@@ -270,6 +270,10 @@ final class ExpressionTranslator
 
             return $target->isNullable() ? $this->some($value) : $value;
         }
+        $source = $term->sort->isNullable() && $term->sort->inner !== null ? $term->sort->inner : $term->sort;
+        if (($source->isList() || $source->isMap()) && $this->canWiden($source, $plainTarget) && ($target->isNullable() || !$term->sort->isNullable())) {
+            return $this->widenContainer($term, $target);
+        }
         if ($term->sort->isShape() && $this->canCoerce($term->sort, $target)) {
             $inner = $target->isNullable() ? $target->inner : $target;
             if ($inner !== null) {
@@ -282,6 +286,11 @@ final class ExpressionTranslator
             $map = $this->closedToMap($at, $term, $plainTarget->element);
 
             return $target->isNullable() ? $this->some($map) : $map;
+        }
+
+        $hint = $this->listForMapHint($source, $plainTarget);
+        if ($hint !== '') {
+            throw $this->reject($at, sprintf('Cannot use a %s where an %s is expected.%s', $term->sort->describe(), $target->describe(), $hint));
         }
 
         throw $this->reject($at, sprintf('Cannot use a %s where a %s is expected.', $term->sort->describe(), $target->describe()));
@@ -1238,6 +1247,10 @@ final class ExpressionTranslator
             $this->encoding->registerSort($nullable);
 
             return Smt::ite($present, Smt::some($value), $right);
+        }
+
+        if ($inner->isUnion() && $this->canCoerceValue($right, $inner)) {
+            return Smt::ite($present, $value, $this->coerce($expr, $right, $inner));
         }
 
         throw $this->reject($expr, sprintf(
@@ -3647,10 +3660,10 @@ final class ExpressionTranslator
         }
         if ($to->isNullable() && $to->inner !== null) {
             if ($from->isNullable() && $from->inner !== null) {
-                return $to->inner->isUnion() && $this->canCoerce($from->inner, $to->inner);
+                return ($to->inner->isUnion() && $this->canCoerce($from->inner, $to->inner)) || $this->canWiden($from->inner, $to->inner);
             }
 
-            return $from->isNull() || $from->equals($to->inner) || ($from->isShape() && $this->canCoerce($from, $to->inner)) || ($to->inner->isUnion() && $this->canCoerce($from, $to->inner));
+            return $from->isNull() || $from->equals($to->inner) || ($from->isShape() && $this->canCoerce($from, $to->inner)) || ($to->inner->isUnion() && $this->canCoerce($from, $to->inner)) || $this->canWiden($from, $to->inner);
         }
         if ($to->isUnion() && $to->union !== null) {
             if ($from->isUnion() && $from->union !== null) {
@@ -3665,6 +3678,10 @@ final class ExpressionTranslator
 
             return $to->union->positionOf($from) !== null;
         }
+        if ($this->canWiden($from, $to)) {
+            return true;
+        }
+
         if ($from->isShape() && $to->isShape() && $from->shape !== null && $to->shape !== null) {
             if ($from->shape->keys() !== $to->shape->keys()) {
                 return false;
@@ -3707,34 +3724,11 @@ final class ExpressionTranslator
      * A value of one member of a union, or of a union with fewer members, as a value of the union:
      * the constructor of its member, and for a smaller union the constructor of each member it holds.
      */
-    private function intoUnion(Term $term, Sort $union): Term
+    private function intoUnion(Term $term, Sort $union, bool $define = true): Term
     {
-        $definition = $union->union ?? throw new LogicException('intoUnion() needs a union sort.');
-        $this->encoding->registerSort($union);
+        $result = ContainerWidening::intoUnion($this->encoding, $term, $union);
 
-        if ($term->sort->isUnion() && $term->sort->union !== null) {
-            $members = $term->sort->union->members;
-            $result = null;
-            foreach (array_reverse(array_keys($members)) as $position) {
-                $member = $members[$position];
-                $target = $definition->positionOf($member->sort, $member->literal) ?? throw new LogicException('A member of the source union is missing from the target.');
-                $value = Smt::unionValue($union, $target, $member->hasPayload() ? Smt::unionPayload($term, $position) : null);
-                $result = $result === null ? $value : Smt::ite(Smt::unionIs($term, $position), $value, $result);
-            }
-
-            return $result === null ? throw new LogicException('A union has members.') : $this->encoding->define('u', $result);
-        }
-
-        if ($term->sort->isBool() && ($term->isTrue() || $term->isFalse())) {
-            $literal = $definition->positionOf(Sort::bool(), $term->isTrue());
-            if ($literal !== null) {
-                return Smt::unionValue($union, $literal);
-            }
-        }
-
-        $position = $definition->positionOf($term->sort) ?? throw new LogicException('The value is not a member of the union.');
-
-        return Smt::unionValue($union, $position, $term);
+        return $define && $term->sort->isUnion() ? $this->encoding->define('u', $result) : $result;
     }
 
     /**
@@ -3817,6 +3811,73 @@ final class ExpressionTranslator
     private function emptyMapOf(Sort $map): Term
     {
         return $this->encoding->define('map', Smt::emptyMapOf($map, $this->encoding->fresh('base', $map)));
+    }
+
+    /**
+     * What to write when a list is used where an `array<int, V>` is declared: the two are different types for this
+     * extension, because a list is exactly the keys 0..n-1 in order and an `array<int, V>` has any int keys.
+     */
+    public function listForMapHint(Sort $from, Sort $to): string
+    {
+        if (!$from->isList() || !$to->isMap() || $to->key?->isInt() !== true) {
+            return '';
+        }
+
+        return sprintf(' A list and an array<int, V> are modelled as different types: declare list<V> (here %s) instead of array<int, V>.', $from->describe());
+    }
+
+    /**
+     * Whether a list or map of one sort can be given the sort of another whose elements or values are wider: the
+     * same keys, and each element a member of a union that holds its sort, or a `T` for a `?T`. A shape or a list
+     * as an element is not widened: rebuilding it needs a definition, which cannot sit under the quantifier of
+     * {@see ContainerWidening}.
+     */
+    private function canWiden(Sort $from, Sort $to): bool
+    {
+        if ($from->kind !== $to->kind || $from->element === null || $to->element === null || $from->equals($to)) {
+            return false;
+        }
+        if ($from->isMap() && $from->key?->equals($to->key ?? $from->element) !== true) {
+            return false;
+        }
+        $source = $from->element;
+        $plain = $source->isNullable() && $source->inner !== null ? $source->inner : $source;
+        if ($plain->isShape() || $plain->isList() || $plain->isMap() || $plain->isNull() || $plain->isEmptyList()) {
+            return false;
+        }
+
+        return !$source->equals($to->element) && $this->canCoerce($source, $to->element);
+    }
+
+    /**
+     * A value of the element sort of a widened container as a value of the wider element sort. It is a term
+     * over the value itself, with no definition, because it is also asserted under a quantifier.
+     */
+    private function inject(Term $value, Sort $target): Term
+    {
+        return ContainerWidening::inject($this->encoding, $value, $target);
+    }
+
+    /**
+     * The same list or map under a wider type, as a nullable or not.
+     */
+    private function widenContainer(Term $term, Sort $target): Term
+    {
+        $plainTarget = $target->isNullable() && $target->inner !== null ? $target->inner : $target;
+        $this->encoding->registerSort($target);
+        $widen = fn (Term $source): Term => ContainerWidening::widen(
+            $this->encoding,
+            $source,
+            $plainTarget,
+            fn (Term $value): Term => $this->inject($value, $plainTarget->element ?? throw new LogicException('A container has an element sort.')),
+        );
+        if ($term->sort->isNullable()) {
+            $nullable = $this->encoding->define('c', $term);
+
+            return Smt::ite(Smt::isNone($nullable), $this->none($target), $this->some($widen(Smt::unwrap($nullable))));
+        }
+
+        return $target->isNullable() ? $this->some($widen($term)) : $widen($term);
     }
 
     /**

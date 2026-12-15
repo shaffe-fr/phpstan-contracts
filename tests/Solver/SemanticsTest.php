@@ -12,6 +12,7 @@ use PhpstanContracts\Smt\Term;
 use PhpstanContracts\Smt\UnionMember;
 use PhpstanContracts\Smt\UnionSort;
 use PhpstanContracts\Solver\ScriptRenderer;
+use PhpstanContracts\Translate\ContainerWidening;
 use PhpstanContracts\Translate\DomainBuilder;
 use PhpstanContracts\Translate\Encoding;
 use PhpstanContracts\Translate\ListConcat;
@@ -1578,5 +1579,147 @@ final class SemanticsTest extends TestCase
         }
 
         self::assertSame([], array_slice($differences, 0, 8), sprintf('%d of %d results differ from PHP.', count($differences), count($expected)));
+    }
+
+    /**
+     * A list or a map under a wider element or value type (`list<int>` as `list<int|string>` or `list<?int>`,
+     * `array<string, int>` as `array<string, int|string>`) is the same PHP array: the same count, the same keys in the
+     * same order, the same value under each key, now held by a member of the union or a `some`. The claims read the
+     * widened container at every position and at every key of the pool, as the translator does.
+     */
+    public function testWideningAContainerKeepsItsValuesLikePhp(): void
+    {
+        $union = Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::string())]));
+        $numbers = Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::float())]));
+        $values = [0, 1, -7, PHP_INT_MAX, PHP_INT_MIN, 100];
+        $lists = [[], [5], [PHP_INT_MIN, 0, PHP_INT_MAX], [1, 1, 1, 2]];
+        $maps = [[], ['a' => 1], ['b' => 2, '01' => 3, 'a' => 4, 1 => 5], ['' => PHP_INT_MIN, 'x' => 0]];
+
+        // The injection is the translator's own: ContainerWidening::inject() is what widening a container calls.
+        $inject = [
+            'int|string' => $union,
+            'int|float' => $numbers,
+            '?int' => Sort::nullable(Sort::int()),
+            '?(int|string)' => Sort::nullable($union),
+        ];
+
+        foreach ($inject as $name => $target) {
+            $encoding = new Encoding();
+            $wrap = static fn (Term $value): Term => ContainerWidening::inject($encoding, $value, $target);
+            $source = Sort::list(Sort::int());
+            $wide = Sort::list($target);
+            $encoding->registerSort($source);
+            $encoding->registerSort($wide);
+            $claims = [];
+            foreach ($lists as $php) {
+                $list = $this->definedList($encoding, Sort::int(), $php);
+                $widened = ContainerWidening::widen($encoding, $list, $wide, $wrap);
+                $claims[] = sprintf('(= %s %d)', Smt::listLength($widened)->smt, count($php));
+                foreach ($php as $position => $value) {
+                    $claims[] = Smt::eq(Smt::listItem($widened, Smt::int($position)), $wrap(Smt::int($value)))->smt;
+                }
+            }
+            $failed = [];
+            foreach ($this->z3->holds($claims, (new ScriptRenderer())->declarations($encoding), $encoding->commands()) as $position => $holds) {
+                if (!$holds) {
+                    $failed[] = $claims[$position];
+                }
+            }
+            self::assertSame([], array_slice($failed, 0, 3), sprintf('%d of %d claims about a list<int> widened to %s differ from PHP.', count($failed), count($claims), $name));
+        }
+
+        foreach (['string' => [Sort::string(), ['a', 'b', '1', '01', '', 'x', 'zz']], 'int' => [Sort::int(), [0, 1, -1, 5, PHP_INT_MAX]]] as $keyName => [$keySort, $pool]) {
+            foreach ($inject as $name => $target) {
+                $encoding = new Encoding();
+                $wrap = static fn (Term $value): Term => ContainerWidening::inject($encoding, $value, $target);
+                $source = Sort::map($keySort, Sort::int());
+                $wide = Sort::map($keySort, $target);
+                $encoding->registerSort($source);
+                $encoding->registerSort($wide);
+                $claims = [];
+                $keys = array_map(fn (int|string $key): Term => $this->keyTerm($keySort, $key), $pool);
+                foreach ($keys as $key) {
+                    $encoding->registerKey($key);
+                }
+                foreach ($maps as $php) {
+                    $php = array_filter($php, static fn (int|string $key): bool => $keySort->isString() || is_int($key), ARRAY_FILTER_USE_KEY);
+                    if ($keySort->isInt()) {
+                        $php = array_combine(array_map(static fn (int|string $key): int => (int) $key + 3, array_keys($php)), $php);
+                    }
+                    $base = $encoding->fresh('base', $source);
+                    $map = $encoding->define('map', $this->mapLiteral($source, $php, $base));
+                    $widened = ContainerWidening::widen($encoding, $map, $wide, $wrap);
+                    $claims[] = sprintf('(= %s %d)', Smt::mapLength($widened)->smt, count($php));
+                    foreach (array_keys($php) as $position => $key) {
+                        $claims[] = Smt::eq(Smt::mapKeyAt($widened, Smt::int($position)), $this->keyTerm($keySort, $key))->smt;
+                        $claims[] = Smt::eq(Smt::mapValue($widened, $this->keyTerm($keySort, $key)), $wrap(Smt::int($php[$key])))->smt;
+                    }
+                    foreach ($pool as $probe) {
+                        $claims[] = Smt::eq(Smt::mapHasKey($widened, $this->keyTerm($keySort, $probe)), Smt::bool(array_key_exists($probe, $php)))->smt;
+                    }
+                }
+                $failed = [];
+                foreach ($this->z3->holds($claims, (new ScriptRenderer())->declarations($encoding), $encoding->commands()) as $position => $holds) {
+                    if (!$holds) {
+                        $failed[] = $claims[$position];
+                    }
+                }
+                self::assertSame([], array_slice($failed, 0, 3), sprintf('%d of %d claims about an array<%s, int> widened to %s differ from PHP.', count($failed), count($claims), $keyName, $name));
+            }
+        }
+    }
+
+    /**
+     * What the translator's injection does to a value that is already a union or a nullable (`?int` as `?(int|string)`,
+     * `int|string` as `int|string|float`, `?int|string` kept): the value and the member that holds it stay the
+     * same, which is what PHP sees since it does not touch the value.
+     */
+    public function testInjectingAUnionOrNullableValueIntoAWiderTypeKeepsItLikePhp(): void
+    {
+        $small = Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::string())]));
+        $large = Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::float()), new UnionMember(Sort::string())]));
+        $encoding = new Encoding();
+        $nullableSmall = Sort::nullable($small);
+        $nullableLarge = Sort::nullable($large);
+        foreach ([$small, $large, $nullableSmall, $nullableLarge, Sort::nullable(Sort::int())] as $sort) {
+            $encoding->registerSort($sort);
+        }
+        $intAt = $small->union?->positionOf(Sort::int()) ?? throw new LogicException('int is a member.');
+        $stringAt = $small->union->positionOf(Sort::string()) ?? throw new LogicException('string is a member.');
+        $wideInt = $large->union?->positionOf(Sort::int()) ?? throw new LogicException('int is a member.');
+        $wideString = $large->union->positionOf(Sort::string()) ?? throw new LogicException('string is a member.');
+
+        $claims = [];
+        foreach ([0, -3, PHP_INT_MAX, PHP_INT_MIN] as $int) {
+            $value = Smt::unionValue($small, $intAt, Smt::int($int));
+            $wide = ContainerWidening::inject($encoding, $value, $large);
+            $claims[] = Smt::unionIs($wide, $wideInt)->smt;
+            $claims[] = Smt::eq(Smt::unionPayload($wide, $wideInt), Smt::int($int))->smt;
+            $kept = Smt::unwrap(ContainerWidening::inject($encoding, Smt::some($value), $nullableLarge));
+            $claims[] = Smt::unionIs($kept, $wideInt)->smt;
+            $claims[] = Smt::eq(Smt::unionPayload($kept, $wideInt), Smt::int($int))->smt;
+        }
+        foreach (['', 'a', '01', "\0"] as $string) {
+            $value = Smt::unionValue($small, $stringAt, Smt::stringLiteral($string));
+            $wide = ContainerWidening::inject($encoding, $value, $large);
+            $claims[] = Smt::unionIs($wide, $wideString)->smt;
+            $claims[] = Smt::eq(Smt::unionPayload($wide, $wideString), Smt::stringLiteral($string))->smt;
+        }
+        $none = ContainerWidening::inject($encoding, Smt::none(Sort::nullable(Sort::int())), Sort::nullable($small));
+        $claims[] = Smt::isNone($none)->smt;
+        $some = ContainerWidening::inject($encoding, Smt::some(Smt::int(7)), Sort::nullable($small));
+        $claims[] = Smt::eq(Smt::unwrap($some), Smt::unionValue($small, $intAt, Smt::int(7)))->smt;
+        $claims[] = Smt::not(Smt::isNone($some))->smt;
+        $nullableSource = Smt::some($value = Smt::unionValue($small, $stringAt, Smt::stringLiteral('x')));
+        $both = ContainerWidening::inject($encoding, $nullableSource, $nullableLarge);
+        $claims[] = Smt::unionIs(Smt::unwrap($both), $wideString)->smt;
+
+        $failed = [];
+        foreach ($this->z3->holds($claims, (new ScriptRenderer())->declarations($encoding), $encoding->commands()) as $position => $holds) {
+            if (!$holds) {
+                $failed[] = $claims[$position];
+            }
+        }
+        self::assertSame([], array_slice($failed, 0, 3), sprintf('%d of %d claims about a widened value differ from PHP.', count($failed), count($claims)));
     }
 }
