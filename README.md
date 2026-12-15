@@ -187,11 +187,10 @@ The full list, with the reasons, is in [Limits and roadmap](docs/limits-and-road
 
 ## Try it
 
-You need PHP 8.3 or later and PHPStan 2.3.6 or later. The package is not on Packagist yet, so install it from GitHub:
+You need PHP 8.3 or later and PHPStan 2.3.6 or later. Install it with Composer:
 
 ```bash
-composer config repositories.phpstan-contracts vcs https://github.com/shaffe-fr/phpstan-contracts
-composer require --dev shaffe-fr/phpstan-contracts:dev-main
+composer require --dev shaffe-fr/phpstan-contracts
 vendor/bin/phpstan-contracts-install-z3
 ```
 

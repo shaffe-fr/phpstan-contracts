@@ -41,14 +41,9 @@ Set `parameters.contracts.z3Binary` to a name looked up in `PATH`, or to an abso
 The lookup order is: the configured path, then the per-user cache, then the legacy `.z3/` inside the package when it exists, then `PATH`. The cache and the legacy directory are only searched when `z3Binary` is left at its default.
 ## Install the extension
 
-The package is not published on Packagist yet, and the repository has no release tag. Install it from GitHub, on the `main` branch:
-
 ```bash
-composer config repositories.phpstan-contracts vcs https://github.com/shaffe-fr/phpstan-contracts
-composer require --dev shaffe-fr/phpstan-contracts:dev-main
+composer require --dev shaffe-fr/phpstan-contracts
 ```
-
-Without `:dev-main`, `composer require` fails: the repository has no tag, so `main` is the only version it offers, and Composer refuses a development version under the default `minimum-stability` of `stable`. From a local clone on `main`, use `composer config repositories.phpstan-contracts path ../phpstan-contracts` instead of the first command, and keep the `:dev-main` of the second.
 
 If you use `phpstan/extension-installer`, the extension is registered automatically. Otherwise include it in `phpstan.neon`:
 
