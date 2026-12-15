@@ -64,7 +64,8 @@ final class ScriptRenderer
         $lines[] = self::PRELUDE;
 
         $commands = $encoding->commands();
-        $boundary = $encoding->assumptionBoundary() ?? count($commands);
+        $totalCommands = count($commands);
+        $boundary = $encoding->assumptionBoundary() ?? $totalCommands;
         array_push($lines, ...array_slice($commands, 0, $boundary));
 
         $index = 0;
@@ -72,18 +73,83 @@ final class ScriptRenderer
             array_push($lines, '(echo "@@0")', '(check-sat)');
         }
         ++$index;
-        array_push($lines, ...array_slice($commands, $boundary));
 
-        $observed = implode(' ', $encoding->observedTerms());
+        $violations = $this->violations($encoding);
+        $obligationCount = count($encoding->obligations);
 
-        foreach ($this->violations($encoding) as [$violation, $assumed]) {
+        // Floating-point checks are 10-25x faster in Z3's non-incremental QF_FP bit-blasting solver:
+        // `(reset-assertions)` keeps every declaration intact while leaving incremental mode between checks.
+        if ($this->usesFloat($encoding, $commands, $violations)) {
+            $declaredUpTo = $boundary;
+            $assumedSoFar = [];
+            foreach ($violations as $position => [$violation, $assumed]) {
+                $targetBoundary = $position < $obligationCount
+                    ? max($boundary, $encoding->obligationBoundary($position))
+                    : $totalCommands;
+                if ($targetBoundary > $declaredUpTo) {
+                    for ($i = $declaredUpTo; $i < $targetBoundary; ++$i) {
+                        if (str_starts_with($commands[$i], '(declare-const ')) {
+                            $lines[] = $commands[$i];
+                        }
+                    }
+                    $declaredUpTo = $targetBoundary;
+                }
+                if (!in_array($index, $skipped, true)) {
+                    $lines[] = '(reset-assertions)';
+                    for ($i = 0; $i < $targetBoundary; ++$i) {
+                        if (str_starts_with($commands[$i], '(assert ')) {
+                            $lines[] = $commands[$i];
+                        }
+                    }
+                    array_push($lines, ...$assumedSoFar);
+                    $observed = implode(' ', $encoding->observedTermsUpTo($targetBoundary));
+                    $lines[] = sprintf('(echo "@@%d")', $index);
+                    $lines[] = '(assert ' . $violation->smt . ')';
+                    $lines[] = '(check-sat)';
+                    if ($observed !== '') {
+                        $lines[] = "(get-value ($observed))";
+                    }
+                }
+                ++$index;
+                if ($assumed !== null) {
+                    $assumedSoFar[] = '(assert ' . $assumed->smt . ')';
+                }
+            }
+
+            return implode("\n", $lines) . "\n";
+        }
+
+        // For methods with unrolled loops, emit body commands lazily up to each obligation's command
+        // boundary so earlier obligations are checked before later iterations and later loops enter Z3.
+        $lazyBoundaries = $encoding->unrolledLoops() !== [];
+        if (!$lazyBoundaries) {
+            array_push($lines, ...array_slice($commands, $boundary));
+            $emitted = $totalCommands;
+        } else {
+            $emitted = $boundary;
+        }
+
+        foreach ($violations as $position => [$violation, $assumed]) {
+            if ($lazyBoundaries) {
+                $targetBoundary = $position < $obligationCount
+                    ? max($emitted, $encoding->obligationBoundary($position))
+                    : $totalCommands;
+                if ($targetBoundary > $emitted) {
+                    array_push($lines, ...array_slice($commands, $emitted, $targetBoundary - $emitted));
+                    $emitted = $targetBoundary;
+                }
+            }
             if (!in_array($index, $skipped, true)) {
+                $observed = implode(' ', $encoding->observedTermsUpTo($emitted));
                 array_push($lines, ...$this->check($index, $violation, $observed));
             }
             ++$index;
             if ($assumed !== null) {
                 $lines[] = '(assert ' . $assumed->smt . ')';
             }
+        }
+        if ($emitted < $totalCommands) {
+            array_push($lines, ...array_slice($commands, $emitted));
         }
 
         return implode("\n", $lines) . "\n";
@@ -97,7 +163,14 @@ final class ScriptRenderer
      */
     public function renderBoundedCheck(Encoding $encoding, int $check, int $maxLength): string
     {
-        $lines = ['(set-option :produce-models true)', ...$this->declarations($encoding), self::PRELUDE, ...$encoding->commands()];
+        $commands = $encoding->commands();
+        $totalCommands = count($commands);
+        $obligationCount = count($encoding->obligations);
+        $targetBoundary = $check >= 1 && $check <= $obligationCount
+            ? max($encoding->assumptionBoundary() ?? 0, $encoding->obligationBoundary($check - 1))
+            : $totalCommands;
+
+        $lines = ['(set-option :produce-models true)', ...$this->declarations($encoding), self::PRELUDE, ...array_slice($commands, 0, $targetBoundary)];
 
         // Check 0 is the satisfiability of the assumptions, so the check n is the violation n - 1.
         $violations = $this->violations($encoding);
@@ -111,11 +184,14 @@ final class ScriptRenderer
         $lines[] = '(echo "@@0")';
         $lines[] = '(push 1)';
         $lines[] = '(assert ' . $violation->smt . ')';
-        foreach ($encoding->lengthProbes() as $length) {
+        foreach ($encoding->lengthProbes($targetBoundary) as $length) {
             $lines[] = sprintf('(assert (<= %s %d))', $length, $maxLength);
         }
         $lines[] = '(check-sat)';
-        $lines[] = '(get-value (' . implode(' ', $encoding->observedTerms()) . '))';
+        $observed = implode(' ', $encoding->observedTermsUpTo($targetBoundary));
+        if ($observed !== '') {
+            $lines[] = '(get-value (' . $observed . '))';
+        }
         $lines[] = '(pop 1)';
 
         return implode("\n", $lines) . "\n";
@@ -138,30 +214,85 @@ final class ScriptRenderer
      */
     public function renderSingleCheck(Encoding $encoding, int $check, ?SplitCase $case = null): string
     {
-        $lines = ['(set-option :produce-models true)', ...$this->declarations($encoding), self::PRELUDE];
+        return $this->renderSingleCheckFrom(
+            $encoding,
+            $check,
+            $case,
+            ['(set-option :produce-models true)', ...$this->declarations($encoding), self::PRELUDE],
+            $encoding->commands(),
+            $this->violations($encoding),
+        );
+    }
+
+    /**
+     * Renders every check's single-check script in one pass, reusing the shared header, commands and
+     * violations so that checking `rememberUndecided` on a large method does not rebuild them per check.
+     *
+     * @return list<string> one single-check script per check, identical to {@see self::renderSingleCheck()}
+     */
+    public function renderAllSingleChecks(Encoding $encoding): array
+    {
+        $header = ['(set-option :produce-models true)', ...$this->declarations($encoding), self::PRELUDE];
         $commands = $encoding->commands();
-        $observed = implode(' ', $encoding->observedTerms());
+        $violations = $this->violations($encoding);
+        $count = $this->checkCount($encoding);
+
+        $scripts = [];
+        for ($check = 0; $check < $count; ++$check) {
+            $scripts[] = $this->renderSingleCheckFrom($encoding, $check, null, $header, $commands, $violations);
+        }
+
+        return $scripts;
+    }
+
+    /**
+     * @param list<string> $header
+     * @param list<string> $commands
+     * @param list<array{Term, Term|null}> $violations
+     */
+    private function renderSingleCheckFrom(Encoding $encoding, int $check, ?SplitCase $case, array $header, array $commands, array $violations): string
+    {
+        $lines = $header;
+        $totalCommands = count($commands);
         if ($check === 0) {
             if ($case !== null) {
                 throw new \LogicException('The satisfiability of the assumptions is not split by length.');
             }
-            $boundary = $encoding->assumptionBoundary() ?? count($commands);
+            $boundary = $encoding->assumptionBoundary() ?? $totalCommands;
             array_push($lines, ...array_slice($commands, 0, $boundary));
-            array_push($lines, '(echo "@@0")', '(check-sat)', "(get-value ($observed))");
+            $observed = implode(' ', $encoding->observedTermsUpTo($boundary));
+            array_push($lines, '(echo "@@0")', '(check-sat)');
+            if ($observed !== '') {
+                $lines[] = "(get-value ($observed))";
+            }
+
             return implode("\n", $lines) . "\n";
         }
-        array_push($lines, ...$commands);
+
+        $obligationCount = count($encoding->obligations);
+        $targetBoundary = $check <= $obligationCount
+            ? max($encoding->assumptionBoundary() ?? 0, $encoding->obligationBoundary($check - 1))
+            : $totalCommands;
+        if ($case !== null) {
+            $targetBoundary = max($targetBoundary, $encoding->splitLengthBoundary());
+        }
+
+        array_push($lines, ...array_slice($commands, 0, $targetBoundary));
         if ($case !== null) {
             $lines[] = $case->assertion;
         }
-        $violations = $this->violations($encoding);
         foreach (array_slice($violations, 0, $check - 1) as [, $assumed]) {
             if ($assumed !== null) {
                 $lines[] = '(assert ' . $assumed->smt . ')';
             }
         }
         [$violation] = $violations[$check - 1] ?? throw new \LogicException('There is no check number ' . $check . '.');
-        array_push($lines, '(echo "@@0")', '(assert ' . $violation->smt . ')', '(check-sat)', "(get-value ($observed))");
+        $observed = implode(' ', $encoding->observedTermsUpTo($targetBoundary));
+        array_push($lines, '(echo "@@0")', '(assert ' . $violation->smt . ')', '(check-sat)');
+        if ($observed !== '') {
+            $lines[] = "(get-value ($observed))";
+        }
+
         return implode("\n", $lines) . "\n";
     }
 
@@ -195,6 +326,32 @@ final class ScriptRenderer
     }
 
     /**
+     * Whether the script contains any IEEE-754 floating-point sort or operation (including
+     * float literals/conversions in methods whose declared parameters and return type are ints/bools).
+     *
+     * @param list<string> $commands
+     * @param list<array{Term, Term|null}> $violations
+     */
+    private function usesFloat(Encoding $encoding, array $commands, array $violations): bool
+    {
+        if ($encoding->usesFloat()) {
+            return true;
+        }
+        foreach ($commands as $command) {
+            if (str_contains($command, 'to_fp') || str_contains($command, '(fp.')) {
+                return true;
+            }
+        }
+        foreach ($violations as [$violation]) {
+            if (str_contains($violation->smt, 'to_fp') || str_contains($violation->smt, '(fp.')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The datatypes of the encoding, then the functions on its enums.
      *
      * @return list<string>
@@ -220,14 +377,18 @@ final class ScriptRenderer
      */
     private function check(int $index, Term $assumption, string $observed): array
     {
-        return [
+        $lines = [
             sprintf('(echo "@@%d")', $index),
             '(push 1)',
             '(assert ' . $assumption->smt . ')',
             '(check-sat)',
-            "(get-value ($observed))",
-            '(pop 1)',
         ];
+        if ($observed !== '') {
+            $lines[] = "(get-value ($observed))";
+        }
+        $lines[] = '(pop 1)';
+
+        return $lines;
     }
 
     private function datatypeDeclaration(Sort $sort): string

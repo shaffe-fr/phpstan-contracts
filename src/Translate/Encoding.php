@@ -66,6 +66,18 @@ final class Encoding
     /** @var array{string, int, string}|null the length of the list that drives the outermost unrolling, its bound and the list as written */
     private ?array $splitLength = null;
 
+    /** Command count when {@see self::$splitLength} was recorded, so a split script includes the list's declaration. */
+    private ?int $splitLengthBoundary = null;
+
+    /** Whether any sort declared or registered in this encoding contains a `Float64`. */
+    private bool $usesFloat = false;
+
+    /** @var list<int> command count when each obligation was added, parallel to {@see self::$obligations} */
+    private array $obligationBoundaries = [];
+
+    /** @var list<int> command count when each return marker was declared, parallel to {@see self::$returnMarkers} */
+    private array $returnMarkerBoundaries = [];
+
     /** Whether the script holds a loop, which gets the solver option of the retry. */
     public bool $needsSolverFallback = false;
 
@@ -94,6 +106,9 @@ final class Encoding
      */
     public function registerSort(Sort $sort): void
     {
+        if (!$this->usesFloat && $sort->containsFloat()) {
+            $this->usesFloat = true;
+        }
         $registered = $this->datatypes[$sort->smt] ?? null;
         if ($registered !== null) {
             if (
@@ -204,6 +219,21 @@ final class Encoding
         }
     }
 
+    public function usesFloat(): bool
+    {
+        return $this->usesFloat;
+    }
+
+    public function obligationBoundary(int $position): int
+    {
+        return $this->obligationBoundaries[$position] ?? count($this->commands);
+    }
+
+    public function splitLengthBoundary(): int
+    {
+        return $this->splitLengthBoundary ?? count($this->commands);
+    }
+
     public function listSumRequired(): bool
     {
         return $this->listSumRequired;
@@ -276,6 +306,7 @@ final class Encoding
         $marker = $this->fresh('return', Sort::bool());
         $this->assert(Smt::eq($marker, $reached));
         $this->returnMarkers[] = new NamedSymbol($marker->smt, 'return', Sort::bool(), $line);
+        $this->returnMarkerBoundaries[] = count($this->commands);
     }
 
     /**
@@ -311,6 +342,7 @@ final class Encoding
             static fn (array $frame): array => [$frame[0], $frame[1]],
             $this->loops,
         ));
+        $this->obligationBoundaries[] = count($this->commands);
     }
 
     /**
@@ -362,6 +394,7 @@ final class Encoding
     {
         if ($this->splitLength === null || $this->splitLength[1] < $bound) {
             $this->splitLength = [$length, $bound, $subject];
+            $this->splitLengthBoundary = count($this->commands);
         }
     }
 
@@ -484,14 +517,46 @@ final class Encoding
     }
 
     /**
+     * The observed terms for symbols already declared within the first `$commandBoundary` commands.
+     *
+     * @return list<string>
+     */
+    public function observedTermsUpTo(int $commandBoundary): array
+    {
+        if ($commandBoundary >= count($this->commands)) {
+            return $this->observedTerms();
+        }
+
+        $planner = new ProbePlanner();
+        $terms = [];
+        foreach ($this->inputs as $symbol) {
+            $terms[] = $symbol->smtName;
+            array_push($terms, ...$planner->probes($symbol->smtName, $symbol->sort));
+        }
+        if ($this->result !== null) {
+            $terms[] = $this->result->smtName;
+            array_push($terms, ...$planner->probes($this->result->smtName, $this->result->sort));
+        }
+        foreach ($this->returnMarkers as $index => $marker) {
+            if (($this->returnMarkerBoundaries[$index] ?? 0) <= $commandBoundary) {
+                $terms[] = $marker->smtName;
+            }
+        }
+
+        return $terms;
+    }
+
+    /**
      * The terms among {@see self::observedTerms()} that are the length of a list, which a
      * counterexample can be asked to keep short.
      *
      * @return list<string>
      */
-    public function lengthProbes(): array
+    public function lengthProbes(?int $commandBoundary = null): array
     {
-        return array_values(array_filter($this->observedTerms(), static fn (string $term): bool => ProbePlanner::isLength($term)));
+        $terms = $commandBoundary === null ? $this->observedTerms() : $this->observedTermsUpTo($commandBoundary);
+
+        return array_values(array_filter($terms, static fn (string $term): bool => ProbePlanner::isLength($term)));
     }
 
     /**

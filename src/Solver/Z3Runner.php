@@ -5,16 +5,11 @@ declare(strict_types=1);
 namespace PhpstanContracts\Solver;
 
 use InvalidArgumentException;
-use Symfony\Component\Process\Exception\ProcessTimedOutException;
-use Symfony\Component\Process\Process;
 
 /**
- * The disposable runner: one Z3 process per script, as the package has always done it.
- *
- * On Windows this is the expensive path — Symfony wraps every call in
- * `cmd.exe /C ( … ) 1>"temp file"` and polls the temp files, so each call starts two
- * processes and spends on the order of 200 ms of that before Z3 even starts thinking.
- * {@see PersistentZ3Runner} is the alternative when `contracts.persistentSolver` is on.
+ * The disposable runner: one Z3 process per script, started directly via `proc_open` with
+ * file redirection so Windows does not wrap each call in `cmd.exe`.
+ * {@see PersistentZ3Runner} is the default when `contracts.persistentSolver` is on.
  */
 final class Z3Runner extends AbstractZ3Runner
 {
@@ -63,23 +58,17 @@ final class Z3Runner extends AbstractZ3Runner
         $killMs = $remaining === null ? $full : TimeLimits::killMs($limit, $asked, min($remaining, self::MAXIMUM_TIMEOUT_MS));
         $cutByBudget = $killMs < $full;
 
-        $process = new Process([$binary, '-in', '-smt2', '-t:' . $limit]);
-        $process->setInput($script);
-        $process->setTimeout($killMs / 1000);
         $started = $this->clock->nowMs();
-        $partial = false;
         try {
-            $process->run();
-        } catch (ProcessTimedOutException) {
-            if (!$cutByBudget) {
-                throw new SolverFailure('Z3 exceeded its overall time limit.');
-            }
-            $partial = true;
+            [$output, $partial] = $this->runDisposable([$binary, '-in', '-smt2', '-t:' . $limit], $script, $killMs);
         } finally {
             $this->runBudget->spend($this->clock->nowMs() - $started);
         }
+        if ($partial && !$cutByBudget) {
+            throw new SolverFailure('Z3 exceeded its overall time limit.');
+        }
 
-        $results = $this->parser->parse($process->getOutput(), $checkCount, $skipped, $partial, $limit < $this->timeoutMs);
+        $results = $this->parser->parse($output, $checkCount, $skipped, $partial, $limit < $this->timeoutMs);
         if ($key !== null) {
             $this->cache->put($key, $results);
         }

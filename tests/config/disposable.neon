@@ -1,0 +1,8 @@
+parameters:
+	contracts:
+		timeoutMs: 30000
+		cacheDirectory: null
+		# Far above any method here, so that a slow runner never turns an answer or an expected unknown into a budget cut.
+		methodBudgetMs: 600000
+		# Opts out of the default persistent process to verify the disposable runner path.
+		persistentSolver: false

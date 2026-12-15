@@ -11,7 +11,7 @@ parameters:
 		rememberUndecided: true
 		costWarnings: false
 		timingReport: null
-		persistentSolver: false
+		persistentSolver: true
 
 parametersSchema:
 	contracts: structure([

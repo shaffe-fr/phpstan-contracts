@@ -151,6 +151,21 @@ final class PersistentZ3RunnerTest extends TestCase
         self::assertSame(Verdict::Sat, $results[0]->verdict, 'the limit of the previous script would have made this unknown');
     }
 
+    public function testSolver2TimeoutRestoresDefaultWithoutRestartingTheProcess(): void
+    {
+        $runner = new PersistentZ3Runner($this->requireZ3(), 10_000);
+        $procProperty = new \ReflectionProperty(PersistentZ3Runner::class, 'proc');
+
+        $first = $runner->run("(set-option :produce-models true)\n(set-option :combined_solver.solver2_timeout 1000)\n(declare-const x Int)\n(assert (= x 1))\n(echo \"@@0\")\n(check-sat)\n(get-value (x))\n", 1);
+        self::assertSame(Verdict::Sat, $first[0]->verdict);
+        $procAfterFirst = $procProperty->getValue($runner);
+        self::assertNotNull($procAfterFirst);
+
+        $second = $runner->run($this->script($this->easySat(0)), 1);
+        self::assertSame(Verdict::Sat, $second[0]->verdict);
+        self::assertSame($procAfterFirst, $procProperty->getValue($runner), 'solver2_timeout is restored without destroying the persistent process');
+    }
+
     public function testTheRunBudgetRefusesTheQuestionsThatComeAfterItIsSpent(): void
     {
         $budget = new RunBudget(1);

@@ -57,8 +57,14 @@ final class PersistentZ3Runner extends AbstractZ3Runner
     /** The file that holds the script being asked, which the process reads with `(include …)`. */
     private ?string $scriptFile = null;
 
-    /** Whether the last script set a global option, which `(reset)` does not undo. */
+    /** Z3's default value for `:combined_solver.solver2_timeout` (`UINT_MAX`), restored after loop scripts instead of restarting Z3. */
+    private const DEFAULT_SOLVER2_TIMEOUT = 4294967295;
+
+    /** Whether the last script set a global option other than `:combined_solver.solver2_timeout`, which `(reset)` does not undo. */
     private bool $optionsChanged = false;
+
+    /** Whether the last script changed `:combined_solver.solver2_timeout`, which can be restored without restarting Z3. */
+    private bool $solver2TimeoutChanged = false;
 
     private bool $shutdownHookRegistered = false;
 
@@ -143,10 +149,11 @@ final class PersistentZ3Runner extends AbstractZ3Runner
     {
         // The kill is timed by the wall clock, as the disposable process's timeout is: the
         // injected clock measures the budgets and may be a clock that never moves on its own.
-        $killAt = hrtime(true) + $killMs * 1_000_000;
+        $startedNs = hrtime(true);
+        $killAt = $startedNs + $killMs * 1_000_000;
 
         // Z3 keeps the global options across a `(reset)`, so a script that sets one other than
-        // `produce-models` (on by default) would change how the next scripts are searched.
+        // `produce-models` or `combined_solver.solver2_timeout` gets a fresh process next time.
         if ($this->optionsChanged || $this->outOffset > self::MAX_OUTPUT_BYTES) {
             $this->destroyProcess();
         }
@@ -165,10 +172,13 @@ final class PersistentZ3Runner extends AbstractZ3Runner
             $this->destroyProcess();
             throw new SolverFailure('The script for the persistent Z3 process could not be written.');
         }
-        $this->optionsChanged = preg_match('/\(\s*set-option\s+:(?!produce-models\s+true\s*\))/', $script) === 1;
+        $restoreSolver2Timeout = $this->solver2TimeoutChanged;
+        $this->optionsChanged = preg_match('/\(\s*set-option\s+:(?!produce-models\s+true\s*\)|combined_solver\.solver2_timeout\s+\d+\s*\))/', $script) === 1;
+        $this->solver2TimeoutChanged = preg_match('/\(\s*set-option\s+:combined_solver\.solver2_timeout\s+\d+\s*\)/', $script) === 1;
         $includePath = str_replace('\\', '/', $this->scriptFile);
 
         $pending = '(reset)' . "\n"
+            . ($restoreSolver2Timeout ? '(set-option :combined_solver.solver2_timeout ' . self::DEFAULT_SOLVER2_TIMEOUT . ')' . "\n" : '')
             . '(set-option :timeout ' . $limit . ')' . "\n"
             . '(include "' . str_replace('"', '""', $includePath) . '")' . "\n"
             . '(echo "' . self::END_MARKER . '")' . "\n";
@@ -220,7 +230,7 @@ final class PersistentZ3Runner extends AbstractZ3Runner
                 return [str_replace('(error "' . $includePath . ': ', '(error "', $output), true];
             }
 
-            usleep(1000);
+            self::pause($startedNs);
         }
     }
 
@@ -293,6 +303,7 @@ final class PersistentZ3Runner extends AbstractZ3Runner
         $this->outOffset = 0;
         $this->errOffset = 0;
         $this->optionsChanged = false;
+        $this->solver2TimeoutChanged = false;
 
         // The process must die with the worker: PHP does not kill its children on exit, and a
         // Z3 left behind would only outlive its answers.
@@ -339,6 +350,7 @@ final class PersistentZ3Runner extends AbstractZ3Runner
         $this->outOffset = 0;
         $this->errOffset = 0;
         $this->optionsChanged = false;
+        $this->solver2TimeoutChanged = false;
     }
 
     private function errExcerpt(): string

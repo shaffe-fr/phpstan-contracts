@@ -50,9 +50,9 @@ final class MethodSolver
         $scripts = [];
         $skipped = [];
         if ($this->rememberUndecided && $this->runner->cacheEnabled()) {
-            for ($check = 0; $check < $checkCount; ++$check) {
-                $scripts[$check] = $this->renderer->renderSingleCheck($encoding, $check);
-                if ($this->runner->isRemembered($scripts[$check], $this->methodBudgetMs)) {
+            $scripts = $this->renderer->renderAllSingleChecks($encoding);
+            foreach ($scripts as $check => $singleScript) {
+                if ($this->runner->isRemembered($singleScript, $this->methodBudgetMs)) {
                     $skipped[] = $check;
                 }
             }

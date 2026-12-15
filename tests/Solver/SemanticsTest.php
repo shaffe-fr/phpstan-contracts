@@ -671,9 +671,11 @@ final class SemanticsTest extends TestCase
                     }
                 }
                 $total += count($claims);
-                array_push($failed, ...$this->failedClaims($encoding, $claims));
+                $claimsWithConsistency = [...$claims, 'false'];
+                $failedForList = $this->failedClaims($encoding, $claimsWithConsistency);
                 // The assertions are consistent: `false` is not provable from them.
-                self::assertSame(['false'], $this->failedClaims($encoding, ['false']), 'the lemma contradicts a list of the domain');
+                self::assertContains('false', $failedForList, 'the lemma contradicts a list of the domain');
+                array_push($failed, ...array_values(array_filter($failedForList, static fn (string $claim): bool => $claim !== 'false')));
             }
         }
 

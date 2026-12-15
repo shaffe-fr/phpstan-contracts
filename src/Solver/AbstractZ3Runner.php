@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace PhpstanContracts\Solver;
 
 use InvalidArgumentException;
-use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\ExecutableFinder;
-use Symfony\Component\Process\Process;
 
 /**
  * What every Z3 runner shares: the limits, the budget, the proof cache, and the split,
@@ -32,6 +30,8 @@ abstract class AbstractZ3Runner implements CheckRunner
     protected const SPLIT_OPTIONS = ['smt.arith.nl.horner=false'];
 
     protected Z3OutputParser $parser;
+
+    private ?string $resolvedBinary = null;
 
     /** @var int<1, 86400000> */
     protected readonly int $timeoutMs;
@@ -101,12 +101,15 @@ abstract class AbstractZ3Runner implements CheckRunner
             }
         }
 
+        /** @var array<int, string> $inputFiles one script file per case, shared across seeds */
+        $inputFiles = [];
         /** @var array<int, SolverResult> $answers */
         $answers = [];
         /** @var array<int, true> $cutCases the cases that the deadline kept from a full try */
         $cutCases = [];
-        /** @var array<int, array{Process, int, bool, bool}> $running the process, its case, whether its limit was cut short and whether its kill is the deadline */
+        /** @var array<int, array{resource, string, string, int, bool, bool, int}> $running proc, outFile, errFile, case, capped, cutByBudget, killAtNs */
         $running = [];
+        $pollStarted = hrtime(true);
         try {
             while ($queue !== [] || $running !== []) {
                 while ($queue !== [] && count($running) < $this->parallelism) {
@@ -122,76 +125,213 @@ abstract class AbstractZ3Runner implements CheckRunner
                     $limit = $remaining === null ? $this->timeoutMs : min($this->timeoutMs, $remaining);
                     $full = TimeLimits::processSeconds($limit, 1) * 1000;
                     $killMs = $remaining === null ? $full : TimeLimits::killMs($limit, 1, min($remaining, self::MAXIMUM_TIMEOUT_MS));
-                    $process = new Process([
+
+                    if (!isset($inputFiles[$case])) {
+                        $inputFiles[$case] = $this->writeTempFile('contracts-z3-in-', $scripts[$case]);
+                    }
+                    $outFile = $this->createTempFile('contracts-z3-out-');
+                    $errFile = $this->createTempFile('contracts-z3-err-');
+                    $command = [
                         $binary, '-in', '-smt2', '-t:' . $limit, ...self::SPLIT_OPTIONS,
                         'smt.random_seed=' . $seed, 'sat.random_seed=' . $seed,
-                    ]);
-                    $process->setInput($scripts[$case]);
-                    $process->setTimeout($killMs / 1000);
-                    $process->start();
-                    $running[] = [$process, $case, $limit < $this->timeoutMs, $killMs < $full];
+                    ];
+                    $proc = $this->spawnDisposable($command, $inputFiles[$case], $outFile, $errFile);
+                    $running[] = [$proc, $outFile, $errFile, $case, $limit < $this->timeoutMs, $killMs < $full, hrtime(true) + $killMs * 1_000_000];
+                    $pollStarted = hrtime(true);
                 }
 
-                foreach ($running as $position => [$process, $case, $capped, $cutByBudget]) {
+                $now = hrtime(true);
+                foreach ($running as $position => [$proc, $outFile, $errFile, $case, $capped, $cutByBudget, $killAt]) {
                     if (isset($answers[$case])) {
-                        $process->stop(0);
+                        self::stopDisposable($proc, $outFile, $errFile);
                         unset($running[$position]);
                         continue;
                     }
-                    try {
-                        $process->checkTimeout();
-                    } catch (ProcessTimedOutException) {
+                    if (!proc_get_status($proc)['running']) {
+                        proc_close($proc);
+                        $output = (string) @file_get_contents($outFile);
+                        @unlink($outFile);
+                        @unlink($errFile);
+                        unset($running[$position]);
+                        try {
+                            $result = $this->parser->parse($output, 1)[0];
+                        } catch (SolverFailure) {
+                            continue;
+                        }
+                        if ($result->verdict === Verdict::Unknown) {
+                            if ($capped) {
+                                $cutCases[$case] = true;
+                            }
+                            continue;
+                        }
+                        $answers[$case] = $result;
+                        if ($result->verdict === Verdict::Sat) {
+                            return [$answers, false];
+                        }
+                        continue;
+                    }
+                    if ($now >= $killAt) {
+                        self::stopDisposable($proc, $outFile, $errFile);
                         unset($running[$position]);
                         if ($cutByBudget) {
                             $cutCases[$case] = true;
                         }
-                        continue;
-                    }
-                    if ($process->isRunning()) {
-                        continue;
-                    }
-                    unset($running[$position]);
-                    try {
-                        $result = $this->parser->parse($process->getOutput(), 1)[0];
-                    } catch (SolverFailure) {
-                        continue;
-                    }
-                    if ($result->verdict === Verdict::Unknown) {
-                        if ($capped) {
-                            $cutCases[$case] = true;
-                        }
-                        continue;
-                    }
-                    $answers[$case] = $result;
-                    if ($result->verdict === Verdict::Sat) {
-                        return [$answers, false];
                     }
                 }
 
                 if ($running !== []) {
-                    usleep(5000);
+                    self::pause($pollStarted);
                 }
             }
         } finally {
-            foreach ($running as [$process]) {
-                $process->stop(0);
+            foreach ($running as [$proc, $outFile, $errFile]) {
+                self::stopDisposable($proc, $outFile, $errFile);
+            }
+            foreach ($inputFiles as $file) {
+                @unlink($file);
             }
         }
 
         return [$answers, array_diff_key($cutCases, $answers) !== []];
     }
 
+    /**
+     * Runs one disposable Z3 process directly via `proc_open` with file redirection on stdin,
+     * stdout and stderr — avoiding `cmd.exe` on Windows and pipe deadlocks everywhere.
+     *
+     * @param list<string> $command
+     * @return array{string, bool} stdout and whether the process was killed at `$killMs`
+     */
+    protected function runDisposable(array $command, string $script, int $killMs): array
+    {
+        $inFile = $this->writeTempFile('contracts-z3-in-', $script);
+        $outFile = $this->createTempFile('contracts-z3-out-');
+        $errFile = $this->createTempFile('contracts-z3-err-');
+        $proc = null;
+        try {
+            $proc = $this->spawnDisposable($command, $inFile, $outFile, $errFile);
+            $started = hrtime(true);
+            $killAt = $started + $killMs * 1_000_000;
+            $timedOut = false;
+
+            while (proc_get_status($proc)['running']) {
+                if (hrtime(true) >= $killAt) {
+                    proc_terminate($proc);
+                    $timedOut = true;
+                    break;
+                }
+                self::pause($started);
+            }
+
+            proc_close($proc);
+            $proc = null;
+
+            return [(string) @file_get_contents($outFile), $timedOut];
+        } finally {
+            if ($proc !== null) {
+                if (proc_get_status($proc)['running']) {
+                    proc_terminate($proc);
+                }
+                proc_close($proc);
+            }
+            @unlink($inFile);
+            @unlink($outFile);
+            @unlink($errFile);
+        }
+    }
+
+    /**
+     * Adaptive wait between file/process polls: avoids paying the ~15.6 ms Windows timer tick on
+     * answers that arrive within a few milliseconds, then sleeps 1 ms for longer queries.
+     */
+    protected static function pause(int $startedNs): void
+    {
+        $elapsedNs = hrtime(true) - $startedNs;
+        if (PHP_OS_FAMILY === 'Windows') {
+            if ($elapsedNs < 3_000_000) {
+                return;
+            }
+            usleep(1000);
+
+            return;
+        }
+
+        usleep($elapsedNs < 20_000_000 ? 200 : 1000);
+    }
+
+    /**
+     * @param list<string> $command
+     * @return resource
+     */
+    private function spawnDisposable(array $command, string $inFile, string $outFile, string $errFile)
+    {
+        $proc = proc_open(
+            $command,
+            [
+                0 => ['file', $inFile, 'r'],
+                1 => ['file', $outFile, 'w'],
+                2 => ['file', $errFile, 'w'],
+            ],
+            $pipes,
+        );
+        if (!is_resource($proc)) {
+            @unlink($outFile);
+            @unlink($errFile);
+            throw new SolverFailure('The Z3 process could not be started.');
+        }
+
+        return $proc;
+    }
+
+    /**
+     * @param resource $proc
+     */
+    private static function stopDisposable($proc, string $outFile, string $errFile): void
+    {
+        if (proc_get_status($proc)['running']) {
+            proc_terminate($proc);
+        }
+        proc_close($proc);
+        @unlink($outFile);
+        @unlink($errFile);
+    }
+
+    private function createTempFile(string $prefix): string
+    {
+        $file = tempnam(sys_get_temp_dir(), $prefix);
+        if ($file === false) {
+            throw new SolverFailure('A temporary file for the Z3 process could not be created.');
+        }
+
+        return $file;
+    }
+
+    private function writeTempFile(string $prefix, string $contents): string
+    {
+        $file = $this->createTempFile($prefix);
+        if (file_put_contents($file, $contents) !== strlen($contents)) {
+            @unlink($file);
+            throw new SolverFailure('The script for the Z3 process could not be written.');
+        }
+
+        return $file;
+    }
+
     protected function locate(): string
     {
+        if ($this->resolvedBinary !== null) {
+            return $this->resolvedBinary;
+        }
+
         if (is_file($this->binary)) {
-            return $this->binary;
+            return $this->resolvedBinary = $this->binary;
         }
 
         if ($this->binary === 'z3' && ($installed = Z3Installer::installedBinary()) !== null) {
-            return $installed;
+            return $this->resolvedBinary = $installed;
         }
 
-        return (new ExecutableFinder())->find($this->binary)
+        return $this->resolvedBinary = (new ExecutableFinder())->find($this->binary)
             ?? throw new SolverFailure(sprintf(
                 'Z3 executable "%s" not found. Run vendor/bin/phpstan-contracts-install-z3, install Z3 yourself, or set parameters.contracts.z3Binary.',
                 $this->binary,

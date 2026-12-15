@@ -157,6 +157,18 @@ final readonly class Sort
         };
     }
 
+    public function containsFloat(): bool
+    {
+        return match ($this->kind) {
+            SortKind::Float => true,
+            SortKind::Nullable => $this->inner?->containsFloat() ?? false,
+            SortKind::List => $this->element?->containsFloat() ?? false,
+            SortKind::Record => array_reduce($this->record->fields ?? [], static fn (bool $found, self $field): bool => $found || $field->containsFloat(), false),
+            SortKind::Shape => array_reduce($this->shape->fields ?? [], static fn (bool $found, self $field): bool => $found || $field->containsFloat(), false),
+            default => false,
+        };
+    }
+
     public function isNumeric(): bool
     {
         return $this->kind === SortKind::Int || $this->kind === SortKind::Float;

@@ -10,15 +10,14 @@ use PhpstanContracts\Solver\Clock;
 use PhpstanContracts\Solver\PersistentZ3Runner;
 use PhpstanContracts\Solver\ProofCache;
 use PhpstanContracts\Solver\RunBudget;
-use PhpstanContracts\Tests\Fixtures\IntegerFixture;
 use PhpstanContracts\Tests\Support\RuleFixtureTestCase;
 use ReflectionProperty;
 
 /**
- * The same fixture and the same expectations as {@see IntegerRuleTest} (which runs the disposable
- * runner), but with `contracts.persistentSolver: true`, so the scripts of the plain runner are asked
- * of one persistent Z3 process. Passing against the identical expectations is the differential proof
- * that the persistent path reports the same messages the package has always reported.
+ * Verifies that explicitly setting `contracts.persistentSolver: true` builds the persistent
+ * runner wired with the container's shared services. Differential equivalence with the disposable
+ * runner is covered by {@see IntegerRuleTest} (default persistent) vs {@see DisposableSolverRuleTest}
+ * (explicit disposable) and {@see \PhpstanContracts\Tests\Solver\PersistentVsDisposableTest}.
  */
 final class PersistentSolverRuleTest extends RuleFixtureTestCase
 {
@@ -41,52 +40,5 @@ final class PersistentSolverRuleTest extends RuleFixtureTestCase
                 sprintf('The runner must use the container\'s %s.', $service),
             );
         }
-    }
-
-    public function testPersistentRunnerReportsTheSameDiagnostics(): void
-    {
-        $this->assertOutcomes([
-            IntegerFixture::class => [
-                // Proven.
-                'sum' => [],
-                'earlyReturn' => [],
-                'elseIfChain' => [],
-                'entryValuesSurviveReassignment' => [],
-                'incrementStatements' => [],
-                'decrementStatements' => [],
-                'incrementWrongResult' => ['contracts.ensuresViolated'],
-                'ternary' => [],
-                'matchWithDefault' => [],
-                'matchTrue' => [],
-                'divisionAndModuloObeyTheLawsOfTruncatedDivision' => [],
-                'maximumOfTwo' => [],
-                'minimumOfTwo' => [],
-                'absoluteValue' => [],
-                'divisionGuardedByAnd' => [],
-                'divisionGuardedByTernary' => [],
-                'implication' => [],
-                'pureOnlyIsProvenSafe' => [],
-                'requiresRelatesParameters' => [],
-                'returnRangeIsRespected' => [],
-
-                // A contract that can be violated.
-                'postconditionViolated' => ['contracts.ensuresViolated: Postcondition #[Ensures(\'$result > 50\')] can be violated'],
-                'onlyTheFailingClauseIsReported' => ['contracts.ensuresViolated: $result > 100'],
-                'returnRangeIsViolated' => ['contracts.returnType: `int<0, 10>`'],
-
-                // The automatic safety checks.
-                'additionOverflows' => ['contracts.overflow: `$a + $b`'],
-                'multiplicationOverflows' => ['contracts.overflow: `$a * $b`'],
-                'negationOverflows' => ['contracts.overflow: `-$a`'],
-                'absoluteValueOverflows' => ['contracts.overflow: `abs($a)`'],
-                'divisionByZero' => ['contracts.divisionByZero: `intdiv($a, $b)`'],
-                'moduloByZero' => ['contracts.divisionByZero: `$a % $b`'],
-                'minimumDividedByMinusOneOverflows' => ['contracts.divisionByZero', 'contracts.overflow: `intdiv($a, $b)`'],
-                'guardOfTheWrongOperand' => ['contracts.divisionByZero'],
-                'matchDoesNotCoverEveryValue' => ['contracts.unhandledMatch'],
-                'pathWithoutReturn' => ['contracts.missingReturn: Not every code path returns a value'],
-                'contradictoryPreconditions' => ['contracts.contradictoryRequires'],
-            ],
-        ]);
     }
 }

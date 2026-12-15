@@ -31,6 +31,9 @@ final class ProofCache
      */
     public const STRATEGY_VERSION = 1;
 
+    /** @var array<string, string> */
+    private array $identities = [];
+
     public function __construct(
         private readonly ?string $directory,
     ) {
@@ -164,7 +167,7 @@ final class ProofCache
 
     private function identity(string $binary): string
     {
-        return realpath($binary) . "\0" . filesize($binary) . "\0" . filemtime($binary);
+        return $this->identities[$binary] ??= realpath($binary) . "\0" . filesize($binary) . "\0" . filemtime($binary);
     }
 
     private function pathOf(string $key): ?string

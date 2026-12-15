@@ -13,15 +13,15 @@ use SplFileInfo;
 use Symfony\Component\Process\Process;
 
 /**
- * Runs PHPStan on a copy of tests/CacheProject twice, then edits, one at a time, files
- * that A's proofs read but PHPStan does not see A depend on, and checks after each edit
- * that the next run re-analyses A: its result cache must not keep a proof that the edit
- * broke. The edits add up, each one breaking another method of A.
+ * Runs PHPStan on a copy of tests/CacheProject twice (cold + warm), then edits files that
+ * proofs read but PHPStan does not see the verified file depend on, and checks that the next
+ * run re-analyses each affected file: its result cache must not keep a proof that the edit
+ * broke.
  *
- * One row per way a proof can read another file, PHPDoc types included: what PHPStan
- * resolves a PHPDoc type to often names nothing it was computed from. A row whose
- * construct the proof does not read (the translation drops it) checks instead that A is
- * the one file re-analysed after an edit of lib/, which only A uses.
+ * Each case lives in its own single-method class (`src/Case*.php`), so disjoint edits can be
+ * verified in one PHPStan run without any unrelated method masking a missing dependency. Cases
+ * that share a dependency file (`Rank`, `B`, or the global `typeAliases` parameter) run in
+ * separate batches so every single dependency edge is proven independently.
  *
  * The project runs on two workers, one file per job, so the files are spread over both,
  * as in a parallel run of a real project.
@@ -42,225 +42,642 @@ final class ResultCacheTest extends TestCase
     }
 
     /**
-     * The file to edit, the text to replace in it (null to create the file), the new text,
-     * and either what A reports afterwards ("identifier: message fragment") or
-     * {@see self::REANALYSED}.
+     * Each entry is:
+     * `[batch, className, classBody, editedFile, search (null to create), replace, expected]`
+     * where `expected` is `"identifier: message fragment"` or {@see self::REANALYSED}.
      *
-     * @return iterable<string, array{string, string|null, string, string}>
+     * Batches:
+     * - `batch1`: 17 breaking edits with completely disjoint dependency files
+     * - `batch2`: 2 breaking edits whose dependency class (`Rank`, `B`) was already touched in `batch1`
+     * - `reanalysed`: 6 disjoint `lib/` PHPDoc edits whose constructs are dropped by translation
+     * - `typeAliases`: 1 edit to a constant named in the global `typeAliases` parameter (affects every file)
+     *
+     * @return iterable<string, array{string, string, string, string, string|null, string, string}>
      */
-    public static function edits(): iterable
+    public static function cases(): iterable
     {
         yield '#[\Deprecated] on an enum case of another file' => [
+            'batch1',
+            'CaseOld',
+            <<<'PHP'
+            final class CaseOld
+            {
+                #[Ensures('$result === E::Old')]
+                public static function check(): E
+                {
+                    return E::Old;
+                }
+            }
+            PHP,
             'src/E.php',
             "    case Old;",
             "    #[\\Deprecated]\n    case Old;",
             'contracts.unsupported: Enum case CacheProject\E::Old is deprecated',
         ];
         yield 'a class constant named only in a contract string' => [
+            'batch1',
+            'CaseLimit',
+            <<<'PHP'
+            final class CaseLimit
+            {
+                #[Ensures('$result === Limits::MAX')]
+                public static function check(): int
+                {
+                    return 10;
+                }
+            }
+            PHP,
             'src/Limits.php',
             'public const MAX = 10;',
             'public const MAX = 11;',
             'contracts.ensuresViolated: #[Ensures(\'$result === Limits::MAX\')]',
         ];
         yield 'a short name in a contract string gains a namespaced twin' => [
+            'batch1',
+            'CaseBase',
+            <<<'PHP'
+            final class CaseBase
+            {
+                // `Rate` is not imported: it resolves to the namespace first, then to the global class.
+                #[Ensures('$result === Rate::BASE')]
+                public static function check(): int
+                {
+                    return 5;
+                }
+            }
+            PHP,
             'src/Rate.php',
             null,
             "<?php\n\ndeclare(strict_types=1);\n\nnamespace CacheProject;\n\nfinal class Rate\n{\n    public const BASE = 6;\n}\n",
             'contracts.ensuresViolated: #[Ensures(\'$result === Rate::BASE\')]',
         ];
         yield 'a class constant in the PHPDoc range of a parameter' => [
+            'batch1',
+            'CaseCapped',
+            <<<'PHP'
+            final class CaseCapped
+            {
+                /**
+                 * @param int<0, Caps::MAX> $x
+                 */
+                #[Ensures('$result <= 10')]
+                public static function check(int $x): int
+                {
+                    return $x;
+                }
+            }
+            PHP,
             'src/Caps.php',
             'public const MAX = 10;',
             'public const MAX = 11;',
             'contracts.ensuresViolated: #[Ensures(\'$result <= 10\')]',
         ];
         yield 'a class constant in the PHPDoc range of a data class property of a third file' => [
+            'batch1',
+            'CaseBoxed',
+            <<<'PHP'
+            final class CaseBoxed
+            {
+                // Box's PHPDoc bounds its amount by a constant of a third file.
+                #[Ensures('$result->amount <= 10')]
+                public static function check(Box $box): Box
+                {
+                    return $box;
+                }
+            }
+            PHP,
             'src/Amounts.php',
             'public const MAX = 10;',
             'public const MAX = 11;',
             'contracts.ensuresViolated: #[Ensures(\'$result->amount <= 10\')]',
         ];
         yield 'value-of<> an enum of another file' => [
+            'batch1',
+            'CaseRank',
+            <<<'PHP'
+            final class CaseRank
+            {
+                /**
+                 * @param value-of<Priority> $p
+                 */
+                #[Ensures('$result <= 3')]
+                public static function check(int $p): int
+                {
+                    return $p;
+                }
+            }
+            PHP,
             'src/Priority.php',
             'case Only = 3;',
             'case Only = 4;',
             'contracts.ensuresViolated: #[Ensures(\'$result <= 3\')]',
         ];
-        yield 'an alias of the typeAliases parameter naming a class constant' => [
-            'src/Ceiling.php',
-            'public const MAX = 10;',
-            'public const MAX = 11;',
-            'contracts.ensuresViolated: Counterexample: $ceiled = 11',
-        ];
         yield 'key-of<> a class constant' => [
+            'batch1',
+            'CaseKeyed',
+            <<<'PHP'
+            final class CaseKeyed
+            {
+                /**
+                 * @param key-of<Keys::MAP> $k
+                 */
+                #[Ensures('$result <= 3')]
+                public static function check(int $k): int
+                {
+                    return $k;
+                }
+            }
+            PHP,
             'src/Keys.php',
             '[3 =>',
             '[4 =>',
             'contracts.ensuresViolated: Counterexample: $k = 4',
         ];
         yield 'an alias of @phpstan-type imported with @phpstan-import-type' => [
+            'batch1',
+            'CaseShare',
+            <<<'PHP'
+            /**
+             * @phpstan-import-type Share from Shares
+             */
+            final class CaseShare
+            {
+                /**
+                 * @param Share $s
+                 */
+                #[Ensures('$result <= 10')]
+                public static function check(int $s): int
+                {
+                    return $s;
+                }
+            }
+            PHP,
             'src/Shares.php',
             '@phpstan-type Share int<0, 10>',
             '@phpstan-type Share int<0, 11>',
             'contracts.ensuresViolated: Counterexample: $s = 11',
         ];
         yield 'a constant of the class a @template is bound to' => [
+            'batch1',
+            'CaseTier',
+            <<<'PHP'
+            final class CaseTier
+            {
+                /**
+                 * @template T of Tiers
+                 * @param class-string<T> $tier
+                 * @param int<0, T::TOP> $tiered
+                 */
+                #[Ensures('$result <= 10')]
+                public static function check(string $tier, int $tiered): int
+                {
+                    return $tiered;
+                }
+            }
+            PHP,
             'src/Tiers.php',
             'public const TOP = 10;',
             'public const TOP = 11;',
             'contracts.ensuresViolated: $tiered = 11',
         ];
         yield 'a class constant declared by the parent' => [
+            'batch1',
+            'CaseParentConstant',
+            <<<'PHP'
+            final class CaseParentConstant
+            {
+                /**
+                 * @param int<0, Rank::TOP> $inherited
+                 */
+                #[Ensures('$result <= 10')]
+                public static function check(int $inherited): int
+                {
+                    return $inherited;
+                }
+            }
+            PHP,
             'src/RankBase.php',
             'public const TOP = 10;',
             'public const TOP = 11;',
             'contracts.ensuresViolated: Counterexample: $inherited = 11',
         ];
-        yield 'a class constant declared by a trait' => [
-            'src/RankTrait.php',
-            'public const LOW = 10;',
-            'public const LOW = 11;',
-            'contracts.ensuresViolated: Counterexample: $used = 11',
-        ];
         yield 'a class constant whose initializer reads a constant of another file' => [
+            'batch1',
+            'CaseChained',
+            <<<'PHP'
+            final class CaseChained
+            {
+                /**
+                 * @param int<0, Chain::MAX> $chained
+                 */
+                #[Ensures('$result <= 10')]
+                public static function check(int $chained): int
+                {
+                    return $chained;
+                }
+            }
+            PHP,
             'src/ChainEnd.php',
             'public const MAX = 10;',
             'public const MAX = 11;',
             'contracts.ensuresViolated: Counterexample: $chained = 11',
         ];
         yield 'self:: constant whose initializer reads a constant of another file' => [
+            'batch1',
+            'CaseOwn',
+            <<<'PHP'
+            final class CaseOwn
+            {
+                public const OWN = OwnEnd::MAX;
+
+                /**
+                 * @param int<0, self::OWN> $own
+                 */
+                #[Ensures('$result <= 10')]
+                public static function check(int $own): int
+                {
+                    return $own;
+                }
+            }
+            PHP,
             'src/OwnEnd.php',
             'public const MAX = 10;',
             'public const MAX = 11;',
             'contracts.ensuresViolated: Counterexample: $own = 11',
         ];
         yield 'value-of<> an enum whose case reads a constant of another file' => [
+            'batch1',
+            'CaseLevel',
+            <<<'PHP'
+            final class CaseLevel
+            {
+                /**
+                 * @param value-of<Level> $level
+                 */
+                #[Ensures('$result <= 3')]
+                public static function check(int $level): int
+                {
+                    return $level;
+                }
+            }
+            PHP,
             'src/LevelEnd.php',
             'public const TOP = 3;',
             'public const TOP = 4;',
             'contracts.ensuresViolated: Counterexample: $level = 4',
         ];
         yield 'the body of a called method of another file' => [
+            'batch1',
+            'CaseBody',
+            <<<'PHP'
+            final class CaseBody
+            {
+                #[Ensures('$result === $bodied')]
+                public static function check(int $bodied): int
+                {
+                    return B::same($bodied);
+                }
+            }
+            PHP,
             'src/B.php',
             'return $value;',
             'return $value === 0 ? 1 : $value;',
             'contracts.ensuresViolated: Counterexample: $bodied = 0',
         ];
-        yield 'a private constant read by the body of a called method' => [
-            'src/B.php',
-            'private const STEP = 7;',
-            'private const STEP = 8;',
-            'contracts.ensuresViolated: #[Ensures(\'$result === 7\')]',
-        ];
         yield 'the constructor of a class built with new gains a statement' => [
+            'batch1',
+            'CaseBuilt',
+            <<<'PHP'
+            final class CaseBuilt
+            {
+                #[Ensures('$result->amount === $built')]
+                public static function check(int $built): R
+                {
+                    return new R($built);
+                }
+            }
+            PHP,
             'src/R.php',
             "public int \$amount)\n    {\n    }",
             "public int \$amount)\n    {\n        assert(\$amount >= 0);\n    }",
             'contracts.unsupported: Cannot instantiate R: its constructor contains logic, which is not verified.',
         ];
         yield 'the parent of a class built with new, in a third file, gains a private destructor' => [
+            'batch1',
+            'CaseStamped',
+            <<<'PHP'
+            final class CaseStamped
+            {
+                #[Ensures('$result->stamp === $stamped')]
+                public static function check(int $stamped): Stamp
+                {
+                    return new Stamp($stamped);
+                }
+            }
+            PHP,
             'src/StampBase.php',
             'public const KIND = 1;',
             "public const KIND = 1;\n\n    private function __destruct()\n    {\n    }",
             'contracts.unsupported: Cannot instantiate Stamp: its destructor runs code that is not verified.',
         ];
         yield 'a trait used by a class built with new gains a destructor' => [
+            'batch1',
+            'CaseTagged',
+            <<<'PHP'
+            final class CaseTagged
+            {
+                #[Ensures('$result->tag === $tagged')]
+                public static function check(int $tagged): Tagged
+                {
+                    return new Tagged($tagged);
+                }
+            }
+            PHP,
             'src/Tags.php',
             'public const KIND = 1;',
             "public const KIND = 1;\n\n    public function __destruct()\n    {\n    }",
             'contracts.unsupported: Cannot instantiate Tagged: its destructor runs code that is not verified.',
         ];
         yield 'the body of a called method in a scanned directory, outside the analysed paths' => [
+            'batch1',
+            'CaseTaxed',
+            <<<'PHP'
+            final class CaseTaxed
+            {
+                #[Ensures('$result === $taxed')]
+                public static function check(int $taxed): int
+                {
+                    return \Tax::rate($taxed);
+                }
+            }
+            PHP,
             'lib/Tax.php',
             'return $value;',
             'return $value === 0 ? 1 : $value;',
             'contracts.ensuresViolated: Counterexample: $taxed = 0',
         ];
+
+        // Second batch: edits whose dependency class (Rank, B) was already touched in batch1.
+        yield 'a class constant declared by a trait' => [
+            'batch2',
+            'CaseTraitConstant',
+            <<<'PHP'
+            final class CaseTraitConstant
+            {
+                /**
+                 * @param int<0, Rank::LOW> $used
+                 */
+                #[Ensures('$result <= 10')]
+                public static function check(int $used): int
+                {
+                    return $used;
+                }
+            }
+            PHP,
+            'src/RankTrait.php',
+            'public const LOW = 10;',
+            'public const LOW = 11;',
+            'contracts.ensuresViolated: Counterexample: $used = 11',
+        ];
+        yield 'a private constant read by the body of a called method' => [
+            'batch2',
+            'CaseSecret',
+            <<<'PHP'
+            final class CaseSecret
+            {
+                #[Ensures('$result === 7')]
+                public static function check(): int
+                {
+                    return B::step();
+                }
+            }
+            PHP,
+            'src/B.php',
+            'private const STEP = 7;',
+            'private const STEP = 8;',
+            'contracts.ensuresViolated: #[Ensures(\'$result === 7\')]',
+        ];
+
+        // Third batch: disjoint lib/ PHPDoc edits whose constructs are dropped by translation.
         yield '@extends of a data class naming a constant (not read by the proof)' => [
+            'reanalysed',
+            'CaseHeld',
+            <<<'PHP'
+            final class CaseHeld
+            {
+                #[Ensures('$result === $held->value')]
+                public static function check(\Held $held): int
+                {
+                    return $held->value;
+                }
+            }
+            PHP,
             'lib/LibGrades.php',
             'public const MAX = 10;',
             'public const MAX = 11;',
             self::REANALYSED,
         ];
         yield 'a conditional return type naming a constant (not read by the proof)' => [
+            'reanalysed',
+            'CaseConditional',
+            <<<'PHP'
+            final class CaseConditional
+            {
+                /**
+                 * @return ($x is positive-int ? int<1, \LibCap::MAX> : int<0, 0>)
+                 */
+                #[Ensures('$result <= 10')]
+                public static function check(int $x): int
+                {
+                    return $x > 0 ? 1 : 0;
+                }
+            }
+            PHP,
             'lib/LibCap.php',
             'public const MAX = 10;',
             'public const MAX = 11;',
             self::REANALYSED,
         ];
         yield '@mixin (not read by the proof)' => [
+            'reanalysed',
+            'CaseMixin',
+            <<<'PHP'
+            /**
+             * @mixin \LibExtra
+             */
+            final class CaseMixin
+            {
+                #[Ensures('$result === 1')]
+                public static function check(): int
+                {
+                    return 1;
+                }
+            }
+            PHP,
             'lib/LibExtra.php',
             'public const VERSION = 1;',
             'public const VERSION = 2;',
             self::REANALYSED,
         ];
         yield '@method (not read by the proof)' => [
+            'reanalysed',
+            'CaseMagic',
+            <<<'PHP'
+            /**
+             * @method static int magic(\LibMagic $magic)
+             */
+            final class CaseMagic
+            {
+                #[Ensures('$result === 1')]
+                public static function check(): int
+                {
+                    return 1;
+                }
+            }
+            PHP,
             'lib/LibMagic.php',
             'public const VERSION = 1;',
             'public const VERSION = 2;',
             self::REANALYSED,
         ];
         yield 'class-string<> (not read by the proof)' => [
+            'reanalysed',
+            'CaseClassString',
+            <<<'PHP'
+            final class CaseClassString
+            {
+                /**
+                 * @param class-string<\LibClass> $class
+                 */
+                #[Ensures('$result === 1')]
+                public static function check(string $class): int
+                {
+                    return 1;
+                }
+            }
+            PHP,
             'lib/LibClass.php',
             'public const VERSION = 1;',
             'public const VERSION = 2;',
             self::REANALYSED,
         ];
         yield 'an enum case as a PHPDoc type' => [
+            'reanalysed',
+            'CaseTint',
+            <<<'PHP'
+            final class CaseTint
+            {
+                /**
+                 * @param \LibTint::Red $tint
+                 */
+                #[Ensures('$result === $tint')]
+                public static function check(\LibTint $tint): \LibTint
+                {
+                    return $tint;
+                }
+            }
+            PHP,
             'lib/LibTint.php',
             "    case Blue;\n",
             "    case Blue;\n    case Green;\n",
             self::REANALYSED,
+        ];
+
+        // Fourth batch: global typeAliases configuration (invalidates every verified file).
+        yield 'an alias of the typeAliases parameter naming a class constant' => [
+            'typeAliases',
+            'CaseCeiled',
+            <<<'PHP'
+            final class CaseCeiled
+            {
+                /**
+                 * @param Ceiled $ceiled
+                 */
+                #[Ensures('$result <= 10')]
+                public static function check(int $ceiled): int
+                {
+                    return $ceiled;
+                }
+            }
+            PHP,
+            'src/Ceiling.php',
+            'public const MAX = 10;',
+            'public const MAX = 11;',
+            'contracts.ensuresViolated: Counterexample: $ceiled = 11',
         ];
     }
 
     public function testEachEditReanalysesTheFilesWhoseProofsReadIt(): void
     {
         $z3 = $this->requireZ3();
-        $this->project = $this->copyProject($z3);
+        $allCases = iterator_to_array(self::cases());
+        $this->project = $this->copyProject($z3, $allCases);
 
         self::assertSame([], $this->analyse(false)['errors'], 'cold run');
         $warm = $this->analyse(true);
         self::assertSame([], $warm['errors'], 'warm run');
         self::assertStringContainsString('Result cache restored', $warm['stderr'], 'the warm run uses the result cache');
 
-        // Every row is run, so that one report lists each edit that left a stale proof.
+        /** @var array<string, list<array{string, string, string, string|null, string, string}>> $byBatch */
+        $byBatch = [];
+        foreach ($allCases as $label => [$batch, $className, , $file, $search, $replace, $expected]) {
+            $byBatch[$batch][] = [$label, $className, $file, $search, $replace, $expected];
+        }
+
+        $expectedErrorFiles = [];
         $failures = [];
-        foreach (self::edits() as $label => [$file, $search, $replace, $expected]) {
-            $path = $this->project . '/' . $file;
-            if ($search === null) {
-                file_put_contents($path, $replace);
-            } else {
-                // Checked out with the line endings of the platform: edit with \n, write back with the file's own.
-                $original = (string) file_get_contents($path);
-                $ending = str_contains($original, "\r\n") ? "\r\n" : "\n";
-                $contents = str_replace("\r\n", "\n", $original);
-                self::assertStringContainsString($search, $contents, $label);
-                file_put_contents($path, str_replace("\n", $ending, str_replace($search, $replace, $contents)));
+
+        foreach (['batch1', 'batch2', 'reanalysed', 'typeAliases'] as $batch) {
+            $entries = $byBatch[$batch] ?? [];
+            foreach ($entries as [$label, , $file, $search, $replace]) {
+                $this->applyEdit($label, $file, $search, $replace);
             }
 
             $run = $this->analyse(true);
-            self::assertStringContainsString('Result cache restored', $run['stderr'], $label . ': the run uses the result cache');
-            $outside = array_diff(array_keys($run['errors']), ['src/A.php']);
-            self::assertSame([], $outside, $label . ': only A reports errors: ' . json_encode($run['errors']));
+            self::assertStringContainsString('Result cache restored', $run['stderr'], $batch . ': the run uses the result cache');
 
-            if ($expected === self::REANALYSED) {
-                if (!str_contains($run['stderr'], 'Result cache restored. 1 file will be reanalysed.')) {
-                    $failures[] = sprintf('%s: A is not re-analysed (%s)', $label, self::restored($run['stderr']));
+            if ($batch === 'reanalysed') {
+                $expectedCount = count($entries);
+                if (!str_contains($run['stderr'], sprintf('Result cache restored. %d files will be reanalysed.', $expectedCount))) {
+                    $failures[] = sprintf('reanalysed batch: expected %d files reanalysed (%s)', $expectedCount, self::restored($run['stderr']));
                 }
-                continue;
+            } else {
+                foreach ($entries as [$label, $className, , , , $expected]) {
+                    $consumerFile = 'src/' . $className . '.php';
+                    $expectedErrorFiles[] = $consumerFile;
+                    [$identifier, $fragment] = explode(': ', $expected, 2);
+                    $matching = array_filter(
+                        $run['errors'][$consumerFile] ?? [],
+                        static fn (array $error): bool => $error['identifier'] === $identifier && str_contains($error['message'], $fragment),
+                    );
+                    if ($matching === []) {
+                        $failures[] = sprintf('%s: %s does not report %s (%s)', $label, $consumerFile, $expected, self::restored($run['stderr']));
+                    }
+                }
             }
-            [$identifier, $fragment] = explode(': ', $expected, 2);
-            $matching = array_filter(
-                $run['errors']['src/A.php'] ?? [],
-                static fn (array $error): bool => $error['identifier'] === $identifier && str_contains($error['message'], $fragment),
-            );
-            if ($matching === []) {
-                $failures[] = sprintf('%s: A does not report %s (%s)', $label, $expected, self::restored($run['stderr']));
-            }
+
+            $outside = array_diff(array_keys($run['errors']), $expectedErrorFiles);
+            self::assertSame([], $outside, $batch . ': unexpected files report errors: ' . json_encode($run['errors']));
         }
 
         self::assertSame([], $failures, 'stale proofs');
+    }
+
+    private function applyEdit(string $label, string $file, ?string $search, string $replace): void
+    {
+        $path = $this->project . '/' . $file;
+        if ($search === null) {
+            file_put_contents($path, $replace);
+
+            return;
+        }
+
+        // Checked out with the line endings of the platform: edit with \n, write back with the file's own.
+        $original = (string) file_get_contents($path);
+        $ending = str_contains($original, "\r\n") ? "\r\n" : "\n";
+        $contents = str_replace("\r\n", "\n", $original);
+        self::assertStringContainsString($search, $contents, $label);
+        file_put_contents($path, str_replace("\n", $ending, str_replace($search, $replace, $contents)));
     }
 
     private static function restored(string $stderr): string
@@ -268,7 +685,10 @@ final class ResultCacheTest extends TestCase
         return preg_match('(Result cache restored\. [^\r\n]*)', $stderr, $match) === 1 ? $match[0] : 'no result cache line';
     }
 
-    private function copyProject(string $z3): string
+    /**
+     * @param array<string, array{string, string, string, string, string|null, string, string}> $cases
+     */
+    private function copyProject(string $z3, array $cases): string
     {
         $temp = realpath(sys_get_temp_dir());
         self::assertIsString($temp);
@@ -280,6 +700,11 @@ final class ResultCacheTest extends TestCase
             assert($item instanceof SplFileInfo);
             $target = $project . substr($item->getPathname(), strlen($source));
             $item->isDir() ? mkdir($target) : copy($item->getPathname(), $target);
+        }
+
+        foreach ($cases as [, $className, $classBody]) {
+            $sourceFile = "<?php\n\ndeclare(strict_types=1);\n\nnamespace CacheProject;\n\nuse PhpstanContracts\\Attribute\\Ensures;\n\n" . $classBody . "\n";
+            file_put_contents($project . '/src/' . $className . '.php', $sourceFile);
         }
 
         $root = dirname(__DIR__, 2);
@@ -298,7 +723,11 @@ final class ResultCacheTest extends TestCase
      */
     private function analyse(bool $verbose): array
     {
-        $command = [PHP_BINARY, dirname(__DIR__, 2) . '/vendor/bin/phpstan', 'analyse', '-c', 'phpstan.neon', '--error-format=json', '--no-progress'];
+        $phpstan = dirname(__DIR__, 2) . '/vendor/phpstan/phpstan/phpstan.phar';
+        if (!is_file($phpstan)) {
+            $phpstan = dirname(__DIR__, 2) . '/vendor/bin/phpstan';
+        }
+        $command = [PHP_BINARY, $phpstan, 'analyse', '-c', 'phpstan.neon', '--error-format=json', '--no-progress'];
         if ($verbose) {
             $command[] = '-vv';
         }
