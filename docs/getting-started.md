@@ -8,7 +8,7 @@
 
 ## Install Z3
 
-The extension runs Z3 as a child process and feeds it a script on standard input. It needs an executable it can start, not a PHP binding.
+The extension runs Z3 as a child process and gives it each script in a file. It needs an executable it can start, not a PHP binding.
 
 Pick one of these. None of them needs Python.
 
