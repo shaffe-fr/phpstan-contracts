@@ -118,6 +118,15 @@ final class PhpDocConstants
     }
 
     /**
+     * @param int<0, \ReflectionMethod::IS_FINAL> $x
+     */
+    #[Ensures('$result === true')]
+    public static function boundByAConstantOfABuiltInClass(int $x): bool
+    {
+        return $x <= 32;
+    }
+
+    /**
      * @param value-of<PdcPrinted> $v
      */
     #[Pure]

@@ -535,12 +535,13 @@ final class PhpValues
     public static function operandType(string $op, array $operands, string $allowed, string $subject): ConstantRefusal
     {
         return new ConstantRefusal(RefusalRule::OperandType, sprintf(
-            '%s applies %s to %s: in a constant, %s is only supported on %s.',
+            '%s applies %s to %s: in a constant, %s is only supported on %s. %s',
             $subject,
             $op,
             implode(' and ', array_map(self::noun(...), $operands)),
             $op,
             $allowed,
+            $op === '.' ? 'Write the string.' : 'Write the number.',
         ));
     }
 

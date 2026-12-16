@@ -80,11 +80,11 @@ final class FileCheck
                 ? sprintf('PHP compiles the whole file that declares %s when it loads that class, and part of that file is refused: ', $reflection->getDisplayName())
                 : sprintf('%s is not the verified class or one of its ancestors, so PHP may not have declared it while it included its file, and part of that file is refused: ', $reflection->getDisplayName());
             if ($path === null) {
-                throw new ConstantRefusal(RefusalRule::FileUnreadable, $wrap . 'the extension cannot read that file: the class is not declared in a file.', overApproximated: true);
+                throw new ConstantRefusal(RefusalRule::FileUnreadable, $wrap . 'the extension cannot read that file: the class is not declared in a file. Declare the class in a file that PHPStan analyses.', overApproximated: true);
             }
             $file = $this->evaluator->file($path);
             if (is_string($file)) {
-                throw new ConstantRefusal(RefusalRule::FileUnreadable, $wrap . sprintf('the extension cannot read that file: %s.', $file), overApproximated: true);
+                throw new ConstantRefusal(RefusalRule::FileUnreadable, $wrap . sprintf('the extension cannot read that file: %s. Fix the file so that it can be read and parsed.', $file), overApproximated: true);
             }
             if (!$this->declaredAtTopLevel($file, $reflection->getName())) {
                 $conditional = $this->topLevelCode($file);
@@ -162,7 +162,7 @@ final class FileCheck
         try {
             $tokens = @token_get_all($file->code);
         } catch (Throwable $error) {
-            return new ConstantRefusal(RefusalRule::FileUnreadable, sprintf('the extension cannot read that file: %s.', $error->getMessage()));
+            return new ConstantRefusal(RefusalRule::FileUnreadable, sprintf('the extension cannot read that file: %s. Fix the file so that it can be read and parsed.', $error->getMessage()));
         }
         $nowdoc = false;
         foreach ($tokens as $token) {
@@ -1353,7 +1353,7 @@ final class FileCheck
         }
         $other = $this->evaluator->file($path);
         if (is_string($other)) {
-            return new ConstantRefusal(RefusalRule::FileUnreadable, sprintf('the extension cannot read that file: %s.', $other));
+            return new ConstantRefusal(RefusalRule::FileUnreadable, sprintf('the extension cannot read that file: %s. Fix the file so that it can be read and parsed.', $other));
         }
         if (!$this->declaredAtTopLevel($other, $class->getName())) {
             return self::insideFunction($subject, $display, $path);

@@ -15,6 +15,7 @@ use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeBuiltins;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeCaseNamed;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeCaseNamedTwo;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeCollision;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeConcatOperand;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeDiamond;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeEi;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeEscape;
@@ -30,6 +31,7 @@ use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeM;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeNameInUse;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeNan;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeNoCases;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeOperand;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CePr;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeQualifiedCase;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeQualifiedDeclared;
@@ -454,5 +456,17 @@ final class ConstantEvaluation
     public static function importUnderAReservedNameFailsTheFile(): int
     {
         return CeReservedImport::A;
+    }
+
+    #[Ensures('$result === 6')]
+    public static function numericStringOperandIsRefused(): int
+    {
+        return CeOperand::PLUS;
+    }
+
+    #[Ensures('$result === "vArray"')]
+    public static function arrayInAConcatenationIsRefused(): string
+    {
+        return CeConcatOperand::S;
     }
 }

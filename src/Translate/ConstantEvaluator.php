@@ -160,7 +160,7 @@ final class ConstantEvaluator implements MemberSource
         return $this->guarded(function () use ($enum): array {
             $reflection = $this->requireClass($enum, 'Enum ' . $enum);
             if ($reflection->isBuiltin()) {
-                throw new ConstantRefusal(RefusalRule::InternalClass, sprintf('Enum %s is built into PHP or an extension, whose values the extension does not take from its stubs.', $reflection->getDisplayName()));
+                throw new ConstantRefusal(RefusalRule::InternalClass, sprintf('Enum %s is built into PHP or an extension, whose values the extension does not take from its stubs. Declare an enum of your own and use it instead.', $reflection->getDisplayName()));
             }
             $names = $this->caseNames($reflection);
             if (!$reflection->isBackedEnum()) {
@@ -290,7 +290,7 @@ final class ConstantEvaluator implements MemberSource
     {
         return $this->guarded(function () use ($class, $name): mixed {
             if ($class->isBuiltin()) {
-                throw new ConstantRefusal(RefusalRule::InternalClass, sprintf('Constant %s::%s belongs to a class built into PHP or an extension, whose value the extension does not take from its stubs.', $class->getDisplayName(), $name));
+                throw new ConstantRefusal(RefusalRule::InternalClass, sprintf('Constant %s::%s belongs to a class built into PHP or an extension, whose value the extension does not take from its stubs. Write its value as a literal.', $class->getDisplayName(), $name));
             }
             $outer = $this->phpDoc;
             $this->phpDoc = true;
@@ -1025,7 +1025,7 @@ final class ConstantEvaluator implements MemberSource
             $case = $better->getCase(self::named($name));
             $attributes = $case === null ? [] : array_map(static fn ($attribute): string => $attribute->getName(), $case->getAttributes());
             if (DeprecatedAttribute::among($attributes)) {
-                throw new ConstantRefusal(RefusalRule::Deprecated, sprintf('Enum case %s::%s is deprecated: reading it triggers a deprecation notice, which runs the error handler.', $class->getDisplayName(), $name));
+                throw new ConstantRefusal(RefusalRule::Deprecated, sprintf('Enum case %s::%s is deprecated: reading it triggers a deprecation notice, which runs the error handler. Use a case that is not deprecated.', $class->getDisplayName(), $name));
             }
 
             return;
@@ -1033,7 +1033,7 @@ final class ConstantEvaluator implements MemberSource
         $constant = $better->getConstant(self::named($name));
         if ($constant !== null && DeprecatedAttribute::among(array_map(static fn ($attribute): string => $attribute->getName(), $constant->getAttributes()))) {
             $owner = $constant->getDeclaringClass()->isTrait() ? $constant->getImplementingClass() : $constant->getDeclaringClass();
-            throw new ConstantRefusal(RefusalRule::Deprecated, sprintf('Constant %s::%s is deprecated: reading it triggers a deprecation notice, which runs the error handler.', $this->lookups->getClass($owner->getName())->getDisplayName(), $name));
+            throw new ConstantRefusal(RefusalRule::Deprecated, sprintf('Constant %s::%s is deprecated: reading it triggers a deprecation notice, which runs the error handler. Read a constant that is not deprecated, or write its value as a literal.', $this->lookups->getClass($owner->getName())->getDisplayName(), $name));
         }
     }
 

@@ -257,7 +257,7 @@ final class InitializerInterpreter
         }
         $class = $expr->class->toLowerString();
         if ($scope->traitOwn && in_array($class, ['self', 'parent', 'static'], true)) {
-            throw new ConstantRefusal(RefusalRule::TraitScope, sprintf('%s uses %s:: in a trait, which PHP resolves only in each class that uses the trait.', $subject, $class));
+            throw new ConstantRefusal(RefusalRule::TraitScope, sprintf('%s uses %s:: in a trait, which PHP resolves only in each class that uses the trait. Declare the constant in each class that uses the trait instead.', $subject, $class));
         }
         if ($expr->name->toLowerString() === 'class') {
             throw new ConstantRefusal(RefusalRule::ClassName, sprintf(

@@ -90,7 +90,7 @@ final class ConstantRuleTest extends RuleFixtureTestCase
     {
         $this->assertOutcomes([
             ConstantInitializers::class => [
-                'readsADeprecatedConstant' => ['contracts.unsupported: Constant PhpstanContracts\Tests\Fixtures\DeprecatedLimits::LIMIT is deprecated: reading it triggers a deprecation notice, which runs the error handler.'],
+                'readsADeprecatedConstant' => ['contracts.unsupported: Constant PhpstanContracts\Tests\Fixtures\DeprecatedLimits::LIMIT is deprecated: reading it triggers a deprecation notice, which runs the error handler. Read a constant that is not deprecated, or write its value as a literal.'],
                 'readsAConstantBuiltFromADeprecatedOne' => ['contracts.unsupported: Constant PhpstanContracts\Tests\Fixtures\DeprecatedLimits::LIMIT is deprecated'],
                 'readsAConstant' => [],
                 'readsADeprecatedCase' => ['contracts.unsupported: Enum case PhpstanContracts\Tests\Fixtures\Mode::Legacy is deprecated'],
@@ -156,7 +156,7 @@ final class ConstantRuleTest extends RuleFixtureTestCase
                 'readsAnArrayWithMixedKeys' => ['contracts.unsupported: An array literal with both int and string keys is not supported: declare array<string, V> or array<int, V>, and use keys of one type.'],
                 'readsANestedArray' => ['contracts.unsupported: An element of PhpstanContracts\\Tests\\Fixtures\\ConstantTables::NESTED is an array: only a table of ints, floats, strings, bools, null or enum cases is supported, not a table of arrays.'],
                 'readsADeprecatedValue' => ['contracts.unsupported: Constant PhpstanContracts\\Tests\\Fixtures\\DeprecatedTableMembers::OLD is deprecated: reading it triggers a deprecation notice, which runs the error handler.'],
-                'readsADeprecatedCaseValue' => ['contracts.unsupported: Enum case PhpstanContracts\\Tests\\Fixtures\\TableMode::Legacy is deprecated: reading it triggers a deprecation notice, which runs the error handler.'],
+                'readsADeprecatedCaseValue' => ['contracts.unsupported: Enum case PhpstanContracts\\Tests\\Fixtures\\TableMode::Legacy is deprecated: reading it triggers a deprecation notice, which runs the error handler. Use a case that is not deprecated.'],
                 'readsAValueThatPrintsAFloat' => ['contracts.unsupported: The initializer of PhpstanContracts\\Tests\\Fixtures\\ConstantTables::PRINTED_VALUE converts a float to a string, whose digits depend on the precision ini setting, which is not modelled.'],
                 'readsAFloatKey' => ['contracts.unsupported: The initializer of PhpstanContracts\\Tests\\Fixtures\\ConstantTables::FLOAT_KEY converts a float to an int implicitly (a float operand of %, a bitwise operator or a shift, or a float array key or offset), which runs the error handler unless the float holds an integer in the range of int.'],
                 'readsAWholeFloatKey' => ['contracts.unsupported: The initializer of PhpstanContracts\\Tests\\Fixtures\\ConstantTables::WHOLE_FLOAT_KEY converts a float to an int implicitly (a float operand of %, a bitwise operator or a shift, or a float array key or offset), which runs the error handler unless the float holds an integer in the range of int.'],
@@ -280,7 +280,7 @@ final class ConstantRuleTest extends RuleFixtureTestCase
                 'floatsOfATable' => [],
                 'nanOfATable' => [],
                 'keyOfAnIntUnderCoalesceIsRefused' => ['contracts.unsupported: The initializer of PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeTables::INT_KEY reads a key of an int under ??, which is not part of the verified subset.'],
-                'constantOfABuiltInClassIsRefused' => ['contracts.unsupported: Constant DateTimeInterface::ATOM belongs to a class built into PHP or an extension, whose value the extension does not take from its stubs.'],
+                'constantOfABuiltInClassIsRefused' => ['contracts.unsupported: Constant DateTimeInterface::ATOM belongs to a class built into PHP or an extension, whose value the extension does not take from its stubs. Write its value as a literal.'],
                 'mathConstant' => [],
                 'intSize' => [],
                 'floatDigits' => [],
@@ -301,6 +301,8 @@ final class ConstantRuleTest extends RuleFixtureTestCase
                 'globalConstantOfAQualifiedNameFailsTheFile' => ['contracts.unsupported: PHP compiles the whole file that declares PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeQualifiedGlobal when it loads that class, and part of that file is refused: The initializer of constant PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CE_QUALIFIED runs when PHP includes the file, and is refused: The initializer of constant PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CE_QUALIFIED reads the constant Nope\\PHP_INT_MAX, which is not the built-in constant PHP_INT_MAX: PHP reads a qualified, relative or imported name in its own namespace only, with no fallback to the global constant, and throws an Error when that namespace does not declare it. Write \\PHP_INT_MAX to read the built-in constant.'],
                 'qualifiedNameEndingInABuiltInInABody' => ['contracts.unsupported: Constant Nope\\PHP_INT_MAX is not part of the verified subset.'],
                 'importOfADeclaredNameFailsTheFile' => ['contracts.unsupported: PHP compiles the whole file that declares PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeNameInUse when it loads that class, and part of that file is refused: The import of PhpstanContracts\\Tests\\Fixtures\\Other\\CE_IN_USE on line 7 as CE_IN_USE names the constant PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CE_IN_USE that the file declares on line 10, so PHP stops the whole file with a fatal error: the name is already in use. Rename the import or the declaration.'],
+                'numericStringOperandIsRefused' => ['contracts.unsupported: The initializer of PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeOperand::PLUS applies + to a string and an int: in a constant, + is only supported on ints and floats, or on two arrays. Write the number.'],
+                'arrayInAConcatenationIsRefused' => ['contracts.unsupported: The initializer of PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeConcatOperand::S applies . to a string and an array: in a constant, . is only supported on ints, strings, bools and null. Write the string.'],
                 'importUnderAReservedNameFailsTheFile' => ['contracts.unsupported: PHP compiles the whole file that declares PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeReservedImport when it loads that class, and part of that file is refused: The import of PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeV on line 7 takes the name int, which PHP reserves, so PHP stops the whole file with a fatal error. Import it under another name.'],
             ],
         ]);
