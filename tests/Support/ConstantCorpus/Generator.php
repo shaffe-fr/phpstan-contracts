@@ -703,6 +703,7 @@ final class Generator
             $this->program('p6', $name, [$name => "final class {$name}\n{\n    public const A = 1;\n    public const B = {$initializer};\n}\n"], [['const', $name, 'B'], ['const', $name, 'A']]);
         }
         $this->qualifiedBuiltins();
+        $this->importsInUse();
         $this->layout('p6', 'Twice', ['Twice' => ["final class Twice\n{\n    public const A = 1;\n}\n\nfinal class Twice\n{\n    public const A = 2;\n}\n", ['Twice']]], [['const', 'Twice', 'A']]);
     }
 
@@ -730,6 +731,34 @@ final class Generator
             "namespace Dc\\Qes;\n\nconst PHP_INT_MAX = 5;\n\nnamespace Dc;\n\nenum Qde: int\n{\n    case A = Qes\\PHP_INT_MAX;\n    case B = 1;\n}\n",
             ['Qde'],
         ]], [['from', 'Qde', 'tryFrom', ['arg' => 5]], ['value', 'Qde', 'A'], ['const', 'Qde', 'B']]);
+    }
+
+    /**
+     * Check 11: imports of a name the file declares, before and after the declaration, in each kind and
+     * case; imports under a reserved name; an import in another namespace block; and accepted imports.
+     */
+    private function importsInUse(): void
+    {
+        $files = [
+            "use Dc\\Other\\Iu0;\n\n%s",
+            "%s\nuse Dc\\Other\\Iu1;\n",
+            "use function Dc\\Other\\iu2f;\n\nfunction iu2f(): int\n{\n    return 1;\n}\n\n%s",
+            "function iu3f(): int\n{\n    return 1;\n}\n\nuse function Dc\\Other\\IU3F;\n\n%s",
+            "use const Dc\\Other\\IU4;\n\nconst IU4 = 1;\n\n%s",
+            "const IU5 = 1;\n\nuse const Dc\\Other\\IU5;\n\n%s",
+            "use const Dc\\IU6;\n\nconst IU6 = 1;\n\n%s",
+            "use const Dc\\Other\\iu7;\n\nconst IU7 = 1;\n\n%s",
+            "use Dc\\Cls as int;\n\n%s",
+            "use const Dc\\GC as null;\n\n%s",
+            "function iu10f(): void\n{\n    final class Iu10Inner\n    {\n    }\n}\n\nuse Dc\\Other\\Iu10Inner;\n\n%s",
+            "use Dc\\Other\\Iu11b;\n\nnamespace Dc;\n\nfinal class Iu11b\n{\n}\n\n%s",
+            "use Dc\\Cls;\nuse function strlen;\nuse const PHP_INT_MAX as BIG2;\nuse Dc\\{V, E};\n\n%s",
+        ];
+        foreach ($files as $n => $template) {
+            $name = 'Iu' . $n;
+            $class = "final class {$name}\n{\n    public const A = 1;\n}\n";
+            $this->layout('p6', $name, [$name => [sprintf($template, $class), [$name]]], [['const', $name, 'A']]);
+        }
     }
 
     // ----- P7 -----

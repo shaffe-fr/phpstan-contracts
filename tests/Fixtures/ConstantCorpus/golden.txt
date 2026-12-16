@@ -22696,4 +22696,17 @@ Qd-6 refused global-constant
 Qde-0 refused global-constant
 Qde-1 refused global-constant
 Qde-2 refused global-constant
+Iu0-0 refused name-in-use
+Iu1-0 refused name-in-use
+Iu2-0 refused name-in-use
+Iu3-0 refused name-in-use
+Iu4-0 refused name-in-use
+Iu5-0 refused name-in-use
+Iu6-0 ok i:1
+Iu7-0 refused name-in-use
+Iu8-0 refused name-in-use
+Iu9-0 refused name-in-use
+Iu10-0 refused name-in-use
+Iu11-0 refused name-in-use
+Iu12-0 ok i:1
 Twice-0 refused declaration-not-found

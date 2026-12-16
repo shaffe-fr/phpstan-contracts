@@ -8,6 +8,7 @@ use PhpParser\Modifiers;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Stmt;
+use PhpParser\NodeFinder;
 use PHPStan\Reflection\ClassReflection;
 use Throwable;
 
@@ -15,9 +16,10 @@ use Throwable;
  * The files an access makes PHP compile and include, checked for everything constant values can do
  * there, whatever the load order and whether opcache is on (design section 1.7).
  *
- * The compile part (checks 5, 3, 1, 2) covers what can stop PHP while it compiles a file: an invalid
- * `\u{` escape, a constant expression PHP rejects, an array literal PHP may fold with an array as a key or
- * a spread of something else, and a typed value that does not fit. The include part (checks 6, 4, 9, 8,
+ * The compile part (checks 5, 11, 3, 1, 2) covers what can stop PHP while it compiles a file: an invalid
+ * `\u{` escape, an import of a reserved name or of a name the file declares, a constant expression PHP
+ * rejects, an array literal PHP may fold with an array as a key or a spread of something else, and a
+ * typed value that does not fit. The include part (checks 6, 4, 9, 8,
  * 10, 7) covers what runs when PHP includes the file: top-level code, global constants, inherited
  * constants, trait composition, class linking and declaration order. Each part is memoized per file and
  * contents, with what it read.
@@ -26,6 +28,9 @@ final class FileCheck
 {
     /** The built-in interfaces whose own checks the extension models (check 10, condition 6). */
     private const MODELLED_INTERFACES = ['countable', 'arrayaccess', 'stringable', 'jsonserializable', 'traversable', 'iterator', 'iteratoraggregate', 'throwable', 'unitenum', 'backedenum', 'datetimeinterface'];
+
+    /** The names PHP forbids as the alias of an imported class (check 11). */
+    private const RESERVED_CLASS_NAMES = ['self', 'parent', 'static', 'bool', 'false', 'float', 'int', 'null', 'string', 'true', 'void', 'never', 'iterable', 'object', 'mixed'];
 
     /** The magic methods PHP forbids in an enum. */
     private const ENUM_FORBIDDEN_MAGIC = ['__construct', '__destruct', '__clone', '__get', '__set', '__unset', '__isset', '__tostring', '__debuginfo', '__serialize', '__unserialize', '__sleep', '__wakeup', '__set_state'];
@@ -125,7 +130,7 @@ final class FileCheck
         return false;
     }
 
-    // ----- Compile part: checks 5, 3, 1, 2 -----
+    // ----- Compile part: checks 5, 11, 3, 1, 2 -----
 
     public function compilePart(CompiledFile $file): ?ConstantRefusal
     {
@@ -137,6 +142,7 @@ final class FileCheck
             return $this->compile[$key][1];
         }
         [$failure, $dependencies] = $this->lookups->capture(fn (): ?ConstantRefusal => $this->escapes($file)
+            ?? $this->imports($file)
             ?? $this->syntax($file)
             ?? $this->arrayFolds($file)
             ?? $this->typedValues($file));
@@ -185,6 +191,99 @@ final class FileCheck
                     $octal,
                     octdec(substr($octal, 1)) & 0xFF,
                 ), true);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Check 11: PHP stops the whole file with a fatal error when a `use` import takes a reserved name, or a
+     * name that the file also declares for a class-like, a function or a constant ("the name is already in
+     * use"). An import and a declaration whose names differ only in case, or that are in different
+     * namespace blocks, are refused too: the fatal error then depends on the order and the case of the
+     * names, and the refusal says it is an over-approximation where PHP does not fail.
+     */
+    private function imports(CompiledFile $file): ?ConstantRefusal
+    {
+        self::$coverage['check11'] = (self::$coverage['check11'] ?? 0) + 1;
+        $kinds = [Stmt\Use_::TYPE_NORMAL => 'class-like', Stmt\Use_::TYPE_FUNCTION => 'function', Stmt\Use_::TYPE_CONSTANT => 'constant'];
+        // Every declaration of the file, nested ones included, as PHP compiles them: in source order.
+        /** @var array<int, list<array{string, int, int, int}>> $declared kind => [name, position, namespace block, line] */
+        $declared = [Stmt\Use_::TYPE_NORMAL => [], Stmt\Use_::TYPE_FUNCTION => [], Stmt\Use_::TYPE_CONSTANT => []];
+        /** @var list<array{int, Stmt\Use_|Stmt\GroupUse, string|null}> $uses namespace block, statement, namespace */
+        $uses = [];
+        $blocks = [];
+        foreach ($file->statements as $statement) {
+            $blocks[] = $statement instanceof Stmt\Namespace_ ? [$statement->stmts, $statement->name?->toString()] : [[$statement], null];
+        }
+        foreach ($blocks as $block => [$statements, $namespace]) {
+            foreach ($statements as $statement) {
+                if ($statement instanceof Stmt\Use_ || $statement instanceof Stmt\GroupUse) {
+                    $uses[] = [$block, $statement, $namespace];
+                }
+            }
+            foreach ((new NodeFinder())->find($statements, static fn (Node $node): bool => $node instanceof Stmt\ClassLike || $node instanceof Stmt\Function_ || $node instanceof Stmt\Const_) as $node) {
+                if ($node instanceof Stmt\Const_) {
+                    foreach ($node->consts as $const) {
+                        $declared[Stmt\Use_::TYPE_CONSTANT][] = [($const->namespacedName ?? $const->name)->toString(), $const->getStartFilePos(), $block, $const->getStartLine()];
+                    }
+                } elseif (($node instanceof Stmt\ClassLike || $node instanceof Stmt\Function_) && $node->namespacedName !== null) {
+                    $declared[$node instanceof Stmt\Function_ ? Stmt\Use_::TYPE_FUNCTION : Stmt\Use_::TYPE_NORMAL][] = [$node->namespacedName->toString(), $node->getStartFilePos(), $block, $node->getStartLine()];
+                }
+            }
+        }
+        foreach ($uses as [$block, $use, $namespace]) {
+            foreach ($use->uses as $item) {
+                $kind = $use->type !== Stmt\Use_::TYPE_UNKNOWN ? $use->type : $item->type;
+                $target = $use instanceof Stmt\GroupUse ? Node\Name::concat($use->prefix, $item->name)?->toString() ?? $item->name->toString() : $item->name->toString();
+                $alias = $item->getAlias()->toString();
+                if ($kind === Stmt\Use_::TYPE_NORMAL && in_array(strtolower($alias), self::RESERVED_CLASS_NAMES, true)) {
+                    return new ConstantRefusal(RefusalRule::NameInUse, sprintf(
+                        'The import of %s on line %d takes the name %s, which PHP reserves, so PHP stops the whole file with a fatal error. Import it under another name.',
+                        $target,
+                        $item->getStartLine(),
+                        $alias,
+                    ));
+                }
+                if ($kind === Stmt\Use_::TYPE_CONSTANT && in_array(strtolower($alias), ['true', 'false', 'null'], true)) {
+                    // PHP 8.5 compiles it, and then reads the import where the file writes that name.
+                    return new ConstantRefusal(RefusalRule::NameInUse, sprintf(
+                        'The import of %s on line %d takes the name %s of a constant built into the language, which the extension does not model. Import it under another name.',
+                        $target,
+                        $item->getStartLine(),
+                        $alias,
+                    ), overApproximated: true);
+                }
+                if (!isset($kinds[$kind])) {
+                    continue;
+                }
+                $qualified = $namespace === null ? $alias : $namespace . '\\' . $alias;
+                $position = $item->getStartFilePos();
+                foreach ($declared[$kind] as [$name, $at, $declaredIn, $line]) {
+                    $same = $kind === Stmt\Use_::TYPE_CONSTANT ? $target === $name : strcasecmp($target, $name) === 0;
+                    if ($same || strcasecmp($name, $qualified) !== 0) {
+                        continue;
+                    }
+                    $fails = $kind === Stmt\Use_::TYPE_CONSTANT
+                        // PHP looks a constant declared earlier up under the lower-case namespace and the alias as written.
+                        ? ($at < $position && ($namespace === null ? $alias : strtolower($namespace) . '\\' . $alias) === $name && strcasecmp($target, $name) !== 0)
+                            || ($position < $at && $declaredIn === $block && $qualified === $name)
+                        : $at < $position || $declaredIn === $block;
+
+                    return new ConstantRefusal(RefusalRule::NameInUse, sprintf(
+                        'The import of %s on line %d as %s names the %s %s that the file declares on line %d, %s. Rename the import or the declaration.',
+                        $target,
+                        $item->getStartLine(),
+                        $alias,
+                        $kinds[$kind],
+                        $name,
+                        $line,
+                        $fails
+                            ? 'so PHP stops the whole file with a fatal error: the name is already in use'
+                            : 'and PHP stops the whole file with a fatal error for some orders of the two and some cases of their letters, which the extension does not model',
+                    ), overApproximated: !$fails);
+                }
             }
         }
 

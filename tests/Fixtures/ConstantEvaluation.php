@@ -27,6 +27,7 @@ use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeInheritedVsInterface;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeLiteral;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeLz;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeM;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeNameInUse;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeNan;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeNoCases;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CePr;
@@ -34,6 +35,7 @@ use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeQualifiedCase;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeQualifiedDeclared;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeQualifiedGlobal;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeQualifiedUndefined;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeReservedImport;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeScopedBreaks;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeScopedFits;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeTables;
@@ -440,5 +442,17 @@ final class ConstantEvaluation
     public static function qualifiedNameEndingInABuiltInInABody(): int
     {
         return \Nope\PHP_INT_MAX;
+    }
+
+    #[Ensures('$result === 1')]
+    public static function importOfADeclaredNameFailsTheFile(): int
+    {
+        return CeNameInUse::A;
+    }
+
+    #[Ensures('$result === 1')]
+    public static function importUnderAReservedNameFailsTheFile(): int
+    {
+        return CeReservedImport::A;
     }
 }
