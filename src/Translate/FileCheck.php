@@ -19,9 +19,9 @@ use Throwable;
  * The compile part (checks 5, 11, 3, 1, 2) covers what can stop PHP while it compiles a file: an invalid
  * `\u{` escape, an import of a reserved name or of a name the file declares, a constant expression PHP
  * rejects, an array literal PHP may fold with an array as a key or a spread of something else, and a
- * typed value that does not fit. The include part (checks 6, 4, 9, 8,
- * 10, 7) covers what runs when PHP includes the file: top-level code, global constants, inherited
- * constants, trait composition, class linking and declaration order. Each part is memoized per file and
+ * typed value that does not fit. The include part (checks 6, 12, 4, 9,
+ * 8, 10, 7) covers what runs when PHP includes the file: top-level code, names PHP already has, global
+ * constants, inherited constants, trait composition, class linking and declaration order. Each part is memoized per file and
  * contents, with what it read.
  */
 final class FileCheck
@@ -29,8 +29,11 @@ final class FileCheck
     /** The built-in interfaces whose own checks the extension models (check 10, condition 6). */
     private const MODELLED_INTERFACES = ['countable', 'arrayaccess', 'stringable', 'jsonserializable', 'traversable', 'iterator', 'iteratoraggregate', 'throwable', 'unitenum', 'backedenum', 'datetimeinterface'];
 
-    /** The names PHP forbids as the alias of an imported class (check 11). */
+    /** The names PHP forbids as the alias of an imported class (check 11) and as the name of a class-like (check 12). */
     private const RESERVED_CLASS_NAMES = ['self', 'parent', 'static', 'bool', 'false', 'float', 'int', 'null', 'string', 'true', 'void', 'never', 'iterable', 'object', 'mixed'];
+
+    /** The extensions every PHP has: they cannot be disabled when PHP is built (check 12). */
+    private const CORE_EXTENSIONS = ['Core', 'date', 'hash', 'json', 'pcre', 'random', 'Reflection', 'SPL', 'standard'];
 
     /** The magic methods PHP forbids in an enum. */
     private const ENUM_FORBIDDEN_MAGIC = ['__construct', '__destruct', '__clone', '__get', '__set', '__unset', '__isset', '__tostring', '__debuginfo', '__serialize', '__unserialize', '__sleep', '__wakeup', '__set_state'];
@@ -46,6 +49,9 @@ final class FileCheck
 
     /** @var array<string, int> check => times run */
     public static array $coverage = [];
+
+    /** @var array<string, array{string, bool}>|null the constants of the extensions of this process, by PHP's key (check 12) */
+    private static ?array $builtinConstants = null;
 
     public function __construct(
         private readonly ConstantEvaluator $evaluator,
@@ -705,7 +711,7 @@ final class FileCheck
         }
     }
 
-    // ----- Include part: checks 6, 4, 9, 8, 10, 7 -----
+    // ----- Include part: checks 6, 12, 4, 9, 8, 10, 7 -----
 
     /**
      * @return array{?ConstantRefusal, list<string>} the first failure, and the classes the file's declarations need
@@ -722,6 +728,7 @@ final class FileCheck
         [[$failure, $needs], $dependencies] = $this->lookups->capture(function () use ($file): array {
             $needs = $this->needs($file);
             $failure = $this->topLevelCode($file)
+                ?? $this->declaredNames($file)
                 ?? $this->globalConstants($file)[0]
                 ?? $this->forEachClassLike($file, $this->ambiguousConstants(...))
                 ?? $this->forEachClassLike($file, $this->composition(...))
@@ -752,6 +759,176 @@ final class FileCheck
                     $statement->getStartLine(),
                 ));
             }
+        }
+
+        return null;
+    }
+
+    /**
+     * Check 12: a top-level declaration of a name that PHP already has when it reaches it. A class-like
+     * or a function named like one built into PHP or an extension, or declared earlier in the same file,
+     * stops the whole file with a fatal error; a global constant named like a built-in one, or declared
+     * earlier in the same file, makes PHP raise the warning "Constant ... already defined" through the
+     * error handler each time it includes the file; a class-like named like a reserved type, and a constant
+     * named `true`, `false` or `null`, stop PHP while it compiles the file.
+     * PHP compares class-like and function names in any case, and a constant by its namespace in lower
+     * case and its own name as written. A name declared in two files is the duplicate-declarations
+     * assumption (design section 5.3): it depends on which files the program includes.
+     */
+    private function declaredNames(CompiledFile $file): ?ConstantRefusal
+    {
+        self::$coverage['check12'] = (self::$coverage['check12'] ?? 0) + 1;
+        /** @var array<string, array<string, int>> $declared kind => PHP's key of the name => line */
+        $declared = ['class-like' => [], 'function' => [], 'constant' => []];
+        foreach ($file->topLevel as [$statement]) {
+            $names = [];
+            if ($statement instanceof Stmt\ClassLike && $statement->namespacedName !== null) {
+                $name = $statement->namespacedName->toString();
+                $short = $statement->name?->toString() ?? $name;
+                if (in_array(strtolower($short), self::RESERVED_CLASS_NAMES, true)) {
+                    return new ConstantRefusal(RefusalRule::DeclaredName, sprintf(
+                        '%s on line %d takes the name %s, which PHP reserves, so PHP stops the whole file when it compiles it. Rename the class-like.',
+                        self::subject($statement),
+                        $statement->getStartLine(),
+                        $short,
+                    ));
+                }
+                $names[] = ['class-like', $name, strtolower($name), self::subject($statement), $statement->getStartLine(), $this->builtinClassLike($name)];
+            } elseif ($statement instanceof Stmt\Function_ && $statement->namespacedName !== null) {
+                $name = $statement->namespacedName->toString();
+                $names[] = ['function', $name, strtolower($name), sprintf('The function %s()', $name), $statement->getStartLine(), $this->builtinFunction($name)];
+            } elseif ($statement instanceof Stmt\Const_) {
+                foreach ($statement->consts as $const) {
+                    $name = ($const->namespacedName ?? $const->name)->toString();
+                    $short = $const->name->toString();
+                    if (in_array(strtolower($short), ['true', 'false', 'null'], true)) {
+                        return new ConstantRefusal(RefusalRule::DeclaredName, sprintf(
+                            'The constant %s on line %d takes the name %s, which PHP reserves, so PHP stops the whole file when it compiles it. Rename the constant.',
+                            $name,
+                            $const->getStartLine(),
+                            $short,
+                        ));
+                    }
+                    $names[] = ['constant', $name, self::constantKey($name), sprintf('The constant %s', $name), $const->getStartLine(), $this->builtinConstant($name)];
+                }
+            }
+            foreach ($names as [$kind, $name, $key, $subject, $line, $builtin]) {
+                $consequence = $kind === 'constant'
+                    ? sprintf('PHP raises the warning "Constant %s already defined" through the error handler each time it includes the file, and keeps the first value', $name)
+                    : 'PHP stops the whole file with a fatal error when it declares it';
+                if (isset($declared[$kind][$key])) {
+                    return new ConstantRefusal(RefusalRule::DeclaredName, sprintf(
+                        '%s on line %d is declared on line %d of the same file already, so %s. Declare it once.',
+                        $subject,
+                        $line,
+                        $declared[$kind][$key],
+                        $consequence,
+                    ));
+                }
+                if ($builtin !== null) {
+                    [$existing, $everywhere] = $builtin;
+
+                    return new ConstantRefusal(RefusalRule::DeclaredName, sprintf(
+                        '%s on line %d has the name of the %s %s, which is built into %s, so %s. Rename it, or declare it in a namespace.',
+                        $subject,
+                        $line,
+                        $kind,
+                        $existing,
+                        $everywhere ? 'PHP' : 'an extension of PHP',
+                        $everywhere ? $consequence : $consequence . ' where that extension is loaded',
+                    ), overApproximated: !$everywhere);
+                }
+                $declared[$kind][$key] = $line;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The key under which PHP stores a constant: its namespace in lower case, its own name as written.
+     */
+    private static function constantKey(string $name): string
+    {
+        $slash = strrpos($name, '\\');
+
+        return $slash === false ? $name : strtolower(substr($name, 0, $slash)) . substr($name, $slash);
+    }
+
+    /**
+     * The class-like built into PHP or an extension that has this name, in any case, with whether every
+     * PHP has it: from the process that runs PHPStan, and from PHPStan's stubs, which describe extensions
+     * that process may not load. Null when neither knows one.
+     *
+     * @return array{string, bool}|null
+     */
+    private function builtinClassLike(string $name): ?array
+    {
+        if (class_exists($name, false) || interface_exists($name, false) || trait_exists($name, false) || enum_exists($name, false)) {
+            $reflection = new \ReflectionClass($name);
+            if ($reflection->isInternal()) {
+                return [$reflection->getName(), in_array($reflection->getExtensionName(), self::CORE_EXTENSIONS, true)];
+            }
+        }
+        if ($this->lookups->hasClass($name)) {
+            $class = $this->lookups->getClass($name);
+            if ($class->isBuiltin()) {
+                return [$class->getName(), false];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{string, bool}|null as {@see builtinClassLike()}, for a function
+     */
+    private function builtinFunction(string $name): ?array
+    {
+        if (function_exists($name)) {
+            $reflection = new \ReflectionFunction($name);
+            if ($reflection->isInternal()) {
+                return [$reflection->getName() . '()', in_array($reflection->getExtensionName(), self::CORE_EXTENSIONS, true)];
+            }
+        }
+        $fq = new Node\Name\FullyQualified($name);
+        if ($this->lookups->hasFunction($fq, null)) {
+            $function = $this->lookups->getFunction($fq, null);
+            if ($function->isBuiltin()) {
+                return [$function->getName() . '()', false];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{string, bool}|null as {@see builtinClassLike()}, for a constant, by PHP's key of its name
+     */
+    private function builtinConstant(string $name): ?array
+    {
+        $key = self::constantKey($name);
+        if ($key === '__COMPILER_HALT_OFFSET__') {
+            // PHP refuses to declare it, as if it were defined.
+            return [$key, true];
+        }
+        if (self::$builtinConstants === null) {
+            self::$builtinConstants = [];
+            foreach (get_defined_constants(true) as $extension => $constants) {
+                if ($extension === 'user') {
+                    continue;
+                }
+                foreach (array_keys($constants) as $defined) {
+                    self::$builtinConstants[self::constantKey($defined)] ??= [$defined, in_array($extension, self::CORE_EXTENSIONS, true)];
+                }
+            }
+        }
+        if (isset(self::$builtinConstants[$key])) {
+            return self::$builtinConstants[$key];
+        }
+        $fq = new Node\Name\FullyQualified($name);
+        if ($this->lookups->hasConstant($fq, null) && $this->lookups->getConstant($fq, null)->isBuiltin()->yes()) {
+            return [$name, false];
         }
 
         return null;

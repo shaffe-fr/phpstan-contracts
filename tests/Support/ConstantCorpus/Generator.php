@@ -902,6 +902,7 @@ final class Generator
         }
         $this->qualifiedBuiltins();
         $this->importsInUse();
+        $this->declaredNames();
         $this->layout('p6', 'Twice', ['Twice' => ["final class Twice\n{\n    public const A = 1;\n}\n\nfinal class Twice\n{\n    public const A = 2;\n}\n", ['Twice']]], [['const', 'Twice', 'A']]);
     }
 
@@ -956,6 +957,44 @@ final class Generator
             $name = 'Iu' . $n;
             $class = "final class {$name}\n{\n    public const A = 1;\n}\n";
             $this->layout('p6', $name, [$name => [sprintf($template, $class), [$name]]], [['const', $name, 'A']]);
+        }
+    }
+
+    /**
+     * Check 12: a file that declares, next to the read class, a name PHP already has when it includes the
+     * file: a class-like, a function or a global constant built into PHP (in another case for a class-like),
+     * one an extension of PHP may have, or one declared earlier in the same file (a constant in a namespace
+     * block that differs only in case, two in one statement), `null`, and a class-like named like a reserved
+     * type; with names PHP accepts as the
+     * control: built-in names in a namespace, constants that differ in the case of their own name, a function
+     * declared inside another one. The file is written with namespace blocks, so that it has a global one.
+     */
+    private function declaredNames(): void
+    {
+        $rows = [
+            "namespace {\n\nfinal class Directory\n{\n}\n\n}\n",
+            "namespace {\n\ninterface splobserver\n{\n}\n\n}\n",
+            "namespace {\n\nenum php_user_filter\n{\n}\n\n}\n",
+            "namespace {\n\nfunction str_rot13(string \$s): string\n{\n    return \$s;\n}\n\n}\n",
+            "namespace {\n\nconst SORT_NATURAL = 0;\n\n}\n",
+            "namespace {\n\nconst __COMPILER_HALT_OFFSET__ = 1;\n\n}\n",
+            "namespace Dc {\n\nconst DN6 = 1;\nconst DN6 = 2;\n\n}\n",
+            "namespace Dc {\n\nconst DN7 = 1;\n\n}\n\nnamespace dc {\n\nconst DN7 = 2;\n\n}\n",
+            "namespace Dc {\n\nconst DN8 = 1, DN8 = 2;\n\n}\n",
+            "namespace Dc {\n\nfinal class Dn9Other\n{\n}\n\ninterface dn9other\n{\n}\n\n}\n",
+            "namespace Dc {\n\nfunction dn10f(): int\n{\n    return 1;\n}\n\nfunction DN10F(): int\n{\n    return 2;\n}\n\n}\n",
+            "namespace Dc {\n\nconst NULL = 1;\n\n}\n",
+            "namespace Dc\\Dn12 {\n\nfinal class Directory\n{\n}\n\nfunction str_rot13(string \$s): string\n{\n    return \$s;\n}\n\nconst SORT_NATURAL = 0;\nconst __COMPILER_HALT_OFFSET__ = 1;\nconst DN12 = 1;\nconst dn12 = 2;\n\n}\n\nnamespace Dc\\Dn12\\Sub {\n\nconst DN12 = 3;\n\n}\n",
+            "namespace {\n\nfinal class Collator\n{\n}\n\n}\n",
+            "namespace Dc {\n\nfunction dn14f(): void\n{\n    function dn14g(): void\n    {\n    }\n}\n\nfunction dn14g(): void\n{\n}\n\n}\n",
+            "namespace Dc {\n\ntrait VOID\n{\n}\n\n}\n",
+        ];
+        foreach ($rows as $n => $declarations) {
+            $name = 'Dn' . $n;
+            $relative = 'lazy/' . $name . '.php';
+            $this->files[$relative] = "<?php\n\ndeclare(strict_types=1);\n\nnamespace Dc {\n\nfinal class {$name}\n{\n    public const A = 1;\n}\n\n}\n\n" . $declarations;
+            $this->classes[self::NAMESPACE . '\\' . $name] = $relative;
+            $this->entry('p6', $name . '-0', 'const', self::NAMESPACE . '\\' . $name, 'A', ['preload' => [self::NAMESPACE . '\\' . $name], 'program' => $name]);
         }
     }
 

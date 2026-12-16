@@ -19,6 +19,7 @@ enum RefusalRule: string
     case NanArrayIdentity = 'nan-array-identity';
     case InvalidEscape = 'invalid-escape';
     case NameInUse = 'name-in-use';
+    case DeclaredName = 'declared-name';
     case TopLevelCode = 'top-level-code';
     case InternalClass = 'internal-class';
     case ClassName = 'class-name';
@@ -67,7 +68,7 @@ enum RefusalRule: string
     public function failure(): Failure
     {
         return match ($this) {
-            self::InvalidConstantExpression, self::ConstantExpressionFrom85, self::InvalidEscape, self::NameInUse, self::TopLevelCode,
+            self::InvalidConstantExpression, self::ConstantExpressionFrom85, self::InvalidEscape, self::NameInUse, self::DeclaredName, self::TopLevelCode,
             self::IllegalKeyArray, self::SpreadOperand, self::DeclarationOrder, self::TraitConflict, self::AmbiguousConstant,
             self::LinkError, self::LinkUnmodelled, self::DeclaredType, self::BackingType, self::DuplicateCase,
             self::FileUnreadable => Failure::CompileTime,
@@ -83,7 +84,7 @@ enum RefusalRule: string
     public function phpFails(int $phpVersionId): bool
     {
         return match ($this) {
-            self::InvalidConstantExpression, self::InvalidEscape, self::NameInUse, self::IllegalKeyArray, self::IllegalKeyCase,
+            self::InvalidConstantExpression, self::InvalidEscape, self::NameInUse, self::DeclaredName, self::IllegalKeyArray, self::IllegalKeyCase,
             self::SpreadOperand, self::MissingKey, self::NextElementOccupied, self::DivisionByZero, self::NegativeShift,
             self::PureEnumValue, self::Unresolved, self::AmbiguousConstant, self::LinkError, self::NotAccessible,
             self::Cycle, self::DeclaredType, self::DeclaredTypeCase, self::BackingType, self::DuplicateCase,

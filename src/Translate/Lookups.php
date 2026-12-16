@@ -7,6 +7,7 @@ namespace PhpstanContracts\Translate;
 use PhpParser\Node\Name;
 use PHPStan\Reflection\ClassReflection;
 use PHPStan\Reflection\ConstantReflection;
+use PHPStan\Reflection\FunctionReflection;
 use PHPStan\Reflection\NamespaceAnswerer;
 use PHPStan\Reflection\ReflectionProvider;
 
@@ -66,6 +67,20 @@ final class Lookups
         }
 
         return $this->reflection->hasFunction($name, $namespace);
+    }
+
+    public function getFunction(Name $name, ?NamespaceAnswerer $namespace): FunctionReflection
+    {
+        foreach (self::candidates($name, $namespace) as $candidate) {
+            $this->recordSymbol('function:' . strtolower($candidate));
+        }
+        $function = $this->reflection->getFunction($name, $namespace);
+        $file = $function->getFileName();
+        if (!$function->isBuiltin() && $file !== null && is_file($file)) {
+            $this->recordFile($file);
+        }
+
+        return $function;
     }
 
     public function hasConstant(Name $name, ?NamespaceAnswerer $namespace): bool
