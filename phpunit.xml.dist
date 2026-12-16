@@ -27,6 +27,9 @@
         <testsuite name="cache">
             <directory>tests/Cache</directory>
         </testsuite>
+        <testsuite name="differential">
+            <directory>tests/Differential</directory>
+        </testsuite>
         <testsuite name="docs">
             <directory>tests/Docs</directory>
         </testsuite>
