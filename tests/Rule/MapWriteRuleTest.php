@@ -89,6 +89,16 @@ final class MapWriteRuleTest extends RuleFixtureTestCase
                 'aLiteralThenAVariableKeyWriteInOneBranch' => [],
                 'twoLiteralsWithKeysInADifferentOrder' => ['contracts.unsupported: Returns array{x: int, y: int} but the method is declared to return array<string, int>. If the branches build this array with their keys in a different order, the order of the keys is not known here: write the keys in the same order in each branch.'],
                 'writesToAShapeThatIsNotOneLiteral' => ['contracts.unsupported: Writing to an array shape is not supported: build a new shape literal, such as [\'net\' => $net, \'vat\' => $vat].'],
+                'incrementsAKey' => [],
+                'incrementsAndDecrementsFloatValues' => [],
+                'incrementsAKeyPastTheIntRange' => ['contracts.overflow: Possible integer overflow: `$counts[\'n\'] + 1` can leave the PHP int range. Counterexample: $n = 9223372036854775807.'],
+                'incrementsAKeyThatMayBeMissing' => ['contracts.undefinedKey: `$counts[$key]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists($key, $counts)` or `isset($counts[$key])`, or state the range with #[Requires].'],
+                'incrementsAStringValue' => ['contracts.unsupported: A string operand of "+" is not supported: PHP\'s conversion of numeric strings'],
+                'incrementsABoolValue' => ['contracts.unsupported: Expected a number (int or float) but got bool.'],
+                'countsInALoop' => [],
+                'countsInALoopWithAnIncrement' => [],
+                // Any list with a repeated value is a counterexample; the replay test runs the one Z3 picks.
+                'countsInALoopClaimedDistinct' => ['contracts.ensuresViolated: Postcondition #[Ensures(\'count($result) === count($values)\')] can be violated. Counterexample: $values = ['],
             ],
         ]);
     }

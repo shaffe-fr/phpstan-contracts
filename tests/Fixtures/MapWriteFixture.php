@@ -844,4 +844,140 @@ final class MapWriteFixture
 
         return $t;
     }
+
+    /**
+     * `$counts[$key]++` is `$counts[$key] = $counts[$key] + 1`, which PHP computes the same way on an int or a float.
+     *
+     * @param non-decimal-int-string $key
+     * @return array<string, int>
+     */
+    #[Ensures('$result[$key] === 2')]
+    public static function incrementsAKey(string $key): array
+    {
+        $counts = [];
+        $counts[$key] = 1;
+        $counts[$key]++;
+
+        return $counts;
+    }
+
+    /**
+     * @return array<string, float>
+     */
+    #[Ensures('$result["kg"] === 2.5 && $result["g"] === -0.5')]
+    public static function incrementsAndDecrementsFloatValues(): array
+    {
+        $weights = ['kg' => 1.5, 'g' => 0.5];
+        $weights['kg']++;
+        --$weights['g'];
+
+        return $weights;
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    #[Pure]
+    public static function incrementsAKeyPastTheIntRange(int $n): array
+    {
+        $counts = ['n' => $n];
+        $counts['n']++;
+
+        return $counts;
+    }
+
+    /**
+     * PHP warns "Undefined array key" and stores 1.
+     *
+     * @param non-decimal-int-string $key
+     * @return array<string, int>
+     */
+    #[Pure]
+    public static function incrementsAKeyThatMayBeMissing(string $key, bool $known): array
+    {
+        $counts = [];
+        if ($known) {
+            $counts[$key] = 1;
+        }
+        $counts[$key]++;
+
+        return $counts;
+    }
+
+    /**
+     * PHP increments 'x' to 'y' with a deprecation, which is not `+ 1`.
+     *
+     * @return array<string, string>
+     */
+    #[Pure]
+    public static function incrementsAStringValue(): array
+    {
+        $labels = ['a' => 'x'];
+        $labels['a']++;
+
+        return $labels;
+    }
+
+    /**
+     * PHP leaves a bool unchanged with a warning, which is not `+ 1`.
+     *
+     * @return array<string, bool>
+     */
+    #[Pure]
+    public static function incrementsABoolValue(): array
+    {
+        $flags = ['on' => true];
+        $flags['on']++;
+
+        return $flags;
+    }
+
+    /**
+     * @param list<int<0, 3>> $values
+     * @return array<int, int>
+     */
+    #[Requires('count($values) <= 3')]
+    #[Ensures('count($result) <= count($values) && implies(count($values) > 0, $result[$values[0]] >= 1)')]
+    public static function countsInALoop(array $values): array
+    {
+        $counts = [];
+        foreach ($values as $value) {
+            $counts[$value] = ($counts[$value] ?? 0) + 1;
+        }
+
+        return $counts;
+    }
+
+    /**
+     * @param list<int<0, 3>> $values
+     * @return array<int, int>
+     */
+    #[Requires('count($values) <= 3')]
+    #[Ensures('implies(count($values) > 0, array_key_exists($values[0], $result) && $result[$values[0]] >= 1)')]
+    public static function countsInALoopWithAnIncrement(array $values): array
+    {
+        $counts = [];
+        foreach ($values as $value) {
+            $counts[$value] ??= 0;
+            $counts[$value]++;
+        }
+
+        return $counts;
+    }
+
+    /**
+     * @param list<int<0, 3>> $values
+     * @return array<int, int>
+     */
+    #[Requires('count($values) <= 3')]
+    #[Ensures('count($result) === count($values)')]
+    public static function countsInALoopClaimedDistinct(array $values): array
+    {
+        $counts = [];
+        foreach ($values as $value) {
+            $counts[$value] = ($counts[$value] ?? 0) + 1;
+        }
+
+        return $counts;
+    }
 }

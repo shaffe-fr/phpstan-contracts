@@ -975,6 +975,38 @@ final class ReplayFixture
     }
 
     /**
+     * @param list<int<0, 3>> $values
+     * @return array<int, int>
+     */
+    #[Requires('count($values) <= 3')]
+    #[Ensures('count($result) === count($values)')]
+    public static function aMapCountedInALoopClaimedDistinct(array $values): array
+    {
+        $counts = [];
+        foreach ($values as $value) {
+            $counts[$value] = ($counts[$value] ?? 0) + 1;
+        }
+
+        return $counts;
+    }
+
+    /**
+     * @param non-decimal-int-string $key
+     * @return array<string, int>
+     */
+    #[Pure]
+    public static function aMapKeyIncrementedThatMayBeMissing(string $key, bool $known): array
+    {
+        $counts = [];
+        if ($known) {
+            $counts[$key] = 1;
+        }
+        $counts[$key]++;
+
+        return $counts;
+    }
+
+    /**
      * @return array<string, float>
      */
     private static function unitFactors(float $kilograms): array
