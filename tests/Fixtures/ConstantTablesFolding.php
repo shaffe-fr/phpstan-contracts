@@ -34,6 +34,14 @@ final class ConstantTablesFolding
     public const array OF_CASE = ['b' => ConstantTablesFoldingEnumB::B];
     public const array MAP = ['x' => 'y'];
     public const int ZERO = 0;
+    public const int FIVE = 5;
+    public const float WIDENED = self::FIVE;
+    public const float|string WIDENED_UNION = 5;
+    public const int|float NOT_WIDENED = self::FIVE;
+    public const array OF_WIDENED = ['a' => self::WIDENED];
+    public const array OF_WIDENED_UNION = ['a' => self::WIDENED_UNION];
+    public const array OF_NOT_WIDENED = ['a' => self::NOT_WIDENED];
+    public const bool WIDENED_IS_INT = self::WIDENED === 5;
 
     #[Ensures('$result === "b"')]
     public static function negativeThenAutomatic(): string
@@ -218,6 +226,44 @@ final class ConstantTablesFolding
     {
         return ConstantTablesFoldingPrivConst::A;
     }
+    // PHP gives 5.0, so a proof of === 5 would be false.
+    #[Ensures('$result === 5')]
+    public static function widenedInTable(): int|float
+    {
+        return self::OF_WIDENED['a'];
+    }
+    #[Ensures('$result === 5')]
+    public static function widenedUnionInTable(): int|float|string
+    {
+        return self::OF_WIDENED_UNION['a'];
+    }
+    // PHP gives false.
+    #[Ensures('$result === true')]
+    public static function widenedComparedInAnInitializer(): bool
+    {
+        return self::WIDENED_IS_INT;
+    }
+    #[Ensures('$result === 5.0')]
+    public static function widenedReadDirectly(): float
+    {
+        return self::WIDENED;
+    }
+    #[Ensures('$result === 5')]
+    public static function notWidenedInTable(): int|float
+    {
+        return self::OF_NOT_WIDENED['a'];
+    }
+    // PHP throws a TypeError: the value of case B is 5.0.
+    #[Ensures('$result === ConstantTablesFoldingWidenedCase::A')]
+    public static function widenedCaseValue(): ConstantTablesFoldingWidenedCase
+    {
+        return ConstantTablesFoldingWidenedCase::A;
+    }
+}
+enum ConstantTablesFoldingWidenedCase: int
+{
+    case A = 1;
+    case B = ConstantTablesFolding::WIDENED;
 }
 enum ConstantTablesFoldingEnum: string
 {

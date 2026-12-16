@@ -11,6 +11,7 @@ use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Testing\PHPStanTestCase;
 use PHPStan\Type\Constant\ConstantArrayType;
 use PHPStan\Type\Constant\ConstantIntegerType;
+use PHPStan\Type\Type;
 
 require_once __DIR__ . '/../../Fixtures/ConstantTablesFolding.php';
 
@@ -26,7 +27,7 @@ final class ConstantTableFoldingTest extends PHPStanTestCase
      */
     public static function accepted(): array
     {
-        return [['SPREAD'], ['DUPLICATE'], ['NUMERIC_KEYS'], ['ALL_KEYED'], ['STRING_SPREAD']];
+        return [['SPREAD'], ['DUPLICATE'], ['NUMERIC_KEYS'], ['ALL_KEYED'], ['STRING_SPREAD'], ['OF_NOT_WIDENED']];
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('accepted')]
@@ -60,17 +61,46 @@ final class ConstantTableFoldingTest extends PHPStanTestCase
     }
 
     /**
+     * A constant declared float that holds an int is refused inside another initializer.
+     */
+    public function testFoldedInitializerReadingAFloatConstantHoldingAnIntIsNotThePhpValue(): void
+    {
+        foreach (['OF_WIDENED', 'OF_WIDENED_UNION'] as $name) {
+            [, $values] = $this->folded($name);
+            $php = self::evaluated($name);
+            $this->assertIsArray($php);
+            $this->assertSame([5], $values, $name . ': folded');
+            $this->assertSame([5.0], array_values($php), $name . ': PHP');
+        }
+
+        $this->assertSame([true], $this->foldedType('WIDENED_IS_INT')->getConstantScalarValues());
+        $this->assertFalse(self::evaluated('WIDENED_IS_INT'));
+    }
+
+    /**
+     * Through reflection, so that PHPStan, which analyses this test, does not fold it.
+     */
+    private static function evaluated(string $name): mixed
+    {
+        return (new \ReflectionClassConstant(ConstantTablesFolding::class, $name))->getValue();
+    }
+
+    private function foldedType(string $name): Type
+    {
+        $class = self::getContainer()->getByType(ReflectionProvider::class)->getClass(ConstantTablesFolding::class);
+
+        return self::getContainer()->getByType(InitializerExprTypeResolver::class)->getType(
+            $class->getConstant($name)->getValueExpr(),
+            InitializerExprContext::fromClassReflection($class),
+        );
+    }
+
+    /**
      * @return array{list<int|string>, list<mixed>}
      */
     private function folded(string $name): array
     {
-        $class = self::getContainer()->getByType(ReflectionProvider::class)->getClass(ConstantTablesFolding::class);
-        $constant = $class->getConstant($name);
-        $type = self::getContainer()->getByType(InitializerExprTypeResolver::class)->getType(
-            $constant->getValueExpr(),
-            InitializerExprContext::fromClassReflection($class),
-        );
-        $arrays = $type->getConstantArrays();
+        $arrays = $this->foldedType($name)->getConstantArrays();
         $this->assertCount(1, $arrays);
         $this->assertInstanceOf(ConstantArrayType::class, $arrays[0]);
         $this->assertSame([], $arrays[0]->getOptionalKeys());

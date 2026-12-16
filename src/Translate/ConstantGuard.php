@@ -29,6 +29,8 @@ use PHPStan\Reflection\ClassReflection;
 use PHPStan\Reflection\ConstantReflection;
 use PHPStan\Reflection\InitializerExprContext;
 use PHPStan\Reflection\InitializerExprTypeResolver;
+use PHPStan\Type\FloatType;
+use PHPStan\Type\IntegerType;
 use PHPStan\Type\MixedType;
 use PHPStan\Type\NeverType;
 use PHPStan\Type\Type;
@@ -45,7 +47,8 @@ use PHPStan\Type\VerbosityLevel;
  * a float to a string depends on the `precision` ini setting, which PHPStan folds with
  * its own value. That conversion is a concatenation, a `(string)` cast, or an ordering
  * (`<`, `<=`, `>`, `>=`, `<=>`) between a float and a string. Constants referenced by the
- * initializer are checked the same way.
+ * initializer are checked the same way, and one declared float that holds an int is refused
+ * there, because PHPStan folds the initializer with the int where PHP reads a float.
  *
  * A global constant that is not built in is evaluated where it is defined, not where it
  * is read, so only the float-to-string conversion is looked for in its initializer: what
@@ -486,7 +489,7 @@ final class ConstantGuard
                 $node instanceof Cast\String_ => $this->floatToString([$node->expr], $types, $where),
                 self::isOrdering($node) => $this->floatComparedToString($node, $types, $where),
                 self::intOperands($node) !== [] => $deprecations ? $this->floatToInt(self::intOperands($node), $types, $where) ?? $this->nullKey(self::arrayKeys($node), $types, $where) : null,
-                $node instanceof ClassConstFetch => $this->classConstant($node, $class, $where, $seen, $deprecations),
+                $node instanceof ClassConstFetch => $this->classConstant($node, $types, $class, $where, $seen, $deprecations),
                 $node instanceof ConstFetch => $this->globalConstant($node, $types, $where, $seen, $deprecations),
                 default => null,
             };
@@ -613,7 +616,7 @@ final class ConstantGuard
     /**
      * @param array<string, true> $seen
      */
-    private function classConstant(ClassConstFetch $fetch, ?ClassReflection $context, string $where, array &$seen, bool $deprecations): ?string
+    private function classConstant(ClassConstFetch $fetch, InitializerExprContext $types, ?ClassReflection $context, string $where, array &$seen, bool $deprecations): ?string
     {
         if (!$fetch->class instanceof Name || !$fetch->name instanceof Identifier) {
             return sprintf('%s reads a class constant dynamically.', $where);
@@ -639,7 +642,43 @@ final class ConstantGuard
             return sprintf('%s reads %s::%s, which cannot be resolved.', $where, $class->getDisplayName(), $name);
         }
 
-        return $this->constant($class->getConstant($name), $seen, $deprecations);
+        $constant = $class->getConstant($name);
+        // The walk runs even when the constant is refused here, so that the files it reads are recorded.
+        $widened = $this->widenedRefusal($fetch, $constant, $types, $where);
+        $walked = $this->constant($constant, $seen, $deprecations);
+
+        return $widened ?? $walked;
+    }
+
+    /**
+     * PHP stores `const float F = 5;` as 5.0, and so does PHPStan when F is read directly, but it folds
+     * another initializer that reads F (`['a' => self::F]`, `self::F === 5`) with the int 5.
+     */
+    private function widenedRefusal(ClassConstFetch $fetch, ClassConstantReflection $constant, InitializerExprContext $types, string $where): ?string
+    {
+        $native = $constant->getNativeType();
+        if (
+            !$constant->hasNativeType()
+            || $native === null
+            || !$native->isSuperTypeOf(new IntegerType())->no()
+            || $native->isSuperTypeOf(new FloatType())->no()
+        ) {
+            return null;
+        }
+        $folded = $this->initializers->getType($fetch, $types);
+        if ($folded->isInteger()->no()) {
+            return null;
+        }
+
+        return sprintf(
+            '%s reads %s::%s, which is declared %s and written as the int %s: PHP turns it into a float, but PHPStan reads it there as the int. Write the value of %s as a float.',
+            $where,
+            $constant->getDeclaringClass()->getDisplayName(),
+            $constant->getName(),
+            $native->describe(VerbosityLevel::typeOnly()),
+            $folded->describe(VerbosityLevel::value()),
+            $constant->getName(),
+        );
     }
 
     /**
