@@ -98,7 +98,7 @@ final class InitializerInterpreter
     public const SYNTAX_REFUSALS = [
         'empty-dim', 'operator', 'static', 'prefixed-special', 'self-without-class', 'parent-without-parent', 'class-of-expression',
         'computed-name', 'new-in-member', 'new-class', 'argument-unpack', 'argument-placeholder', 'positional-after-named',
-        'duplicate-named', 'by-reference', 'from-8-5', 'other',
+        'duplicate-named', 'by-reference', 'from-8-5', 'other', 'dropped-branch',
     ];
 
     public const SUPPORTED_CONSTANTS = 'true, false, null, PHP_INT_MAX, PHP_INT_MIN, PHP_INT_SIZE, PHP_FLOAT_EPSILON, PHP_FLOAT_MAX, PHP_FLOAT_MIN, PHP_FLOAT_DIG, NAN, INF and the M_* math constants of PHP';
@@ -492,15 +492,20 @@ final class InitializerInterpreter
     public static function unsupportedNode(Expr $expr, bool $newAllowed, string $subject, CompileScope $scope): ?ConstantRefusal
     {
         $found = null;
-        // A construct PHP rejects while it compiles the file.
-        $refuse = static function (string $condition, string $construct, string $instruction) use (&$found, $subject): void {
+        // A construct PHP rejects while it compiles the file, unless it is in a branch PHP drops (see $visit).
+        $refuse = static function (string $condition, string $construct, string $instruction, bool $dropped) use (&$found, $subject): void {
             self::$coverage['syntax-refused:' . $condition] = (self::$coverage['syntax-refused:' . $condition] ?? 0) + 1;
+            if ($dropped) {
+                self::$coverage['syntax-refused:dropped-branch'] = (self::$coverage['syntax-refused:dropped-branch'] ?? 0) + 1;
+            }
             $found = new ConstantRefusal(RefusalRule::InvalidConstantExpression, sprintf(
-                '%s uses %s, which PHP does not accept in a constant expression, so PHP stops the whole file when it compiles it. %s',
+                $dropped
+                    ? '%s uses %s, which PHP does not accept in a constant expression, in a branch of a ternary, ?: or ??: PHP drops that branch while it compiles the file when it can compute the condition, and stops the whole file otherwise, which the extension does not model. %s'
+                    : '%s uses %s, which PHP does not accept in a constant expression, so PHP stops the whole file when it compiles it. %s',
                 $subject,
                 $construct,
                 $instruction,
-            ));
+            ), overApproximated: $dropped);
         };
         // A construct PHP accepts or rejects depending on what it can compute while compiling, which the extension does not model.
         $unmodelled = static function (string $condition, string $construct, string $instruction) use (&$found, $subject): void {
@@ -512,35 +517,45 @@ final class InitializerInterpreter
                 $instruction,
             ), overApproximated: true);
         };
-        $visit = static function (Node $node) use (&$visit, &$found, $refuse, $unmodelled, $newAllowed, $subject, $scope): void {
+        // $dropped: the node is in a branch of a ternary, of ?: or of ?? that PHP drops while it compiles when
+        // it can compute the condition (zend_eval_const_expr() folds the condition first and compiles only the
+        // branch it takes), so a construct it rejects there stops the file only when it cannot; && and || keep
+        // both sides.
+        $visit = static function (Node $node, bool $dropped) use (&$visit, &$found, $refuse, $unmodelled, $newAllowed, $subject, $scope): void {
             if ($found !== null) {
                 return;
             }
             if ($node instanceof Expr\Cast || ($node instanceof Expr\Closure && $node->static && $node->uses === []) || self::firstClassCallable($node)) {
                 self::$coverage['syntax-refused:from-8-5'] = (self::$coverage['syntax-refused:from-8-5'] ?? 0) + 1;
+                if ($dropped) {
+                    self::$coverage['syntax-refused:dropped-branch'] = (self::$coverage['syntax-refused:dropped-branch'] ?? 0) + 1;
+                }
                 $found = new ConstantRefusal(RefusalRule::ConstantExpressionFrom85, sprintf(
-                    '%s uses %s, which PHP accepts in a constant expression only from PHP 8.5, so PHP 8.3 and 8.4 stop the whole file when they compile it. Write the value as a literal.',
+                    $dropped
+                        ? '%s uses %s, which PHP 8.3 and 8.4 do not accept in a constant expression, in a branch of a ternary, ?: or ??: they drop that branch while they compile the file when they can compute the condition, and stop the whole file otherwise, which the extension does not model. Write the value as a literal.'
+                        : '%s uses %s, which PHP accepts in a constant expression only from PHP 8.5, so PHP 8.3 and 8.4 stop the whole file when they compile it. Write the value as a literal.',
                     $subject,
                     self::construct($node),
-                ));
+                ), overApproximated: $dropped);
 
                 return;
             }
             if (!in_array($node::class, self::SYNTAX_PRODUCTIONS, true)) {
                 if ($node instanceof BinaryOp) {
-                    $refuse('operator', 'the operator ' . $node->getOperatorSigil(), 'Write the value with the operators listed in Class constants.');
+                    $refuse('operator', 'the operator ' . $node->getOperatorSigil(), 'Write the value with the operators listed in Class constants.', $dropped);
                 } else {
-                    $refuse('other', self::construct($node), 'Write the value as a literal.');
+                    $refuse('other', self::construct($node), 'Write the value as a literal.', $dropped);
                 }
 
                 return;
             }
             $children = [];
+            $branches = [];
             if ($node instanceof Expr\ClassConstFetch) {
                 $isClass = $node->name instanceof Node\Identifier && $node->name->toLowerString() === 'class';
                 if (!$node->class instanceof Name) {
                     if ($isClass) {
-                        $refuse('class-of-expression', '::class on an expression', 'Write the class name.');
+                        $refuse('class-of-expression', '::class on an expression', 'Write the class name.', $dropped);
                     } else {
                         $unmodelled('class-of-expression', 'a constant of a class given by an expression', 'Write the class name.');
                     }
@@ -549,24 +564,24 @@ final class InitializerInterpreter
                 }
                 $special = self::specialName($node->class);
                 if ($special !== null && $special[0] === 'static') {
-                    $refuse('static', self::written($node->class) . '::', 'Use self:: instead.');
+                    $refuse('static', self::written($node->class) . '::', 'Use self:: instead.', $dropped);
 
                     return;
                 }
                 if ($isClass) {
                     // PHP reads `\self::class` and `namespace\parent::class` as `self::class` and `parent::class`.
                     if ($special !== null && $special[0] === 'self' && $scope === CompileScope::NoClass) {
-                        $refuse('self-without-class', 'self::class outside a class', 'Write the class name.');
+                        $refuse('self-without-class', 'self::class outside a class', 'Write the class name.', $dropped);
 
                         return;
                     }
                     if ($special !== null && $special[0] === 'parent' && ($scope === CompileScope::NoClass || $scope === CompileScope::ClassWithoutParent)) {
-                        $refuse('parent-without-parent', 'parent::class where there is no parent class', 'Write the class name.');
+                        $refuse('parent-without-parent', 'parent::class where there is no parent class', 'Write the class name.', $dropped);
 
                         return;
                     }
                 } elseif ($special !== null && $special[1]) {
-                    $refuse('prefixed-special', 'the class name ' . self::written($node->class), 'Write self:: or parent:: without a namespace.');
+                    $refuse('prefixed-special', 'the class name ' . self::written($node->class), 'Write self:: or parent:: without a namespace.', $dropped);
 
                     return;
                 } elseif (!$node->name instanceof Node\Identifier) {
@@ -576,12 +591,12 @@ final class InitializerInterpreter
                 }
             } elseif ($node instanceof Expr\New_) {
                 if (!$newAllowed) {
-                    $refuse('new-in-member', 'new', 'Create the object in a method instead.');
+                    $refuse('new-in-member', 'new', 'Create the object in a method instead.', $dropped);
 
                     return;
                 }
                 if ($node->class instanceof Node\Stmt\Class_) {
-                    $refuse('new-class', 'new with an anonymous class', 'Declare the class and create it by its name.');
+                    $refuse('new-class', 'new with an anonymous class', 'Declare the class and create it by its name.', $dropped);
 
                     return;
                 }
@@ -592,11 +607,11 @@ final class InitializerInterpreter
                 }
                 $special = self::specialName($node->class);
                 if ($special !== null && ($special[0] === 'static' || $special[1])) {
-                    $refuse('new-class', 'new ' . self::written($node->class), 'Write self, parent or the class name.');
+                    $refuse('new-class', 'new ' . self::written($node->class), 'Write self, parent or the class name.', $dropped);
 
                     return;
                 }
-                $found = self::unsupportedArguments($node->args, false, $subject);
+                $found = self::unsupportedArguments($node->args, false, $subject, $dropped);
                 if ($found !== null) {
                     return;
                 }
@@ -608,7 +623,7 @@ final class InitializerInterpreter
             } elseif ($node instanceof Expr\Array_) {
                 foreach ($node->items as $item) {
                     if ($item->byRef) {
-                        $refuse('by-reference', 'an array element taken by reference', 'Remove the &.');
+                        $refuse('by-reference', 'an array element taken by reference', 'Remove the &.', $dropped);
 
                         return;
                     }
@@ -619,7 +634,7 @@ final class InitializerInterpreter
                 }
             } elseif ($node instanceof Expr\ArrayDimFetch) {
                 if ($node->dim === null) {
-                    $refuse('empty-dim', '[] to read an element', 'Write the key of the element.');
+                    $refuse('empty-dim', '[] to read an element', 'Write the key of the element.', $dropped);
 
                     return;
                 }
@@ -633,18 +648,25 @@ final class InitializerInterpreter
                 $children = [$node->var];
             } elseif ($node instanceof Expr\UnaryMinus || $node instanceof Expr\UnaryPlus || $node instanceof Expr\BitwiseNot || $node instanceof Expr\BooleanNot) {
                 $children = [$node->expr];
+            } elseif ($node instanceof BinaryOp\Coalesce) {
+                $children = [$node->left];
+                $branches = [$node->right];
             } elseif ($node instanceof BinaryOp) {
                 $children = [$node->left, $node->right];
             } elseif ($node instanceof Expr\Ternary) {
-                $children = $node->if === null ? [$node->cond, $node->else] : [$node->cond, $node->if, $node->else];
+                $children = [$node->cond];
+                $branches = $node->if === null ? [$node->else] : [$node->if, $node->else];
             }
             // Scalars, magic constants and constant fetches have no part left to check.
             self::$coverage['syntax:' . $node::class] = (self::$coverage['syntax:' . $node::class] ?? 0) + 1;
             foreach ($children as $child) {
-                $visit($child);
+                $visit($child, $dropped);
+            }
+            foreach ($branches as $branch) {
+                $visit($branch, true);
             }
         };
-        $visit($expr);
+        $visit($expr, false);
 
         return $found;
     }
@@ -654,18 +676,24 @@ final class InitializerInterpreter
      * rejects, as a refusal; null when the argument list is accepted.
      *
      * @param array<Node> $args
+     * @param bool $dropped the `new` is in a branch that PHP drops when it can compute the condition
      */
-    public static function unsupportedArguments(array $args, bool $attribute, string $subject): ?ConstantRefusal
+    public static function unsupportedArguments(array $args, bool $attribute, string $subject, bool $dropped = false): ?ConstantRefusal
     {
         $found = null;
-        $refuse = static function (string $condition, string $construct, string $instruction) use (&$found, $subject): void {
+        $refuse = static function (string $condition, string $construct, string $instruction) use (&$found, $subject, $dropped): void {
             self::$coverage['syntax-refused:' . $condition] = (self::$coverage['syntax-refused:' . $condition] ?? 0) + 1;
+            if ($dropped) {
+                self::$coverage['syntax-refused:dropped-branch'] = (self::$coverage['syntax-refused:dropped-branch'] ?? 0) + 1;
+            }
             $found = new ConstantRefusal(RefusalRule::InvalidConstantExpression, sprintf(
-                '%s uses %s, which PHP does not accept in a constant expression, so PHP stops the whole file when it compiles it. %s',
+                $dropped
+                    ? '%s uses %s, which PHP does not accept in a constant expression, in a branch of a ternary, ?: or ??: PHP drops that branch while it compiles the file when it can compute the condition, and stops the whole file otherwise, which the extension does not model. %s'
+                    : '%s uses %s, which PHP does not accept in a constant expression, so PHP stops the whole file when it compiles it. %s',
                 $subject,
                 $construct,
                 $instruction,
-            ));
+            ), overApproximated: $dropped);
         };
         $named = [];
         foreach ($args as $arg) {

@@ -8,6 +8,7 @@ use PhpstanContracts\Attribute\Ensures;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeSyntaxArguments;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeSyntaxDeclare;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeSyntaxDim;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeSyntaxDropped;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeSyntaxFits;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeSyntaxParent;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeSyntaxPipe;
@@ -77,5 +78,11 @@ final class ConstantSyntax
     public static function readWithADim(): int
     {
         return CeSyntaxFits::C;
+    }
+
+    #[Ensures('$result === 1')]
+    public static function parentClassInABranchPhpDrops(): int
+    {
+        return CeSyntaxDropped::A;
     }
 }

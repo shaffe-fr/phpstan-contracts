@@ -16,6 +16,7 @@ final class ConstantRefusal extends Exception
      * @param bool $escalated the file check made it fail the file, whatever its rule says
      * @param bool $overApproximated the model requires more than PHP does here (a whole enum load PHP does not perform, a file check)
      * @param bool $memoizable false only for the stack guard of the budget and for a cycle, whose messages depend on where the evaluation started, and for what they caused
+     * @param ConstantRefusal|null $wrapped the refusal this one wraps, with its own flags, so that the differential test can check what the inner one claims about PHP
      */
     public function __construct(
         public readonly RefusalRule $rule,
@@ -23,6 +24,7 @@ final class ConstantRefusal extends Exception
         public readonly bool $escalated = false,
         public readonly bool $overApproximated = false,
         public readonly bool $memoizable = true,
+        public readonly ?ConstantRefusal $wrapped = null,
     ) {
         parent::__construct($message);
     }
@@ -43,6 +45,7 @@ final class ConstantRefusal extends Exception
             $this->escalated || $escalate,
             $this->overApproximated || $overApproximate,
             $this->memoizable,
+            $this,
         );
     }
 }

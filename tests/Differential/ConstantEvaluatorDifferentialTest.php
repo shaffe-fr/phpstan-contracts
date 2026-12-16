@@ -42,7 +42,11 @@ use Symfony\Component\Process\Process;
  * - A7: every node class the syntax pass of the file check accepts in a constant expression has, in every
  *   context of {@see Generator::SYNTAX_TEMPLATES}, an entry the evaluator accepts, so A1 compared that
  *   acceptance with PHP's compiler in every configuration; and every condition under which the syntax
- *   pass refuses a node was reached.
+ *   pass refuses a node was reached;
+ * - A8: a refusal of the file check that says PHP fails (its rule says so, and neither it nor what it
+ *   wraps is an escalation or an over-approximation) is a failure of PHP in at least one configuration:
+ *   the file wrapper is always flagged, so A2 alone never checks what the file check claims about PHP.
+ *   Checks 1 and 2 are exempt ({@see CONDITIONAL_FILE_RULES}).
  *
  * This is the empirical half of the argument that what the extension accepts is what PHP does; the
  * structural half is the closed grammar with its refusing default.
@@ -77,6 +81,14 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
 
     /** The rules no corpus entry can reach: they have their own unit tests, or guard a state no program creates. */
     private const UNREACHED_RULES = [RefusalRule::HostUnexpected, RefusalRule::Budget, RefusalRule::FileUnreadable, RefusalRule::CaseList];
+
+    /**
+     * The rules of checks 1 and 2 of the file check, exempt from A8: they fail a file where PHP may compute
+     * a key, a spread or a typed value while it compiles, which depends on the load order and, for a case
+     * value, on the version, and their messages say "when it computes ... while compiling"; a case value
+     * that does not fit fails every load of its enum.
+     */
+    private const CONDITIONAL_FILE_RULES = [RefusalRule::IllegalKeyArray, RefusalRule::SpreadOperand, RefusalRule::DeclaredType, RefusalRule::BackingType, RefusalRule::DuplicateCase];
 
     /** The rules the file check raises and handles itself, so that no entry ends with them. */
     private const FILE_CHECK_RULES = [RefusalRule::TraitScope];
@@ -256,6 +268,10 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
             if (($entry['link'] ?? false) && $refusal->rule === RefusalRule::LinkError && $allOk) {
                 $failures[] = sprintf('A2 %s: refused with link-error, which says PHP rejects the declaration, but PHP gives %s: %s', $label, self::short((string) reset($php)), $refusal->getMessage());
             }
+            $claim = self::fileClaim($refusal);
+            if ($claim !== null && $claim->rule->phpFails(PHP_VERSION_ID) && !in_array($claim->rule, self::CONDITIONAL_FILE_RULES, true) && $allOk) {
+                $failures[] = sprintf('A8 %s: the file check refused with %s, which says PHP fails there, but PHP gives %s: %s', $label, $claim->rule->value, self::short((string) reset($php)), $refusal->getMessage());
+            }
         }
         $evaluatorTime = microtime(true) - $started - $phpTime;
 
@@ -278,6 +294,20 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         }
         self::assertSame([], array_slice($failures, 0, 60), $summary . "\n" . count($failures) . ' disagreements.');
         self::assertGreaterThan(6000, $accepted, 'The corpus accepts a large part of the grammar.');
+    }
+
+    /**
+     * The refusal of the file check inside the file wrapper of an entry's refusal, when it claims what PHP
+     * does: neither it nor anything it wraps escalates or over-approximates (those flags carry outwards).
+     */
+    private static function fileClaim(ConstantRefusal $refusal): ?ConstantRefusal
+    {
+        $inner = $refusal->wrapped;
+        if (!str_starts_with($refusal->getMessage(), self::MESSAGES['file check wrapper']) || $inner === null || str_starts_with($inner->getMessage(), self::MESSAGES['file check wrapper'])) {
+            return null;
+        }
+
+        return $inner->escalated || $inner->overApproximated ? null : $inner;
     }
 
     /**

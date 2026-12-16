@@ -903,6 +903,7 @@ final class Generator
         $this->qualifiedBuiltins();
         $this->importsInUse();
         $this->declaredNames();
+        $this->droppedBranches();
         $this->layout('p6', 'Twice', ['Twice' => ["final class Twice\n{\n    public const A = 1;\n}\n\nfinal class Twice\n{\n    public const A = 2;\n}\n", ['Twice']]], [['const', 'Twice', 'A']]);
     }
 
@@ -995,6 +996,20 @@ final class Generator
             $this->files[$relative] = "<?php\n\ndeclare(strict_types=1);\n\nnamespace Dc {\n\nfinal class {$name}\n{\n    public const A = 1;\n}\n\n}\n\n" . $declarations;
             $this->classes[self::NAMESPACE . '\\' . $name] = $relative;
             $this->entry('p6', $name . '-0', 'const', self::NAMESPACE . '\\' . $name, 'A', ['preload' => [self::NAMESPACE . '\\' . $name], 'program' => $name]);
+        }
+    }
+
+    /**
+     * Constructs PHP rejects in a constant expression, in a branch that PHP drops while it compiles when
+     * it computes the condition: PHP includes the file, and the file check refuses it as an
+     * over-approximation; with && and ||, which keep both sides, PHP stops the file.
+     */
+    private function droppedBranches(): void
+    {
+        $forms = ['1 ?: parent::class', 'true ? 1 : [1][]', '1 ?? parent::class', 'false ? parent::class : 1', 'true ? 1 : static::A', 'true ? 1 : (int) 1.5', 'false && parent::class', 'true || [1][]'];
+        foreach ($forms as $n => $form) {
+            $name = 'Db' . $n;
+            $this->layout('p6', $name, [$name => [sprintf(self::SYNTAX_TEMPLATES['member'], $name, $form), [$name]]], [['const', $name, 'A'], ['const', $name, 'S']]);
         }
     }
 

@@ -40,6 +40,8 @@ final class ConstantSyntaxRuleTest extends RuleFixtureTestCase
             'pipeInAnAnalysedFile' => [self::WRAP . 'ConstantSyntaxAnalysedPipe when it loads that class, and part of that file is refused: The attribute argument on line 12 uses the operator |>'],
             'parentClassWithAParentAndInATrait' => [],
             'readWithADim' => [],
+            // PHP gives CeSyntaxDroppedOther::B === 1: it drops the branch of ?: while it compiles the file.
+            'parentClassInABranchPhpDrops' => [self::WRAP . 'ConstantEvaluation\\CeSyntaxDropped when it loads that class, and part of that file is refused: The initializer of PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeSyntaxDroppedOther::B uses parent::class where there is no parent class, which PHP does not accept in a constant expression, in a branch of a ternary, ?: or ??: PHP drops that branch while it compiles the file when it can compute the condition, and stops the whole file otherwise, which the extension does not model. Write the class name.'],
         ];
         $verified = (string) (new ReflectionClass(ConstantSyntax::class))->getFileName();
         $analysed = array_map(static fn (string $name): string => __DIR__ . '/../Fixtures/' . $name . '.php', ['ConstantSyntaxAnalysed', 'ConstantSyntaxAnalysedParent', 'ConstantSyntaxAnalysedPipe']);
