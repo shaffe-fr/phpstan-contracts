@@ -16,6 +16,8 @@ use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeCaseNamed;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeCaseNamedTwo;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeCollision;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeConcatOperand;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeCycleA;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeCycleB;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeDiamond;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeEi;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeEscape;
@@ -468,5 +470,24 @@ final class ConstantEvaluation
     public static function arrayInAConcatenationIsRefused(): string
     {
         return CeConcatOperand::S;
+    }
+
+    // PHP names the constant whose initializer closes the cycle: CeCycleB::Y.
+    #[Ensures('$result === 1')]
+    public static function cycleThroughAnotherClassIsRefused(): int
+    {
+        return CeCycleA::X;
+    }
+
+    #[Ensures('$result === 1')]
+    public static function cycleFromTheOtherEndIsRefused(): int
+    {
+        return CeCycleB::Y;
+    }
+
+    #[Ensures('$result === 1')]
+    public static function constantThatReadsItselfIsRefused(): int
+    {
+        return CeCycleA::S;
     }
 }

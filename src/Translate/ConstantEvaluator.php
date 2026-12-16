@@ -37,7 +37,7 @@ final class ConstantEvaluator implements MemberSource
     /** @var array<string, array{bool, mixed, array<string, string>, int, Dependencies}> memo key => [accepted, value or refusal, touched classes, height, what it read] */
     private array $members = [];
 
-    /** @var array<string, true> the member keys being evaluated */
+    /** @var array<string, array{string, string}> the members being evaluated, outermost first: key => [scope class, name] */
     private array $stack = [];
 
     /** @var array<int, array<string, string>> the classes touched by each evaluation in progress, innermost last */
@@ -496,13 +496,19 @@ final class ConstantEvaluator implements MemberSource
             return $result;
         }
         if (isset($this->stack[$key])) {
-            throw new ConstantRefusal(RefusalRule::Cycle, sprintf('The initializer of %s::%s refers to itself through %s::%s, so PHP throws an Error. Break the cycle.', $scopeClass, $name, $scopeClass, $name));
+            // The member evaluated last is the one whose initializer reads $key again: PHP names it.
+            [$closingClass, $closingName] = end($this->stack);
+            throw new ConstantRefusal(RefusalRule::Cycle, array_key_last($this->stack) === $key
+                ? sprintf('The initializer of %s::%s reads itself, so PHP throws an Error. Break the cycle.', $scopeClass, $name)
+                : sprintf('The initializer of %s::%s refers to itself through %s::%s, so PHP throws an Error. Break the cycle.', $scopeClass, $name, $closingClass, $closingName),
+                // Not kept for the other members of the cycle, so that a read of each names the cycle from its own end.
+                memoizable: false);
         }
         if (count($this->stack) >= self::MAX_HEIGHT) {
             throw new ConstantRefusal(RefusalRule::Budget, sprintf('The initializer of %s::%s builds a value larger than the extension evaluates (a chain of constants over %d). Split the table.', $scopeClass, $name, self::MAX_HEIGHT), memoizable: false);
         }
 
-        $this->stack[$key] = true;
+        $this->stack[$key] = [$scopeClass, $name];
         $this->touched[] = [];
         $this->heights[] = 0;
         try {

@@ -15,7 +15,7 @@ final class ConstantRefusal extends Exception
     /**
      * @param bool $escalated the file check made it fail the file, whatever its rule says
      * @param bool $overApproximated the model requires more than PHP does here (a whole enum load PHP does not perform, a file check)
-     * @param bool $memoizable false only for the stack guard of the budget, and for what it caused
+     * @param bool $memoizable false only for the stack guard of the budget and for a cycle, whose messages depend on where the evaluation started, and for what they caused
      */
     public function __construct(
         public readonly RefusalRule $rule,
