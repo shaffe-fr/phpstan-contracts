@@ -1620,33 +1620,49 @@ final class FileCheck
         ));
     }
 
-    /** @var array<string, list<string>> path key => the files its declarations need */
+    /** @var array<string, array{list<string>, Dependencies}> path key => [the files its declarations need, what computing them read] */
     private array $edges = [];
 
     /**
      * The other files the top-level declarations of a file need: the edges of the need graph.
+     * Every call records what computing the edges read, also when they come from the memo: the file
+     * that asks is checked against these edges, so its result depends on the files that decide them.
      *
      * @return list<string>
      */
     private function edges(string $key): array
     {
         if (isset($this->edges[$key])) {
-            return $this->edges[$key];
-        }
-        $this->edges[$key] = [];
-        $file = $this->evaluator->file($key);
-        if (is_string($file)) {
-            return [];
-        }
-        $edges = [];
-        foreach ($this->needs($file) as $need) {
-            $path = $this->lookups->getClass($need)->getFileName();
-            if ($path !== null && LoadedFiles::key($path) !== $key) {
-                $edges[LoadedFiles::key($path)] = true;
-            }
-        }
+            $this->lookups->replay($this->edges[$key][1]);
 
-        return $this->edges[$key] = array_keys($edges);
+            return $this->edges[$key][0];
+        }
+        // The in-progress entry: a file reached again while its own edges are computed has none yet.
+        $this->edges[$key] = [[], new Dependencies()];
+        try {
+            [$edges, $dependencies] = $this->lookups->capture(function () use ($key): array {
+                $file = $this->evaluator->file($key);
+                if (is_string($file)) {
+                    return [];
+                }
+                $edges = [];
+                foreach ($this->needs($file) as $need) {
+                    $path = $this->lookups->getClass($need)->getFileName();
+                    if ($path !== null && LoadedFiles::key($path) !== $key) {
+                        $edges[LoadedFiles::key($path)] = true;
+                    }
+                }
+
+                return array_keys($edges);
+            });
+        } catch (Throwable $error) {
+            unset($this->edges[$key]);
+
+            throw $error;
+        }
+        $this->edges[$key] = [$edges, $dependencies];
+
+        return $edges;
     }
 
     /**

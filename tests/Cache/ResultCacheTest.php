@@ -737,6 +737,89 @@ final class ResultCacheTest extends TestCase
         self::assertSame([], $failures, 'stale proofs');
     }
 
+    /**
+     * The edges of the need graph of check 7 (the files that the declarations of a file need) are memoized
+     * for the whole run. `First` and `Second` verify a read of `Holder1` and of `Holder2`: both holders have a
+     * global constant that reads `Other`, and `Other` has one that reads `Deep`. First reads `Deep` when it
+     * visits `Other`. Second does not visit `Other`, its parent, and takes the edges of `Other` from the
+     * memo. `Deep` then needs `Holder2`: Second must be analysed again, and refused like First, although
+     * only what the memoized edges read tells its cache that `Deep.php` matters. One worker, so that both
+     * files share the memo as they do when a project runs on one process.
+     */
+    public function testAFileThatTakesTheEdgesFromTheMemoDependsOnTheFilesThatDecidedThem(): void
+    {
+        $z3 = $this->requireZ3();
+        $this->project = $this->edgesProject($z3);
+
+        self::assertSame([], $this->analyse(false)['errors'], 'cold run');
+        $warm = $this->analyse(true);
+        self::assertSame([], $warm['errors'], 'warm run');
+        self::assertStringContainsString('Result cache restored. 0 files will be reanalysed.', $warm['stderr'], 'the warm run uses the result cache');
+
+        file_put_contents($this->project . '/lib/Deep.php', self::edgesFile("class Deep extends Holder2\n{\n    public const X = 1;\n}"));
+        $edited = $this->analyse(true);
+
+        self::assertStringContainsString('Result cache restored', $edited['stderr']);
+        foreach (['src/First.php', 'src/Second.php'] as $file) {
+            $matching = array_filter(
+                $edited['errors'][$file] ?? [],
+                static fn (array $error): bool => $error['identifier'] === 'contracts.unsupported' && str_contains($error['message'], 'and loading that file needs this file again'),
+            );
+            self::assertNotSame([], $matching, sprintf('%s reports the declaration-order refusal (%s)', $file, self::restored($edited['stderr'])));
+        }
+    }
+
+    private static function edgesFile(string $declarations, string $imports = ''): string
+    {
+        return "<?php\n\ndeclare(strict_types=1);\n\nnamespace CacheEdges;\n\n" . $imports . $declarations . "\n";
+    }
+
+    private function edgesProject(string $z3): string
+    {
+        $temp = realpath(sys_get_temp_dir());
+        self::assertIsString($temp);
+        $project = $temp . DIRECTORY_SEPARATOR . 'phpstan-contracts-edges-' . bin2hex(random_bytes(6));
+        mkdir($project);
+        mkdir($project . '/src');
+        mkdir($project . '/lib');
+
+        $verified = static fn (string $class, string $extends, string $holder): string => self::edgesFile(
+            sprintf("final class %s%s\n{\n    #[Ensures('\$result === %s::K')]\n    public static function check(): int\n    {\n        return 1;\n    }\n}", $class, $extends, $holder),
+            "use PhpstanContracts\\Attribute\\Ensures;\n\n",
+        );
+        $holder = static fn (string $class): string => self::edgesFile(sprintf("const %s = Other::X;\n\nclass %s\n{\n    public const K = 1;\n}", strtoupper($class) . '_CONSTANT', $class));
+        file_put_contents($project . '/src/First.php', $verified('First', '', 'Holder1'));
+        file_put_contents($project . '/src/Second.php', $verified('Second', ' extends Other', 'Holder2'));
+        file_put_contents($project . '/lib/Holder1.php', $holder('Holder1'));
+        file_put_contents($project . '/lib/Holder2.php', $holder('Holder2'));
+        file_put_contents($project . '/lib/Other.php', self::edgesFile("const OTHER_CONSTANT = Deep::X;\n\nclass Other\n{\n    public const X = 1;\n}"));
+        file_put_contents($project . '/lib/Deep.php', self::edgesFile("class Deep\n{\n    public const X = 1;\n}"));
+
+        $root = dirname(__DIR__, 2);
+        $quote = static fn (string $value): string => "'" . str_replace("'", "''", str_replace('\\', '/', $value)) . "'";
+        file_put_contents($project . '/phpstan.neon', implode("\n", [
+            'includes:',
+            "\t- " . $quote($root . '/extension.neon'),
+            'parameters:',
+            "\tlevel: 0",
+            "\tpaths:",
+            "\t\t- src",
+            "\tscanDirectories:",
+            "\t\t- lib",
+            "\ttmpDir: tmp",
+            "\tparallel:",
+            "\t\tmaximumNumberOfProcesses: 1",
+            "\tbootstrapFiles:",
+            "\t\t- " . $quote($root . '/vendor/autoload.php'),
+            "\tcontracts:",
+            "\t\tz3Binary: " . $quote($z3),
+            "\t\tcacheDirectory: null",
+            '',
+        ]));
+
+        return $project;
+    }
+
     private function applyEdit(string $label, string $file, ?string $search, string $replace): void
     {
         $path = $this->project . '/' . $file;
