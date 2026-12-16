@@ -153,6 +153,27 @@ final class IntervalProverTest extends TestCase
         self::assertFalse($this->prover->proves('(< 2 (L_len l))', sprintf(self::INT, '(+ before 1)')));
     }
 
+    public function testTheIntsOfMapsAndUnionsAreNotBoundedWithoutWhatTheirDomainStates(): void
+    {
+        // A map value is bounded only at a key that is present, and its accessor is not a list's.
+        $this->prover->assume('(and (>= (M_len m) 0) (<= (M_len m) 1073741824))');
+        $this->prover->boundElements('m', 0, 100);
+        $this->prover->define('val', '(select (M_vals m) 0)');
+        self::assertFalse($this->prover->proves('(< 0 (M_len m))', sprintf(self::INT, '(+ val 1)')), 'key 0 can be missing from a map of length 1');
+        $this->prover->define('key', '(select (M_keys m) 0)');
+        self::assertFalse($this->prover->proves('(< 0 (M_len m))', sprintf(self::INT, '(+ key 1)')));
+
+        // An int in one of two ranges has no bound of either range.
+        $this->prover->assume('(or (and (>= alt 0) (<= alt 10)) (and (>= alt 20) (<= alt 30)))');
+        self::assertFalse($this->prover->proves('true', '(<= alt 10)'));
+        self::assertFalse($this->prover->proves('true', '(>= alt 20)'));
+
+        // The payload of a union member is in its range only where the tester holds.
+        $this->prover->assume('(or (not ((_ is U_int u) u)) (and (>= (U_int_v u) 0) (<= (U_int_v u) 10)))');
+        self::assertFalse($this->prover->proves('true', '(<= (U_int_v u) 10)'));
+        self::assertFalse($this->prover->proves('((_ is U_int u) u)', sprintf(self::INT, '(+ (U_int_v u) 1)')), 'a tester is an atom, not a bound');
+    }
+
     public function testASumOverAnUnrolledLoopStaysBounded(): void
     {
         $this->prover->assume('(and (>= (L_len l) 0) (<= (L_len l) 1073741824))');

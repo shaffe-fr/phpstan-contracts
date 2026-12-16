@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace PhpstanContracts\Tests\Solver;
 
+use LogicException;
 use PhpstanContracts\Smt\Smt;
 use PhpstanContracts\Smt\Sort;
 use PhpstanContracts\Smt\Term;
+use PhpstanContracts\Smt\UnionMember;
+use PhpstanContracts\Smt\UnionSort;
 use PhpstanContracts\Tests\Support\RequiresZ3;
 use PhpstanContracts\Tests\Support\Z3Evaluator;
+use PhpstanContracts\Translate\ContainerWidening;
 use PhpstanContracts\Translate\DomainBuilder;
 use PhpstanContracts\Translate\Encoding;
 use PhpstanContracts\Translate\VarSpec;
@@ -20,6 +24,8 @@ use Random\Randomizer;
 /**
  * An obligation that the bounds settle is never sent to Z3, so a mistake there would hide a bug. Here
  * Z3 is asked anyway, on random methods: whatever the bounds settle, Z3 must prove from the same script.
+ * The methods mix bounded ints with the ints of unions, maps, widened lists and constant tables, whose
+ * bounds only hold under a tester, a key or a length.
  */
 final class IntervalProverSoundnessTest extends TestCase
 {
@@ -88,17 +94,98 @@ final class IntervalProverSoundnessTest extends TestCase
         $encoding->assert($domains->constraint($listSpec, $list, true));
         $encoding->registerInput($list, $listSpec);
         $terms[] = Smt::listLength($list);
+
+        // The sorts of unions and maps, built as MethodEncoder builds an input: the domain, then registerInput()
+        // and, for a map, registerMap(). Their ints are where a bound must not come from: a payload outside its
+        // tester, a range that is one of several alternatives, a map value at a key that may be missing, a widened
+        // cell beyond the length.
+        $union = Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::string())]));
+        $unionSpec = new VarSpec($union, members: array_map(
+            fn (UnionMember $member): VarSpec => $member->sort->isInt() ? $this->range() : new VarSpec(Sort::string()),
+            $union->union->members ?? [],
+        ));
+        $intMember = $union->union?->positionOf(Sort::int()) ?? throw new LogicException('The union has an int member.');
+        $mixed = $this->input($encoding, $domains, 'u', $unionSpec);
+        $terms[] = Smt::unionPayload($mixed, $intMember);
+        $terms[] = $this->input($encoding, $domains, 'a', new VarSpec(Sort::int(), alternatives: [$this->range(), $this->range()]));
+        $byName = $this->input($encoding, $domains, 'm', new VarSpec(Sort::map(Sort::string(), Sort::int()), element: $this->range(), key: new VarSpec(Sort::string())));
+        $byId = $this->input($encoding, $domains, 'n', new VarSpec(Sort::map(Sort::int(), Sort::int()), element: $this->range(), key: new VarSpec(Sort::int())));
+        $terms[] = Smt::mapLength($byName);
+        $terms[] = Smt::mapLength($byId);
+        $mixedList = $this->input($encoding, $domains, 'ul', new VarSpec(Sort::list($union), element: $unionSpec));
+        $names = [Smt::stringLiteral('a'), Smt::stringLiteral('b')];
+        $ids = [Smt::int(0), Smt::int($this->random->getInt(1, 3))];
+        foreach ([...$names, ...$ids] as $key) {
+            // A key the method mentions before the body gets its instances among the assumptions.
+            if ($this->random->getInt(0, 1) === 1) {
+                $encoding->registerKey($key);
+            }
+        }
+        $unit = $this->input($encoding, $domains, 'unit', new VarSpec(Sort::string(), alternatives: [
+            new VarSpec(Sort::string(), constant: 'a'),
+            new VarSpec(Sort::string(), constant: 'c'),
+        ]));
+        $encoding->registerKey($unit);
+
         if ($this->random->getInt(0, 1) === 1) {
             $encoding->assert($this->condition($terms));
         }
         $encoding->endAssumptions();
 
+        $widened = null;
+        $table = null;
         $path = Smt::bool(true);
         $claims = [];
         for ($step = 0; $step < 12; ++$step) {
             $left = $this->pick($terms);
             $right = $this->pick($terms);
-            switch ($this->random->getInt(0, 9)) {
+            switch ($this->random->getInt(0, 15)) {
+                case 10:
+                    $tester = Smt::unionIs($mixed, $intMember);
+                    $path = $encoding->define('pc', Smt::all($path, $this->random->getInt(0, 2) === 0 ? Smt::not($tester) : $tester));
+                    break;
+                case 11:
+                    [$map, $key] = $this->random->getInt(0, 1) === 1 ? [$byName, $this->pick($names)] : [$byId, $this->pick($ids)];
+                    $encoding->registerKey($key);
+                    if ($this->random->getInt(0, 3) !== 0) {
+                        $path = $encoding->define('pc', Smt::all($path, Smt::mapHasKey($map, $key)));
+                    }
+                    $terms[] = $encoding->define('val', Smt::mapValue($map, $key));
+                    break;
+                case 12:
+                    $key = Smt::int($this->random->getInt(0, 3));
+                    $item = Smt::listItem($mixedList, $key);
+                    if ($this->random->getInt(0, 3) !== 0) {
+                        $path = $encoding->define('pc', Smt::all($path, Smt::compare('<', $key, Smt::listLength($mixedList))));
+                    }
+                    if ($this->random->getInt(0, 1) === 1) {
+                        $path = $encoding->define('pc', Smt::all($path, Smt::unionIs($item, $intMember)));
+                    }
+                    $terms[] = $encoding->define('payload', Smt::unionPayload($item, $intMember));
+                    break;
+                case 13:
+                    // `list<int<a, b>>` returned as `list<int|string>`: a fresh list that axioms tie to the input list.
+                    $widened ??= ContainerWidening::widen($encoding, $list, Sort::list($union), static fn (Term $value): Term => ContainerWidening::intoUnion($encoding, $value, $union));
+                    $key = Smt::int($this->random->getInt(0, 3));
+                    if ($this->random->getInt(0, 3) !== 0) {
+                        $path = $encoding->define('pc', Smt::all($path, Smt::compare('<', $key, Smt::listLength($widened))));
+                    }
+                    $terms[] = $encoding->define('cell', Smt::unionPayload(Smt::listItem($widened, $key), $intMember));
+                    break;
+                case 14:
+                    // A constant table, `['a' => lo, 'b' => hi][$unit]`, read as the array literal it is written as.
+                    if ($table === null) {
+                        $sort = Sort::map(Sort::string(), Sort::int());
+                        $table = $encoding->define('table', Smt::mapLiteral($sort, $names, [Smt::int($this->bound()), Smt::int($this->bound())], $encoding->fresh('base', $sort)));
+                    }
+                    if ($this->random->getInt(0, 3) !== 0) {
+                        $path = $encoding->define('pc', Smt::all($path, Smt::mapHasKey($table, $unit)));
+                    }
+                    $terms[] = $encoding->define('entry', Smt::mapValue($table, $unit));
+                    break;
+                case 15:
+                    $terms[] = $encoding->define('t', Smt::ite(Smt::unionIs($mixed, $intMember), Smt::unionPayload($mixed, $intMember), $left));
+                    break;
                 case 0:
                     $path = $encoding->define('pc', Smt::all($path, $encoding->define('cond', $this->condition($terms))));
                     break;
@@ -137,9 +224,30 @@ final class IntervalProverSoundnessTest extends TestCase
             $claims[] = [$path, Smt::not(Smt::eq($this->pick($terms), Smt::int(0)))];
             $claims[] = [$path, $this->condition($terms)];
             $claims[] = [$path, Smt::hasKey($list, Smt::int($this->random->getInt(0, 3)))];
+            $claims[] = [$path, $this->pick([
+                Smt::unionIs($mixed, $intMember),
+                Smt::mapHasKey($byName, $this->pick($names)),
+                Smt::mapHasKey($byId, $this->pick($ids)),
+                Smt::compare('<', Smt::int($this->random->getInt(0, 3)), Smt::listLength($mixedList)),
+            ])];
         }
 
         return [$encoding, $claims];
+    }
+
+    /**
+     * An input of the method as MethodEncoder declares it: its domain, then what the bounds and the map keys learn from it.
+     */
+    private function input(Encoding $encoding, DomainBuilder $domains, string $name, VarSpec $spec): Term
+    {
+        $term = $encoding->declareInput($name, $spec->sort);
+        $encoding->assert($domains->constraint($spec, $term, true));
+        $encoding->registerInput($term, $spec);
+        if ($spec->sort->isMap()) {
+            $encoding->registerMap($term, $spec);
+        }
+
+        return $term;
     }
 
     /**
