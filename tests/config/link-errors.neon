@@ -1,0 +1,4 @@
+# The fixtures of AssumedLinkErrorsTest, analysed as a user's level-0 run would, with no extension.
+parameters:
+	level: 0
+	phpVersion: 80300

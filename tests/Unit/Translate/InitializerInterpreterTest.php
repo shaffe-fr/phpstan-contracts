@@ -72,6 +72,8 @@ final class InitializerInterpreterTest extends TestCase
         yield 'invalid escape' => ['"\u{zz}"', RefusalRule::InvalidEscape];
         yield 'octal escape over 377' => ['"\400"', RefusalRule::OctalEscapeOverflow];
         yield 'nullsafe' => ['E::A?->name', RefusalRule::OutsideGrammar];
+        yield 'an array over the element budget' => ['[' . implode(', ', array_fill(0, PhpValues::MAX_ARRAY_ELEMENTS + 1, '1')) . ']', RefusalRule::Budget];
+        yield 'a string over the byte budget' => [sprintf("'%1\$s' . '%1\$s'", str_repeat('a', intdiv(PhpValues::MAX_STRING_BYTES, 2) + 1)), RefusalRule::Budget];
     }
 
     #[DataProvider('refusals')]
