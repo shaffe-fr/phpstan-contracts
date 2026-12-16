@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhpstanContracts\Tests\Rule;
 
 use PhpstanContracts\Tests\Fixtures\AnnotatedFinal;
+use PhpstanContracts\Tests\Fixtures\BuiltinKinds\BuiltinKindsReader;
 use PhpstanContracts\Tests\Fixtures\ConstantFixture;
 use PhpstanContracts\Tests\Fixtures\ConstantInitializers;
 use PhpstanContracts\Tests\Fixtures\ConstantOutsider;
@@ -231,6 +232,20 @@ final class ConstantRuleTest extends RuleFixtureTestCase
         ]);
     }
 
+    /**
+     * The kind of a built-in constant that a typed constant reads comes from php-src, not from the PHP that runs
+     * the analysis: PHP_ZTS, an int on PHP 8.3 and a bool from 8.4, is refused on every PHP (the 8.3 analysis
+     * used to prove the read of A, while PHP 8.4 and 8.5 stop on loading the file).
+     */
+    public function testZtsHolderIsRefusedWhateverPhpRunsTheAnalysis(): void
+    {
+        $this->assertOutcomes([
+            BuiltinKindsReader::class => [
+                'constantNextToABuildConstant' => ['contracts.unsupported: PHP_ZTS'],
+                'constantNextToBuiltInConstantsOfOneKind' => [],
+            ],
+        ]);
+    }
     /**
      * Each constant is evaluated by the extension as PHP evaluates it, and accepted only when that
      * evaluation is exact and the files PHP compiles and includes for the read cannot fail.

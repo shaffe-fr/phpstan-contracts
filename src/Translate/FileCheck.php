@@ -464,7 +464,7 @@ final class FileCheck
                     $failure = match ($refusal->failure()) {
                         Failure::RunTime => null,
                         Failure::CompileTime => $refusal,
-                        Failure::Conservative => $this->mayBreakFold($position, $item->unpack)
+                        Failure::Conservative => $this->mayBreakFold($position, $item->unpack, $namespace)
                             ? $refusal->wrap($item->unpack
                                 ? sprintf('%s spreads a value that the extension cannot evaluate, and PHP stops the whole file with a fatal error if it computes anything but an array there while compiling: ', $subject)
                                 : sprintf('%s has an array key that the extension cannot evaluate, and PHP stops the whole file with a fatal error if it computes an array there while compiling: ', $subject), true)
@@ -491,56 +491,43 @@ final class FileCheck
         return $failure;
     }
 
-    private function mayBreakFold(Expr $position, bool $spread): bool
+    private function mayBreakFold(Expr $position, bool $spread, ?string $namespace): bool
     {
-        $kinds = $this->kinds($position);
+        $kinds = $this->kinds($position, $namespace);
 
         return $spread ? ($kinds & ~ValueKinds::ARRAY) !== 0 : ($kinds & (ValueKinds::ARRAY | ValueKinds::ANY)) !== 0;
     }
 
-    private function kinds(Expr $expr): int
+    /**
+     * The kinds of value an expression of a file in that namespace can have whatever its operands are. The
+     * kind of a built-in constant comes from {@see BuiltinConstantKinds}, never from the PHP that runs the
+     * analysis, so that the verdict is the same on every machine.
+     */
+    public function kinds(Expr $expr, ?string $namespace): int
     {
         return ValueKinds::of(
             $expr,
-            static function (Expr\ConstFetch $fetch): int {
-                $name = ltrim($fetch->name->toString(), '\\');
+            function (Expr\ConstFetch $fetch) use ($namespace): int {
                 if ($fetch->name->isQualified()) {
                     return ValueKinds::ANY;
                 }
-                foreach (get_defined_constants(true) as $category => $constants) {
-                    if ($category !== 'user' && array_key_exists($name, $constants)) {
-                        return self::kindOfValue($constants[$name]);
-                    }
+                $name = ltrim($fetch->name->toString(), '\\');
+                // PHP reads an unqualified name in the namespace first, and that constant can have any value.
+                if (!$fetch->name->isFullyQualified() && $namespace !== null && $namespace !== '' && $this->evaluator->hasNamespacedConstant($namespace . '\\' . $name)) {
+                    return ValueKinds::ANY;
                 }
 
-                return ValueKinds::ANY;
+                return BuiltinConstantKinds::ofGlobal($name);
             },
             function (Expr\ClassConstFetch $fetch): int {
                 if (!$fetch->class instanceof Node\Name || !$fetch->name instanceof Node\Identifier || !$this->lookups->hasClass($fetch->class->toString())) {
                     return ValueKinds::ANY;
                 }
                 $class = $this->lookups->getClass($fetch->class->toString());
-                $constant = $class->getName() . '::' . $fetch->name->toString();
-                if (!$class->isBuiltin() || !defined($constant)) {
-                    return ValueKinds::ANY;
-                }
 
-                return self::kindOfValue(constant($constant));
+                return $class->isBuiltin() ? BuiltinConstantKinds::ofClassConstant($class->getName(), $fetch->name->toString()) : ValueKinds::ANY;
             },
         );
-    }
-
-    private static function kindOfValue(mixed $value): int
-    {
-        return match (true) {
-            is_int($value) => ValueKinds::INT,
-            is_float($value) => ValueKinds::FLOAT,
-            is_string($value) => ValueKinds::STRING,
-            is_bool($value) => ValueKinds::BOOL,
-            $value === null => ValueKinds::NULL,
-            is_array($value) => ValueKinds::ARRAY,
-            default => ValueKinds::OBJECT,
-        };
     }
 
     /**
@@ -574,6 +561,7 @@ final class FileCheck
                 ),
                 DeclaredType::fromNode($node->type, null, null),
                 $node->default,
+                $namespace,
                 $what,
             );
         });
@@ -604,6 +592,7 @@ final class FileCheck
                             ),
                         DeclaredType::fromNode($type, null, null),
                         $const->value,
+                        $namespace,
                         $what,
                     );
                     if ($failure !== null) {
@@ -631,6 +620,7 @@ final class FileCheck
                             ),
                         DeclaredType::fromNode($type, null, null),
                         $item->default,
+                        $namespace,
                         $what,
                     );
                     if ($failure !== null) {
@@ -659,7 +649,7 @@ final class FileCheck
                     if ($refusal->failure() === Failure::CompileTime) {
                         return $refusal;
                     }
-                    $kinds = $this->kinds($statement->expr);
+                    $kinds = $this->kinds($statement->expr, $namespace);
                     if (($kinds & ValueKinds::ANY) === 0 && $kinds === ($backing === 'int' ? ValueKinds::INT : ValueKinds::STRING)) {
                         continue;
                     }
@@ -689,7 +679,7 @@ final class FileCheck
     /**
      * @param callable(): mixed $evaluate the value, fitted to the type
      */
-    private function typedOutcome(callable $evaluate, DeclaredType $type, Expr $initializer, string $what): ?ConstantRefusal
+    private function typedOutcome(callable $evaluate, DeclaredType $type, Expr $initializer, ?string $namespace, string $what): ?ConstantRefusal
     {
         try {
             $evaluate();
@@ -704,7 +694,7 @@ final class FileCheck
             return match ($refusal->failure()) {
                 Failure::RunTime => null,
                 Failure::CompileTime => $refusal,
-                Failure::Conservative => $type->fitsKinds($this->kinds($initializer))
+                Failure::Conservative => $type->fitsKinds($this->kinds($initializer, $namespace))
                     ? null
                     : $refusal->wrap(sprintf('%s is declared %s, and the extension cannot evaluate its value to check that it fits: ', $what, $type->written), true),
             };
