@@ -244,6 +244,16 @@ final class FileCheck
             }
         }
 
+        if ($found !== []) {
+            $context = match (true) {
+                $node instanceof Node\Param => 'C2',
+                $node instanceof Node\Attribute => 'C3',
+                $node instanceof Stmt\Const_ => 'C5',
+                default => 'C1',
+            };
+            self::$coverage[$context] = (self::$coverage[$context] ?? 0) + 1;
+        }
+
         return $found;
     }
 
@@ -274,6 +284,7 @@ final class FileCheck
                 try {
                     $value = $this->evaluator->interpreter()->evaluate($position, $scope, $subject);
                 } catch (ConstantRefusal $refusal) {
+                    self::$coverage['rule:' . $refusal->rule->value] = (self::$coverage['rule:' . $refusal->rule->value] ?? 0) + 1;
                     $failure = match ($refusal->failure()) {
                         Failure::RunTime => null,
                         Failure::CompileTime => $refusal,
@@ -465,6 +476,7 @@ final class FileCheck
                         ? $this->evaluator->caseMember($class, $case)
                         : $this->evaluator->interpreter()->evaluate($statement->expr, $scope, sprintf('The value of case %s::%s', $display, $case));
                 } catch (ConstantRefusal $refusal) {
+                    self::$coverage['rule:' . $refusal->rule->value] = (self::$coverage['rule:' . $refusal->rule->value] ?? 0) + 1;
                     if ($refusal->failure() === Failure::RunTime) {
                         continue;
                     }
@@ -508,6 +520,7 @@ final class FileCheck
 
             return null;
         } catch (ConstantRefusal $refusal) {
+            self::$coverage['rule:' . $refusal->rule->value] = (self::$coverage['rule:' . $refusal->rule->value] ?? 0) + 1;
             if (in_array($refusal->rule, [RefusalRule::DeclaredType, RefusalRule::BackingType, RefusalRule::DuplicateCase], true)) {
                 return $refusal;
             }

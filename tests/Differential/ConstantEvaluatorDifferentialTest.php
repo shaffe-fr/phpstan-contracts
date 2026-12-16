@@ -4,13 +4,22 @@ declare(strict_types=1);
 
 namespace PhpstanContracts\Tests\Differential;
 
+use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\BinaryOp;
+use PhpParser\Node\Scalar;
+use PhpParser\Node\Stmt;
 use PhpstanContracts\Tests\Support\ConstantCorpus\Generator;
 use PhpstanContracts\Translate\ConstantEvaluator;
 use PhpstanContracts\Translate\ConstantRefusal;
+use PhpstanContracts\Translate\DeclaredType;
 use PhpstanContracts\Translate\EnumCaseValue;
+use PhpstanContracts\Translate\EvaluationScope;
+use PhpstanContracts\Translate\FileCheck;
+use PhpstanContracts\Translate\InitializerInterpreter;
 use PhpstanContracts\Translate\LoadedFiles;
 use PhpstanContracts\Translate\PhpValues;
 use PhpstanContracts\Translate\RefusalRule;
+use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Testing\PHPStanTestCase;
 use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
@@ -22,10 +31,15 @@ use Symfony\Component\Process\Process;
  *
  * - A1: an accepted value is the value PHP gives in every configuration, with no diagnostic;
  * - A2: a refusal whose rule says PHP fails (and that is not marked as an over-approximation) is a
- *   failure of PHP in at least one configuration;
+ *   failure of PHP in at least one configuration; so is a `link-error` refusal of a class-like the
+ *   corpus marks as one PHP rejects;
  * - A3: an entry PHP evaluates without a diagnostic in every configuration is accepted, or refused by a
  *   rule that does not claim that PHP fails, or by an over-approximation;
- * - A5: no evaluation ends in `host-unexpected`, a failure of the operand rules.
+ * - A4: every production of the interpreter, every refusal rule, every check of the file check with its
+ *   contexts and the reasons of check 10, and every form of the declaration order is reached;
+ * - A5: no evaluation ends in `host-unexpected`, a failure of the operand rules;
+ * - A6: the evaluator's outcomes on P1 to P6 are those of `tests/Fixtures/ConstantCorpus/golden.txt`,
+ *   regenerated with `CONTRACTS_UPDATE_CONSTANT_GOLDEN=1` on one PHP version and checked on the others.
  *
  * This is the empirical half of the argument that what the extension accepts is what PHP does; the
  * structural half is the closed grammar with its refusing default.
@@ -35,9 +49,47 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
 {
     private const SHARD = 2000;
 
-    private const JOBS = 4;
+    /** The most oracle processes at once, unless `CONTRACTS_CONSTANT_ORACLE_JOBS` says otherwise; at least 4. */
+    private const MAX_JOBS = 8;
+
+    private const GOLDEN = __DIR__ . '/../Fixtures/ConstantCorpus/golden.txt';
+
+    /** The rules no corpus entry can reach: they have their own unit tests, or guard a state no program creates. */
+    private const UNREACHED_RULES = [RefusalRule::HostUnexpected, RefusalRule::Budget, RefusalRule::FileUnreadable, RefusalRule::CaseList];
+
+    /** The rules the file check raises and handles itself, so that no entry ends with them. */
+    private const FILE_CHECK_RULES = [RefusalRule::TraitScope];
+
+    /** A text of each reason of check 10 (conditions 1 to 7, rule M), of the declaration order and of the wrappers. */
+    private const MESSAGES = [
+        'condition 1, not a trait' => 'which is not a trait',
+        'condition 1, adaptations' => 'adapts its traits',
+        'condition 2, two traits' => 'gets the method m() from both',
+        'condition 2, parent and interface' => 'inherits the method m()',
+        'condition 3, trait property' => 'which declares the property',
+        'condition 3, forbidden magic method' => 'which declares the magic method',
+        'condition 3, other magic method' => 'which declares the method __helper()',
+        'condition 4, readonly class' => 'is a readonly class and uses the trait',
+        'condition 5, interface twice' => 'names the interface',
+        'condition 5, enum interface' => 'which every enum implements already',
+        'condition 6, built-in interface' => 'an interface built into PHP or an extension',
+        'condition 6, UnitEnum' => 'implements UnitEnum but is not an enum',
+        'condition 6, Traversable' => 'implements Traversable without Iterator or IteratorAggregate',
+        'condition 6, Throwable' => 'implements Throwable without extending Exception or Error',
+        'condition 7, hook' => 'with a hook',
+        'condition 7, asymmetric visibility' => 'with asymmetric visibility',
+        'declaration order, later in the file' => 'which is declared later in the same file',
+        'declaration order, cycle of files' => 'needs this file again',
+        'unresolved need' => 'which cannot be resolved, so PHP throws a "not found" Error while it includes the file',
+        'include wrapper' => 'runs when PHP includes the file, and is refused',
+        'file check wrapper' => 'PHP compiles the whole file that declares',
+        'enum load wrapper' => 'evaluates all its cases and constants when one is read',
+    ];
 
     private static ?string $corpus = null;
+
+    /** @var array{int, int} processes started, and of them the restarts after a fatal error */
+    private array $processes = [0, 0];
 
     /**
      * @return list<string>
@@ -54,6 +106,9 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
                 require $directory . '/' . $classmap[$class];
             }
         });
+        // PHPStan finds the global constants a test may read among those the process has defined, as the
+        // `files` of Composer's autoloader define the fixtures' ones.
+        require_once $directory . '/lazy/globals.php';
         $neon = $directory . '/corpus.neon';
         if (!is_file($neon)) {
             file_put_contents($neon, sprintf("# corpus %s\nparameters:\n\tscanDirectories:\n\t\t- %s\n", basename($directory), str_replace('\\', '/', $directory)));
@@ -64,20 +119,21 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
 
     /**
      * The corpus directory, generated when it does not exist yet. Its name is a hash of the generator,
-     * the oracle and the fixtures, so an edited generator never reuses a stale corpus.
+     * the oracle, the fixtures, the seed and the size, so an edited generator never reuses a stale corpus.
      */
     private static function corpus(): string
     {
         if (self::$corpus !== null) {
             return self::$corpus;
         }
+        [$seed, $size] = self::sampling();
         $fixtures = __DIR__ . '/../Fixtures/ConstantEvaluation';
         $sources = [__DIR__ . '/../Support/ConstantCorpus/Generator.php', __DIR__ . '/../Support/ConstantCorpus/oracle.php', ...(glob($fixtures . '/*.php') ?: [])];
         sort($sources);
-        $hash = hash('sha256', implode("\0", array_map(static fn (string $file): string => (string) file_get_contents($file), $sources)));
+        $hash = hash('sha256', implode("\0", [...array_map(static fn (string $file): string => (string) file_get_contents($file), $sources), (string) $seed, (string) $size]));
         $directory = sys_get_temp_dir() . '/phpstan-contracts-constant-corpus/' . substr($hash, 0, 16);
         if (!is_file($directory . '/entries.json')) {
-            [$files, $classes, $entries, $shared] = (new Generator())->generate($fixtures);
+            [$files, $classes, $entries, $shared] = (new Generator($seed, $size))->generate($fixtures);
             foreach ($files as $relative => $code) {
                 $path = $directory . '/' . $relative;
                 if (!is_dir(dirname($path))) {
@@ -93,13 +149,28 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         return self::$corpus = $directory;
     }
 
+    /**
+     * @return array{int, int} the seed and the number of random programs (P7)
+     */
+    private static function sampling(): array
+    {
+        $seed = getenv('CONTRACTS_CONSTANT_CORPUS_SEED');
+        $size = getenv('CONTRACTS_CONSTANT_CORPUS_SIZE');
+
+        return [
+            is_string($seed) && $seed !== '' ? (int) $seed : Generator::DEFAULT_SEED,
+            is_string($size) && $size !== '' ? (int) $size : Generator::DEFAULT_RANDOM_PROGRAMS,
+        ];
+    }
+
     public function testTheEvaluatorAgreesWithPhp(): void
     {
         $started = microtime(true);
-        // The evaluator keeps every member it evaluated, some thirteen thousand here.
-        ini_set('memory_limit', '2G');
+        // The evaluator keeps every member it evaluated, some twenty thousand here.
+        ini_set('memory_limit', '3G');
         $directory = self::corpus();
-        /** @var list<array{id: string, kind: string, class: string, member: string, arg?: int|string, props?: list<string>, fixture?: bool}> $entries */
+        [$seed, $size] = self::sampling();
+        /** @var list<array{id: string, family: string, kind: string, class: string, member: string, arg?: int|string, props?: list<string>, fixture?: bool, preload?: list<string>, link?: bool}> $entries */
         $entries = json_decode((string) file_get_contents($directory . '/entries.json'), true, flags: JSON_THROW_ON_ERROR);
         /** @var list<string> $shared */
         $shared = json_decode((string) file_get_contents($directory . '/shared.json'), true, flags: JSON_THROW_ON_ERROR);
@@ -107,32 +178,46 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         $classmap = require $directory . '/classmap.php';
 
         $configurations = self::configurations();
-        $outcomes = [];
-        foreach ($configurations as $name => [$mode, $flags]) {
-            $outcomes[$name] = $this->runPhp($directory, $entries, $shared, $classmap, $mode, $flags);
+        $outcomes = $this->runPhp($directory, $entries, $shared, $classmap, $configurations);
+        $dump = [];
+        foreach ($entries as $index => $entry) {
+            $dump[] = $entry['id'] . "\t" . implode("\t", array_map(static fn (array $outcome): string => self::short($outcome[$index] ?? 'missing'), $outcomes));
         }
+        file_put_contents($directory . '/php-outcomes.txt', implode("\n", $dump));
         $phpTime = microtime(true) - $started;
 
+        InitializerInterpreter::$coverage = [];
+        ConstantEvaluator::$coverage = [];
+        FileCheck::$coverage = [];
         $evaluator = self::getContainer()->getByType(ConstantEvaluator::class);
+        $reflection = self::getContainer()->getByType(ReflectionProvider::class);
         $failures = [];
         $accepted = 0;
         $rules = [];
+        $messages = [];
+        $golden = [];
         foreach ($entries as $index => $entry) {
-            [$value, $refusal] = $this->evaluate($evaluator, $entry);
-            $php = array_map(static fn (array $outcome): string => $outcome[$index] ?? 'missing', $outcomes);
+            [$expected, $refusal] = $this->evaluate($evaluator, $reflection, $entry);
+            $php = [];
+            foreach ($outcomes as $configuration => $outcome) {
+                $php[$configuration] = $outcome[$index] ?? throw new RuntimeException(sprintf('Harness failure: the oracle printed no line for entry %s in %s.', $entry['id'], $configuration));
+            }
             $allOk = array_filter($php, static fn (string $outcome): bool => !str_starts_with($outcome, 'ok ')) === [];
-            $label = sprintf('%s (%s::%s)', $entry['id'], $entry['class'], $entry['member']);
+            $label = sprintf('%s (%s::%s, seed %d, size %d)', $entry['id'], $entry['class'], $entry['member'], $seed, $size);
+            if (in_array($entry['family'], Generator::GOLDEN_FAMILIES, true)) {
+                $golden[] = $entry['id'] . ' ' . ($refusal === null ? $expected : 'refused ' . $refusal->rule->value);
+            }
             if ($refusal === null) {
                 $accepted++;
-                $expected = 'ok ' . PhpValues::canonical($value);
                 foreach ($php as $configuration => $outcome) {
-                    if ($outcome !== $expected) {
+                    if ($expected === 'ok *' ? !str_starts_with($outcome, 'ok ') : $outcome !== $expected) {
                         $failures[] = sprintf('A1 %s: accepted as %s, PHP %s gives %s', $label, $expected, $configuration, self::short($outcome));
                     }
                 }
                 continue;
             }
             $rules[$refusal->rule->value] = ($rules[$refusal->rule->value] ?? 0) + 1;
+            $messages[] = $refusal->getMessage();
             if ($refusal->rule === RefusalRule::HostUnexpected) {
                 $failures[] = sprintf('A5 %s: %s', $label, $refusal->getMessage());
                 continue;
@@ -141,15 +226,22 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
             if (!$flagged && $refusal->rule->phpFails(PHP_VERSION_ID) && $allOk) {
                 $failures[] = sprintf('A2 %s: refused with %s, which says PHP fails, but PHP gives %s: %s', $label, $refusal->rule->value, self::short((string) reset($php)), $refusal->getMessage());
             }
+            if (($entry['link'] ?? false) && $refusal->rule === RefusalRule::LinkError && $allOk) {
+                $failures[] = sprintf('A2 %s: refused with link-error, which says PHP rejects the declaration, but PHP gives %s: %s', $label, self::short((string) reset($php)), $refusal->getMessage());
+            }
         }
+        $evaluatorTime = microtime(true) - $started - $phpTime;
 
+        $failures = [...$failures, ...self::coverageGaps($rules, $messages), ...self::goldenDifferences($golden)];
         $summary = sprintf(
-            "%d entries, %d accepted, configurations %s; PHP %.1fs, evaluator %.1fs; refusals: %s",
+            "%d entries, %d accepted, configurations %s; PHP %.1fs (%d processes, %d after a fatal error), evaluator %.1fs; refusals: %s",
             count($entries),
             $accepted,
             implode(', ', array_keys($configurations)),
             $phpTime,
-            microtime(true) - $started - $phpTime,
+            $this->processes[0],
+            $this->processes[1],
+            $evaluatorTime,
             json_encode($rules),
         );
         fwrite(STDERR, "\n" . $summary . "\n");
@@ -158,59 +250,207 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
             fwrite(STDERR, 'Every disagreement: ' . $directory . "/failures.txt\n");
         }
         self::assertSame([], array_slice($failures, 0, 60), $summary . "\n" . count($failures) . ' disagreements.');
-        foreach ([RefusalRule::DeclaredType, RefusalRule::MissingKey, RefusalRule::FloatToString, RefusalRule::NanArrayIdentity, RefusalRule::BackingType, RefusalRule::InvalidEscape, RefusalRule::IllegalKeyArray, RefusalRule::NextElementOccupied, RefusalRule::LinkError] as $rule) {
-            self::assertArrayHasKey($rule->value, $rules, sprintf('The corpus reaches the rule %s.', $rule->value));
-        }
-        self::assertGreaterThan(3000, $accepted, 'The corpus accepts a large part of the grammar.');
+        self::assertGreaterThan(6000, $accepted, 'The corpus accepts a large part of the grammar.');
     }
 
     /**
-     * @param array{id: string, kind: string, class: string, member: string, arg?: int|string, props?: list<string>, fixture?: bool} $entry
-     * @return array{mixed, ?ConstantRefusal}
+     * A4: what the corpus did not reach.
+     *
+     * @param array<string, int> $rules the rules of the entries' refusals
+     * @param list<string> $messages the messages of the entries' refusals
+     * @return list<string>
      */
-    private function evaluate(ConstantEvaluator $evaluator, array $entry): array
+    private static function coverageGaps(array $rules, array $messages): array
+    {
+        $gaps = [];
+        $productions = [
+            Scalar\Int_::class, Scalar\Float_::class, Scalar\String_::class, Expr\ConstFetch::class, Expr\ClassConstFetch::class,
+            Expr\PropertyFetch::class, Expr\Array_::class, Expr\ArrayDimFetch::class, Expr\UnaryMinus::class, Expr\UnaryPlus::class,
+            Expr\BitwiseNot::class, Expr\BooleanNot::class, Expr\Ternary::class, 'short-ternary', 'isset-dim',
+            BinaryOp\BooleanAnd::class, BinaryOp\LogicalAnd::class, BinaryOp\BooleanOr::class, BinaryOp\LogicalOr::class, BinaryOp\LogicalXor::class,
+            BinaryOp\Coalesce::class, BinaryOp\Plus::class, BinaryOp\Minus::class, BinaryOp\Mul::class, BinaryOp\Div::class, BinaryOp\Mod::class,
+            BinaryOp\Pow::class, BinaryOp\BitwiseAnd::class, BinaryOp\BitwiseOr::class, BinaryOp\BitwiseXor::class, BinaryOp\ShiftLeft::class,
+            BinaryOp\ShiftRight::class, BinaryOp\Concat::class, BinaryOp\Identical::class, BinaryOp\NotIdentical::class, BinaryOp\Equal::class,
+            BinaryOp\NotEqual::class, BinaryOp\Smaller::class, BinaryOp\SmallerOrEqual::class, BinaryOp\Greater::class,
+            BinaryOp\GreaterOrEqual::class, BinaryOp\Spaceship::class,
+        ];
+        foreach ($productions as $production) {
+            if (!isset(InitializerInterpreter::$coverage[$production])) {
+                $gaps[] = 'A4: the interpreter never evaluates ' . $production;
+            }
+        }
+        foreach (RefusalRule::cases() as $rule) {
+            if (in_array($rule, self::UNREACHED_RULES, true)) {
+                continue;
+            }
+            $reached = in_array($rule, self::FILE_CHECK_RULES, true) ? isset(FileCheck::$coverage['rule:' . $rule->value]) : isset($rules[$rule->value]);
+            if (!$reached) {
+                $gaps[] = 'A4: no entry is refused with the rule ' . $rule->value;
+            }
+        }
+        foreach ([...array_map(static fn (int $n): string => 'check' . $n, range(1, 10)), 'C1', 'C2', 'C3', 'C5'] as $check) {
+            if (!isset(FileCheck::$coverage[$check])) {
+                $gaps[] = 'A4: the file check never runs ' . $check;
+            }
+        }
+        foreach (self::MESSAGES as $what => $text) {
+            if (array_filter($messages, static fn (string $message): bool => str_contains($message, $text)) === []) {
+                $gaps[] = sprintf('A4: no refusal gives the reason "%s" (%s)', $text, $what);
+            }
+        }
+
+        return $gaps;
+    }
+
+    /**
+     * A6: the outcomes of P1 to P6 against the golden file, or a new golden file when asked for.
+     *
+     * @param list<string> $golden
+     * @return list<string>
+     */
+    private static function goldenDifferences(array $golden): array
+    {
+        $text = implode("\n", $golden) . "\n";
+        if (getenv('CONTRACTS_UPDATE_CONSTANT_GOLDEN') === '1') {
+            if (!is_dir(dirname(self::GOLDEN))) {
+                mkdir(dirname(self::GOLDEN), 0777, true);
+            }
+            file_put_contents(self::GOLDEN, $text);
+
+            return [];
+        }
+        if (!is_file(self::GOLDEN)) {
+            return ['A6: tests/Fixtures/ConstantCorpus/golden.txt is missing; generate it with CONTRACTS_UPDATE_CONSTANT_GOLDEN=1'];
+        }
+        if ([Generator::DEFAULT_SEED, Generator::DEFAULT_RANDOM_PROGRAMS] !== self::sampling()) {
+            // P1 to P6 do not depend on the size, but P1n and P2-3 depend on the seed.
+            return [];
+        }
+        $expected = [];
+        foreach (explode("\n", trim((string) file_get_contents(self::GOLDEN))) as $line) {
+            [$id, $outcome] = explode(' ', $line, 2) + [1 => ''];
+            $expected[$id] = $outcome;
+        }
+        $differences = [];
+        foreach ($golden as $line) {
+            [$id, $outcome] = explode(' ', $line, 2);
+            if (!array_key_exists($id, $expected)) {
+                $differences[] = sprintf('A6 %s: %s, not in the golden file (regenerate it with CONTRACTS_UPDATE_CONSTANT_GOLDEN=1 after a change of the corpus)', $id, self::short($outcome));
+            } elseif ($expected[$id] !== $outcome) {
+                $differences[] = sprintf('A6 %s: %s on this PHP, %s in the golden file', $id, self::short($outcome), self::short($expected[$id]));
+            }
+            unset($expected[$id]);
+        }
+        foreach (array_keys($expected) as $id) {
+            $differences[] = sprintf('A6 %s: in the golden file, not in the corpus', $id);
+        }
+
+        return $differences;
+    }
+
+    /**
+     * The outcome the evaluator predicts for an entry: `ok {canonical}`, `ok *` when only success is
+     * predicted, `throw {class}`, or a refusal.
+     *
+     * @param array{id: string, family: string, kind: string, class: string, member: string, arg?: int|string, props?: list<string>, fixture?: bool} $entry
+     * @return array{string, ?ConstantRefusal}
+     */
+    private function evaluate(ConstantEvaluator $evaluator, ReflectionProvider $reflection, array $entry): array
     {
         $none = LoadedFiles::none();
         try {
-            $value = match ($entry['kind']) {
-                'const' => $evaluator->classConstant($entry['class'], $entry['member'], $none),
-                'from' => self::tryFrom($evaluator, $entry['class'], $entry['arg'] ?? 0, $none),
-                'new' => self::instantiate($evaluator, $entry['class'], $entry['props'] ?? [], $none),
+            return [match ($entry['kind']) {
+                'const' => 'ok ' . PhpValues::canonical($evaluator->classConstant($entry['class'], $entry['member'], $none)),
+                'from', 'fromStrict' => self::from($evaluator, $entry['class'], $entry['arg'] ?? 0, $entry['kind'] === 'fromStrict', $none),
+                'value' => 'ok ' . PhpValues::canonical(self::value($evaluator, $entry['class'], $entry['member'], $none)),
+                'new' => 'ok ' . PhpValues::canonical(self::instantiate($evaluator, $reflection, $entry['class'], $entry['props'] ?? [], $none)),
+                'call' => self::call($evaluator, $reflection, $entry['class'], $entry['member'], $none),
                 default => throw new RuntimeException('Unknown entry kind ' . $entry['kind']),
-            };
-
-            return [$value, null];
+            }, null];
         } catch (ConstantRefusal $refusal) {
-            return [null, $refusal];
+            return ['', $refusal];
         }
     }
 
-    private static function tryFrom(ConstantEvaluator $evaluator, string $enum, int|string $value, LoadedFiles $loaded): ?EnumCaseValue
+    private static function from(ConstantEvaluator $evaluator, string $enum, int|string $value, bool $strict, LoadedFiles $loaded): string
     {
         $cases = $evaluator->enum($enum);
         $evaluator->enumUse($enum, $loaded);
         foreach ($cases as $case => $backing) {
             if ($backing === $value) {
-                return new EnumCaseValue($enum, (string) $case);
+                return 'ok ' . PhpValues::canonical(new EnumCaseValue($enum, (string) $case));
             }
         }
 
-        return null;
+        return $strict ? 'throw ValueError' : 'ok n';
+    }
+
+    /**
+     * `->value` of a case in a method body: the translator takes it from the enum's load, and refuses it
+     * on a pure enum. A refusal of the whole load is an over-approximation here.
+     */
+    private static function value(ConstantEvaluator $evaluator, string $enum, string $case, LoadedFiles $loaded): int|string
+    {
+        try {
+            $cases = $evaluator->enum($enum);
+        } catch (ConstantRefusal $refusal) {
+            throw $refusal->wrap('', false, true);
+        }
+        $evaluator->enumUse($enum, $loaded);
+        $value = $cases[$case] ?? null;
+        if ($value === null) {
+            throw new ConstantRefusal(RefusalRule::PureEnumValue, sprintf('%s is not a backed enum.', $enum));
+        }
+
+        return $value;
     }
 
     /**
      * @param list<string> $properties
      * @return array<string, mixed>
      */
-    private static function instantiate(ConstantEvaluator $evaluator, string $class, array $properties, LoadedFiles $loaded): array
+    private static function instantiate(ConstantEvaluator $evaluator, ReflectionProvider $reflection, string $class, array $properties, LoadedFiles $loaded): array
     {
         $evaluator->instantiation($class, $loaded);
         $values = [];
         foreach ($properties as $property) {
-            $values[$property] = $evaluator->memoized($class, 'prop', $property);
+            // A default is memoized under the class whose declaration (or trait) holds it: the first class of
+            // the chain with a value. A default that is null everywhere is null.
+            $values[$property] = null;
+            for ($current = $reflection->getClass($class); $current !== null && $values[$property] === null; $current = $current->getParentClass()) {
+                $values[$property] = $evaluator->memoized($current->getName(), 'prop', $property);
+            }
         }
 
         return $values;
+    }
+
+    /**
+     * A call without the argument of the first parameter, which the oracle returns: the class load of an
+     * inlined call, then the default evaluated in the method's class and fitted to the parameter's type,
+     * as the translator coerces it.
+     */
+    private static function call(ConstantEvaluator $evaluator, ReflectionProvider $reflection, string $class, string $method, LoadedFiles $loaded): string
+    {
+        $evaluator->classLoad($class, $loaded);
+        $owner = $reflection->getClass($class);
+        [$classLike, $namespace] = $evaluator->declaration($owner->getName(), $owner->getFileName(), null);
+        foreach ($classLike->stmts as $statement) {
+            $parameter = $statement instanceof Stmt\ClassMethod && $statement->name->toString() === $method ? $statement->params[0] ?? null : null;
+            if ($parameter === null || $parameter->default === null) {
+                continue;
+            }
+            $parent = $owner->getParentClass()?->getName();
+            $value = $evaluator->interpreter()->evaluate($parameter->default, new EvaluationScope($owner->getName(), $parent, $namespace), 'The default value of the parameter');
+            if ($parameter->type !== null) {
+                $literalNull = $parameter->default instanceof Expr\ConstFetch && $parameter->default->name->toLowerString() === 'null';
+                $value = DeclaredType::fromNode($parameter->type, $owner->getName(), $parent)->fit($value, $evaluator->isA(...), $literalNull, 'The parameter', true);
+            }
+
+            return 'ok ' . PhpValues::canonical($value);
+        }
+
+        throw new RuntimeException(sprintf('Harness failure: %s::%s() has no parameter with a default.', $class, $method));
     }
 
     /**
@@ -241,19 +481,21 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
     }
 
     /**
-     * Each entry's outcome in one configuration. A shared file is first compiled alone: a diagnostic
-     * there is charged to every entry of the file. A fixture entry runs in a process of its own, since
-     * its file can stop PHP or run code when it is included.
+     * Each entry's outcome in each configuration. A shared file is first compiled alone: a diagnostic
+     * there is charged to every entry of the file. Then the entries run in processes of their own
+     * configuration, all configurations at once: shared classes in large shards; the programs with files
+     * of their own in shards of 40, where no two entries of one program meet, since PHP evaluates a member
+     * once per process and reports its diagnostic only to the first entry that reads it; the fixture
+     * files, which can run code when they are included, one per process.
      *
-     * @param list<array{id: string, kind: string, class: string, member: string, arg?: int|string, props?: list<string>, fixture?: bool}> $entries
+     * @param list<array<string, mixed>> $entries
      * @param list<string> $shared
      * @param array<string, string> $classmap
-     * @param list<string> $flags
-     * @return array<int, string>
+     * @param array<string, array{string, list<string>}> $configurations
+     * @return array<string, array<int, string>> configuration => entry index => outcome
      */
-    private function runPhp(string $directory, array $entries, array $shared, array $classmap, string $mode, array $flags): array
+    private function runPhp(string $directory, array $entries, array $shared, array $classmap, array $configurations): array
     {
-        $outcomes = [];
         $sharedClasses = [];
         foreach ($classmap as $class => $file) {
             if (in_array($file, $shared, true)) {
@@ -264,31 +506,46 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         foreach (array_keys($sharedClasses) as $class) {
             $compileEntries[] = ['id' => 'compile', 'kind' => 'compile', 'class' => $class, 'member' => ''];
         }
-        $broken = [];
-        foreach ($this->runShards($directory, $compileEntries, $mode, $flags, 1) as $index => $outcome) {
-            if ($outcome !== 'ok i:0') {
-                $broken[$compileEntries[$index]['class']] = $outcome;
-            }
+        $tasks = [];
+        foreach ($configurations as $name => $configuration) {
+            $tasks = [...$tasks, ...self::tasks($name, $configuration, $compileEntries, 1)];
         }
+        $compiled = $this->runTasks($directory, $tasks);
 
-        // Shared classes in large shards; programs with files of their own, which can stop PHP, in small
-        // ones; the fixture files, which can run code when they are included, one per process.
-        $groups = [[], [], []];
-        foreach ($entries as $index => $entry) {
-            if (isset($broken[$entry['class']])) {
-                $outcomes[$index] = 'compile ' . $broken[$entry['class']];
-            } elseif ($entry['fixture'] ?? false) {
-                $groups[2][$index] = $entry;
-            } elseif (isset($sharedClasses[$entry['class']])) {
-                $groups[0][$index] = $entry;
-            } else {
-                $groups[1][$index] = $entry;
+        $outcomes = [];
+        $tasks = [];
+        foreach ($configurations as $name => $configuration) {
+            $broken = [];
+            foreach ($compiled[$name] ?? [] as $index => $outcome) {
+                if ($outcome !== 'ok i:0') {
+                    $broken[$compileEntries[$index]['class']] = $outcome;
+                }
             }
+            $groups = [[], [], []];
+            $layers = [];
+            foreach ($entries as $index => $entry) {
+                if (isset($broken[$entry['class']])) {
+                    $outcomes[$name][$index] = 'compile ' . $broken[$entry['class']];
+                } elseif (($entry['fixture'] ?? false) || ($entry['isolate'] ?? false)) {
+                    $groups[2][$index] = $entry;
+                } elseif (isset($sharedClasses[$entry['class']])) {
+                    $groups[0][$index] = $entry;
+                } else {
+                    // The n-th entry of every program goes to layer n.
+                    $program = (string) ($entry['program'] ?? $entry['id']);
+                    $layers[$program] = ($layers[$program] ?? -1) + 1;
+                    $groups[1][$layers[$program]][$index] = $entry;
+                }
+            }
+            $tasks = [...$tasks, ...self::tasks($name, $configuration, $groups[0], self::SHARD)];
+            foreach ($groups[1] as $layer) {
+                $tasks = [...$tasks, ...self::tasks($name, $configuration, $layer, 40)];
+            }
+            $tasks = [...$tasks, ...self::tasks($name, $configuration, $groups[2], 1)];
         }
-        foreach ([self::SHARD, 40, 1] as $group => $size) {
-            $positions = array_keys($groups[$group]);
-            foreach ($this->runShards($directory, array_values($groups[$group]), $mode, $flags, $size) as $position => $outcome) {
-                $outcomes[$positions[$position]] = $outcome;
+        foreach ($this->runTasks($directory, $tasks) as $name => $results) {
+            foreach ($results as $index => $outcome) {
+                $outcomes[$name][$index] = $outcome;
             }
         }
 
@@ -296,33 +553,52 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
     }
 
     /**
-     * Runs the entries in processes of $size entries, up to {@see JOBS} at once. A fatal error ends a
-     * process: the shard runs again from its start without the entries that stopped it.
-     *
-     * @param list<array<string, mixed>> $entries
-     * @param list<string> $flags
+     * @param array{string, list<string>} $configuration
+     * @param array<int, array<string, mixed>> $entries entry index => entry
      * @param positive-int $size
-     * @return array<int, string> position in $entries => outcome
+     * @return list<array{string, string, list<string>, array<int, array<string, mixed>>}>
      */
-    private function runShards(string $directory, array $entries, string $mode, array $flags, int $size): array
+    private static function tasks(string $name, array $configuration, array $entries, int $size): array
+    {
+        $tasks = [];
+        foreach (array_chunk($entries, $size, true) as $chunk) {
+            $tasks[] = [$name, $configuration[0], $configuration[1], $chunk];
+        }
+
+        return $tasks;
+    }
+
+    /**
+     * Runs each task (a configuration and some entries) in a process, as many at once as
+     * {@see defaultJobs()} (or `CONTRACTS_CONSTANT_ORACLE_JOBS`). A fatal error ends a process: the task runs again in a new one
+     * without the entries that already have an outcome. An entry with no line once its task is done is a
+     * failure of the harness, not an outcome.
+     *
+     * @param list<array{string, string, list<string>, array<int, array<string, mixed>>}> $tasks
+     * @return array<string, array<int, string>> configuration => entry index => outcome
+     */
+    private function runTasks(string $directory, array $tasks): array
     {
         $outcomes = [];
         $pending = [];
-        foreach (array_chunk($entries, $size, true) as $chunk) {
+        foreach ($tasks as [$name, $mode, $flags, $chunk]) {
             $file = (string) tempnam(sys_get_temp_dir(), 'dc');
             file_put_contents($file, json_encode(array_values($chunk), JSON_THROW_ON_ERROR));
-            $pending[] = [$file, (int) array_key_first($chunk), []];
+            $pending[] = [$file, $name, $mode, $flags, array_keys($chunk), []];
         }
         $running = [];
+        $jobs = max(1, (int) (getenv('CONTRACTS_CONSTANT_ORACLE_JOBS') ?: self::defaultJobs()));
         while ($pending !== [] || $running !== []) {
-            while (count($running) < self::JOBS && $pending !== []) {
-                [$file, $first, $skip] = array_shift($pending);
-                $process = new Process([PHP_BINARY, '-n', '-d', 'display_errors=stderr', '-d', 'memory_limit=512M', ...$flags, __DIR__ . '/../Support/ConstantCorpus/oracle.php', $directory, $file, '0', $mode, implode(',', $skip)]);
+            while (count($running) < $jobs && $pending !== []) {
+                [$file, $name, $mode, $flags, $indexes, $done] = array_shift($pending);
+                $process = new Process([PHP_BINARY, '-n', '-d', 'display_errors=stderr', '-d', 'memory_limit=512M', ...$flags, __DIR__ . '/../Support/ConstantCorpus/oracle.php', $directory, $file, '0', $mode, implode(',', $done)]);
                 $process->setTimeout(600);
                 $process->start();
-                $running[] = [$process, $file, $first, $skip];
+                $this->processes[0]++;
+                $this->processes[1] += $done === [] ? 0 : 1;
+                $running[] = [$process, $file, $name, $mode, $flags, $indexes];
             }
-            foreach ($running as $key => [$process, $file, $first, $skip]) {
+            foreach ($running as $key => [$process, $file, $name, $mode, $flags, $indexes]) {
                 if ($process->isRunning()) {
                     continue;
                 }
@@ -333,7 +609,7 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
                     if ($line === '') {
                         continue;
                     }
-                    if (preg_match('/^(\d+) (ok|diag|throw|fatal)(?: (.*))?$/', $line, $match) !== 1) {
+                    if (preg_match('/^(\d+) (ok|diag|throw|fatal)(?: (.*))?$/', $line, $match) !== 1 || !isset($indexes[(int) $match[1]])) {
                         throw new RuntimeException(sprintf("Harness failure: unexpected oracle output %s\n%s", $line, $process->getErrorOutput()));
                     }
                     $lines[(int) $match[1]] = rtrim($match[2] . ' ' . ($match[3] ?? ''));
@@ -341,22 +617,69 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
                         $fatal = (int) $match[1];
                     }
                 }
-                foreach ($lines as $index => $outcome) {
-                    if ($fatal === null && str_starts_with($outcome, 'ok ') && $process->getErrorOutput() !== '') {
-                        $outcome = 'diag stderr ' . substr($process->getErrorOutput(), 0, 100);
+                $printed = self::stderrByEntry($process->getErrorOutput());
+                foreach ($lines as $position => $outcome) {
+                    $stderr = ($printed[-1] ?? '') . ($printed[$position] ?? '');
+                    if (str_starts_with($outcome, 'ok ') && $stderr !== '') {
+                        $outcome = 'diag stderr ' . substr($stderr, 0, 100);
                     }
-                    $outcomes[$first + $index] = $outcome;
+                    $outcomes[$name][$indexes[$position]] = $outcome;
+                }
+                $done = [];
+                foreach ($indexes as $position => $index) {
+                    if (isset($outcomes[$name][$index])) {
+                        $done[] = $position;
+                    }
                 }
                 if ($fatal !== null) {
-                    $pending[] = [$file, $first, [...$skip, $fatal]];
-                } else {
-                    @unlink($file);
+                    $pending[] = [$file, $name, $mode, $flags, $indexes, $done];
+                    continue;
+                }
+                @unlink($file);
+                if (count($done) !== count($indexes)) {
+                    throw new RuntimeException(sprintf("Harness failure: the oracle printed no line for %d entries of a task of %s (exit code %s)\n%s\n%s", count($indexes) - count($done), $name, var_export($process->getExitCode(), true), substr($process->getOutput(), -500), substr($process->getErrorOutput(), -500)));
                 }
             }
-            usleep(10_000);
+            usleep(5_000);
         }
 
         return $outcomes;
+    }
+
+    /**
+     * One process per processor, at least 4 and at most {@see MAX_JOBS}.
+     */
+    private static function defaultJobs(): int
+    {
+        $processors = (int) getenv('NUMBER_OF_PROCESSORS');
+        if ($processors === 0 && is_readable('/proc/cpuinfo')) {
+            $processors = substr_count((string) file_get_contents('/proc/cpuinfo'), "\nprocessor");
+        }
+        if ($processors === 0 && PHP_OS_FAMILY === 'Darwin') {
+            $processors = (int) shell_exec('sysctl -n hw.ncpu');
+        }
+
+        return min(self::MAX_JOBS, max(4, $processors));
+    }
+
+    /**
+     * What the oracle's process printed on stderr, by entry position (-1 before the first marker).
+     *
+     * @return array<int, string>
+     */
+    private static function stderrByEntry(string $stderr): array
+    {
+        $printed = [];
+        $current = -1;
+        foreach (preg_split('/\x1E([ce])(\d+)\n/', $stderr, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [] as $n => $part) {
+            match ($n % 3) {
+                0 => $part === '' ? null : $printed[$current] = ($printed[$current] ?? '') . $part,
+                2 => $current = (int) $part,
+                default => null,
+            };
+        }
+
+        return $printed;
     }
 
     private static function short(string $outcome): string

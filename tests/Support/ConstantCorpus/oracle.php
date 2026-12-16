@@ -6,6 +6,9 @@
  * `{index} throw {class}` or `{index} fatal {message}`. Run with `php -n`, so that no extension or ini
  * setting of the machine changes the outcome.
  *
+ * Before it compiles and before it runs each entry, it writes a marker line to stderr (`\x1E`, `c` or
+ * `e`, the index), so that what PHP itself prints there is charged to the entry it belongs to.
+ *
  * Arguments: the corpus directory, a JSON file of entries, the index to start at, the configuration, and
  * the comma-separated indexes to skip. The configuration is
  * `lazy` (classes are compiled before the pool classes are loaded, so nothing is folded while compiling)
@@ -42,11 +45,11 @@ $skip = array_fill_keys(array_map('intval', array_filter(explode(',', $arguments
 $classmap = require $directory . '/classmap.php';
 spl_autoload_register(static function (string $class) use ($classmap, $directory): void {
     if (isset($classmap[$class])) {
-        require $directory . '/' . $classmap[$class];
+        require_once $directory . '/' . $classmap[$class];
     }
 });
 
-/** @var list<array{id: string, kind: string, class: string, member: string, arg?: int|string, props?: list<string>}> $entries */
+/** @var list<array{id: string, kind: string, class: string, member: string, arg?: int|string, props?: list<string>, preload?: list<string>}> $entries */
 $entries = json_decode((string) file_get_contents($entriesFile), true);
 
 set_error_handler(static function (int $level, string $message): bool {
@@ -80,15 +83,20 @@ $canonical = static function (mixed $value) use (&$canonical): string {
 };
 
 if ($configuration === 'loaded') {
-    foreach (['Dc\\V', 'Dc\\R', 'Dc\\E', 'Dc\\Eb', 'Dc\\Fx\\CeV', 'Dc\\Fx\\CeW'] as $pool) {
+    $load = static function (string $class): void {
+        class_exists($class);
+    };
+    foreach (['Dc\\V', 'Dc\\R', 'Dc\\E', 'Dc\\Eb', 'Dc\\Iface', 'Dc\\Ij', 'Dc\\Iother', 'Dc\\Cls', 'Dc\\Open', 'Dc\\Attr', 'Dc\\Fx\\CeV', 'Dc\\Fx\\CeW'] as $pool) {
         if (isset($classmap[$pool])) {
-            spl_autoload_call($pool);
+            $load($pool);
         }
     }
     OracleState::$diagnostics = [];
 }
 
 // Compile first, as `lazy` requires: the classes of the entries are declared before anything evaluates them.
+// In `loaded`, the class-likes of the entry's program are loaded first, in dependency order, so that PHP
+// folds what it can while it compiles each of them.
 $compiled = [];
 for ($index = $start; $index < count($entries); $index++) {
     if (isset($skip[$index])) {
@@ -96,7 +104,15 @@ for ($index = $start; $index < count($entries); $index++) {
     }
     OracleState::$current = $index;
     OracleState::$diagnostics = [];
+    // What PHP prints on stderr from here on (a compile warning no error handler receives, a fatal error)
+    // belongs to this entry, until the next marker.
+    fwrite(STDERR, "\x1Ec{$index}\n");
     try {
+        if ($configuration === 'loaded') {
+            foreach ($entries[$index]['preload'] ?? [] as $class) {
+                class_exists($class);
+            }
+        }
         class_exists($entries[$index]['class']);
     } catch (Throwable $thrown) {
         $compiled[$index] = 'throw ' . $thrown::class;
@@ -113,6 +129,7 @@ for ($index = $start; $index < count($entries); $index++) {
     }
     $entry = $entries[$index];
     OracleState::$current = $index;
+    fwrite(STDERR, "\x1Ee{$index}\n");
     if (isset($compiled[$index])) {
         echo $index, ' ', $compiled[$index], "\n";
         continue;
@@ -124,6 +141,9 @@ for ($index = $start; $index < count($entries); $index++) {
             'const' => eval('return \\' . $entry['class'] . '::' . $entry['member'] . ';'),
             'compile' => 0,
             'from' => $entry['class']::tryFrom($entry['arg'] ?? 0),
+            'fromStrict' => $entry['class']::from($entry['arg'] ?? 0),
+            'value' => eval('return \\' . $entry['class'] . '::' . $entry['member'] . '->value;'),
+            'call' => (static fn (string $class, string $method): mixed => $class::$method())($entry['class'], $entry['member']),
             'new' => (static function () use ($entry): array {
                 $object = new $entry['class']();
                 $values = [];

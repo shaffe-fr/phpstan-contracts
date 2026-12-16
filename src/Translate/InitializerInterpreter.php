@@ -327,6 +327,9 @@ final class InitializerInterpreter
 
     private function coalesce(BinaryOp\Coalesce $expr, EvaluationScope $scope, string $subject): mixed
     {
+        if ($expr->left instanceof Expr\ArrayDimFetch) {
+            self::$coverage['isset-dim'] = (self::$coverage['isset-dim'] ?? 0) + 1;
+        }
         $left = $expr->left instanceof Expr\ArrayDimFetch ? $this->quietDim($expr->left, $scope, $subject) : $this->value($expr->left, $scope, $subject);
 
         return $left ?? $this->value($expr->right, $scope, $subject);
@@ -365,6 +368,9 @@ final class InitializerInterpreter
 
     private function ternary(Expr\Ternary $expr, EvaluationScope $scope, string $subject): mixed
     {
+        if ($expr->if === null) {
+            self::$coverage['short-ternary'] = (self::$coverage['short-ternary'] ?? 0) + 1;
+        }
         $condition = $this->value($expr->cond, $scope, $subject);
         if (PhpValues::truthy($condition, $subject)) {
             return $expr->if === null ? $condition : $this->value($expr->if, $scope, $subject);
