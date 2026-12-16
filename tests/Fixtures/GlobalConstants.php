@@ -22,3 +22,12 @@ const SEVEN = 7;
 const NUMBERED_PREFIX = 'v' . SEVEN;
 
 define('PRINTED_BY_DEFINE', 'v' . (0.1 + 0.2));
+
+namespace PhpstanContracts\Tests\Fixtures\ConstantEvaluation\Sub;
+
+// Constants named like built-in ones, which a qualified or imported name reads instead of them
+// (ConstantEvaluation\CeQualifiedDeclared, CeImported).
+
+const M_PI = 3.0;
+
+const INF = 1.0;

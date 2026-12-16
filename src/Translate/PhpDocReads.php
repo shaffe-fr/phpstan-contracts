@@ -369,7 +369,9 @@ final class PhpDocReads
     private function followGlobal(Name\FullyQualified $constant, array $site): array
     {
         $reflection = $this->lookups->getConstant($constant, null);
-        if ($reflection->isBuiltin()->yes() && (array_key_exists($constant->getLast(), InitializerInterpreter::BUILTIN_CONSTANTS) || array_key_exists($constant->getLast(), InitializerInterpreter::MATH_CONSTANTS))) {
+        // The whole name: a namespaced constant is never the built-in one, whatever its last segment.
+        $name = $constant->toString();
+        if ($reflection->isBuiltin()->yes() && (array_key_exists($name, InitializerInterpreter::BUILTIN_CONSTANTS) || array_key_exists($name, InitializerInterpreter::MATH_CONSTANTS))) {
             return [];
         }
 

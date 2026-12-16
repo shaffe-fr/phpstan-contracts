@@ -21,6 +21,8 @@ use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeEscape;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeForward;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeGlobal;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeIk;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeImported;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeImportedBuiltin;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeInheritedVsInterface;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeLiteral;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeLz;
@@ -28,6 +30,10 @@ use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeM;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeNan;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeNoCases;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CePr;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeQualifiedCase;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeQualifiedDeclared;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeQualifiedGlobal;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeQualifiedUndefined;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeScopedBreaks;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeScopedFits;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeTables;
@@ -386,5 +392,53 @@ final class ConstantEvaluation
     public static function valueOfACaseNamedLikeAConstant(): int
     {
         return CeCaseNamedTwo::B->value;
+    }
+
+    #[Ensures('$result === PHP_INT_MAX')]
+    public static function fullyQualifiedNameEndingInABuiltIn(): int
+    {
+        return CeQualifiedUndefined::FULLY;
+    }
+
+    #[Ensures('$result !== $result')]
+    public static function relativeNameEndingInABuiltIn(): float
+    {
+        return CeQualifiedUndefined::RELATIVE;
+    }
+
+    #[Ensures('$result > 3.1')]
+    public static function qualifiedNameOfADeclaredConstant(): float
+    {
+        return CeQualifiedDeclared::QUALIFIED;
+    }
+
+    #[Ensures('$result === INF')]
+    public static function importedConstantNamedLikeABuiltIn(): float
+    {
+        return CeImported::X;
+    }
+
+    #[Ensures('$result === PHP_INT_MAX')]
+    public static function builtInImportedUnderAnotherName(): int
+    {
+        return CeImportedBuiltin::X;
+    }
+
+    #[Ensures('$result === CeQualifiedCase::A')]
+    public static function caseOfAQualifiedNameEndingInABuiltIn(): ?CeQualifiedCase
+    {
+        return CeQualifiedCase::tryFrom(PHP_INT_MAX);
+    }
+
+    #[Ensures('$result === 1')]
+    public static function globalConstantOfAQualifiedNameFailsTheFile(): int
+    {
+        return CeQualifiedGlobal::A;
+    }
+
+    #[Ensures('$result === PHP_INT_MAX')]
+    public static function qualifiedNameEndingInABuiltInInABody(): int
+    {
+        return \Nope\PHP_INT_MAX;
     }
 }

@@ -168,30 +168,41 @@ final class InitializerInterpreter
                 default => null,
             };
         }
-        $name = $expr->name->getLast();
-        $written = $expr->name->toString();
-        $qualified = $expr->name->isFullyQualified() || $expr->name->isQualified();
-        if (!$qualified && $scope->namespace !== null && $scope->namespace !== '' && $this->source->hasNamespacedConstant($scope->namespace . '\\' . $name)) {
-            if (array_key_exists($name, self::BUILTIN_CONSTANTS) || array_key_exists($name, self::MATH_CONSTANTS)) {
-                throw new ConstantRefusal(RefusalRule::ShadowedConstant, sprintf('%s reads %s\%s, which PHP reads instead of the built-in constant. Write \%s.', $subject, $scope->namespace, $name, $name));
+        // The parse resolves names: a qualified, relative or imported name is fully qualified, and only an
+        // unqualified name in a namespace stays as written, because PHP resolves it when the code runs.
+        $resolved = ltrim($expr->name->toString(), '\\');
+        $global = self::globalName($expr->name);
+        if ($global !== null && !$expr->name->isFullyQualified() && $scope->namespace !== null && $scope->namespace !== '' && $this->source->hasNamespacedConstant($scope->namespace . '\\' . $global)) {
+            if (self::isBuiltinName($global)) {
+                throw new ConstantRefusal(RefusalRule::ShadowedConstant, sprintf('%s reads %s\%s, which PHP reads instead of the built-in constant. Write \%s.', $subject, $scope->namespace, $global, $global));
             }
-            throw self::globalConstant($subject, $scope->namespace . '\\' . $name);
+            throw self::globalConstant($subject, $scope->namespace . '\\' . $global);
         }
-        if (!$expr->name->isQualified() && array_key_exists($name, self::BUILTIN_CONSTANTS)) {
-            return self::BUILTIN_CONSTANTS[$name];
+        if ($this->source->hasUserConstant($resolved, $scope->namespace)) {
+            throw self::globalConstant($subject, $resolved);
         }
-        if (!$expr->name->isQualified() && array_key_exists($name, self::MATH_CONSTANTS)) {
-            return self::mathConstant($name);
+        if ($global !== null && array_key_exists($global, self::BUILTIN_CONSTANTS)) {
+            return self::BUILTIN_CONSTANTS[$global];
         }
-        if ($this->source->hasUserConstant(ltrim($written, '\\'), $scope->namespace)) {
-            throw self::globalConstant($subject, ltrim($written, '\\'));
+        if ($global !== null && array_key_exists($global, self::MATH_CONSTANTS)) {
+            return self::mathConstant($global);
+        }
+        $last = $expr->name->getLast();
+        if ($global === null && self::isBuiltinName($last)) {
+            throw new ConstantRefusal(RefusalRule::BuiltinConstant, sprintf(
+                '%s reads the constant %s, which is not the built-in constant %s: PHP reads a qualified, relative or imported name in its own namespace only, with no fallback to the global constant, and throws an Error when that namespace does not declare it. Write \%s to read the built-in constant.',
+                $subject,
+                $resolved,
+                $last,
+                $last,
+            ));
         }
 
-        if (in_array($name, self::PLATFORM_CONSTANTS, true)) {
+        if ($global !== null && in_array($global, self::PLATFORM_CONSTANTS, true)) {
             throw new ConstantRefusal(RefusalRule::BuiltinConstant, sprintf(
                 '%s reads the constant %s, whose value depends on the platform or the PHP build that runs the code; how the extension models such values is still being designed (supported now: %s). Write its value as a literal.',
                 $subject,
-                ltrim($written, '\\'),
+                $resolved,
                 self::SUPPORTED_CONSTANTS,
             ));
         }
@@ -199,9 +210,28 @@ final class InitializerInterpreter
         throw new ConstantRefusal(RefusalRule::BuiltinConstant, sprintf(
             '%s reads the constant %s, which is not part of the verified subset (supported: %s). Write its value as a literal.',
             $subject,
-            ltrim($written, '\\'),
+            $resolved,
             self::SUPPORTED_CONSTANTS,
         ));
+    }
+
+    /**
+     * The name of the global constant PHP may read for that name: a fully qualified name of one segment,
+     * or an unqualified name (read in the namespace first, then globally). Null for every other name, which
+     * PHP reads in its namespace only.
+     */
+    private static function globalName(Name $name): ?string
+    {
+        if ($name instanceof Name\Relative) {
+            return null;
+        }
+
+        return count($name->getParts()) === 1 ? $name->getFirst() : null;
+    }
+
+    private static function isBuiltinName(string $name): bool
+    {
+        return array_key_exists($name, self::BUILTIN_CONSTANTS) || array_key_exists($name, self::MATH_CONSTANTS);
     }
 
     public static function mathConstant(string $name): float

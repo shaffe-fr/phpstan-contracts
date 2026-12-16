@@ -143,7 +143,8 @@ final class Generator
         $this->classFile('Open', "class Open\n{\n}\n");
         $this->classFile('Attr', "#[\\Attribute(\\Attribute::TARGET_ALL)]\nfinal class Attr\n{\n    public function __construct(mixed \$value = null)\n    {\n    }\n}\n");
         // Global constants PHPStan knows of, in a file no entry includes: PHP never defines them.
-        $this->files['lazy/globals.php'] = self::header(self::NAMESPACE) . "const GC = 1;\nconst M_SQRT3 = 1.0;\n";
+        // `Dc\Sub` declares constants named like built-in ones, which a qualified name reads instead of them.
+        $this->files['lazy/globals.php'] = self::header(self::NAMESPACE) . "const GC = 1;\nconst M_SQRT3 = 1.0;\n\nnamespace Dc\\Sub;\n\nconst PHP_INT_MAX = 5;\nconst INF = 1.0;\n";
     }
 
     private function binary(): void
@@ -207,9 +208,15 @@ final class Generator
         foreach ($literals as $literal) {
             $this->constant('p1l', $literal);
         }
-        foreach (['PHP_INT_MAX', 'PHP_INT_MIN', 'PHP_INT_SIZE', 'PHP_FLOAT_EPSILON', 'PHP_FLOAT_MAX', 'PHP_FLOAT_MIN', 'PHP_FLOAT_DIG', 'NAN', 'INF', 'M_PI', 'M_E', 'M_LOG2E', 'M_LOG10E', 'M_LN2', 'M_LN10', 'M_PI_2', 'M_PI_4', 'M_1_PI', 'M_2_PI', 'M_2_SQRTPI', 'M_SQRT2', 'M_SQRT1_2', 'M_LNPI', 'M_EULER', 'M_SQRTPI', 'M_SQRT3', '\\M_PI', 'PHP_EOL', 'PHP_OS', 'E_ALL', '\\PHP_INT_MAX', 'true', 'FALSE', '\\null'] as $constant) {
+        foreach (['PHP_INT_MAX', 'PHP_INT_MIN', 'PHP_INT_SIZE', 'PHP_FLOAT_EPSILON', 'PHP_FLOAT_MAX', 'PHP_FLOAT_MIN', 'PHP_FLOAT_DIG', 'NAN', 'INF', 'M_PI', 'M_E', 'M_LOG2E', 'M_LOG10E', 'M_LN2', 'M_LN10', 'M_PI_2', 'M_PI_4', 'M_1_PI', 'M_2_PI', 'M_2_SQRTPI', 'M_SQRT2', 'M_SQRT1_2', 'M_LNPI', 'M_EULER', 'M_SQRTPI', 'M_SQRT3', '\\M_PI', 'PHP_EOL', 'PHP_OS', 'E_ALL', '\\PHP_INT_MAX', 'true', 'FALSE', '\\null',
+            // Qualified, relative and fully qualified names that end in a built-in name: PHP reads them in
+            // their namespace only. `Dc\Sub` declares some for PHPStan, none for PHP; nothing declares `Nope`.
+            '\\Nope\\PHP_INT_MAX', '\\Nope\\M_PI', 'Sub\\PHP_INT_MAX', 'Sub\\INF', 'Sub\\NAN', 'namespace\\NAN', 'namespace\\Sub\\M_E',
+            '\\Dc\\Sub\\PHP_INT_MAX', '\\Dc\\PHP_FLOAT_EPSILON', '\\Nope\\PHP_EOL', '-Sub\\INF', '\\INF'] as $constant) {
             $this->constant('p1c', $constant);
         }
+        // An array key the file check cannot evaluate refuses the whole file, so this one has a class of its own.
+        $this->own('p1c', 'Qk', "final class Qk\n{\n    public const A = 1;\n    public const B = [\\Nope\\PHP_INT_MAX => 1];\n    public const C = [Sub\\INF => 1];\n}\n", ['A', 'B', 'C']);
         mt_srand($this->seed);
         for ($n = 0; $n < 400; $n++) {
             $digits = match ($n % 4) {
@@ -695,7 +702,34 @@ final class Generator
             $name = 'Pr' . $n;
             $this->program('p6', $name, [$name => "final class {$name}\n{\n    public const A = 1;\n    public const B = {$initializer};\n}\n"], [['const', $name, 'B'], ['const', $name, 'A']]);
         }
+        $this->qualifiedBuiltins();
         $this->layout('p6', 'Twice', ['Twice' => ["final class Twice\n{\n    public const A = 1;\n}\n\nfinal class Twice\n{\n    public const A = 2;\n}\n", ['Twice']]], [['const', 'Twice', 'A']]);
+    }
+
+    /**
+     * Names ending in a built-in name in the other places an initializer is evaluated: a global constant
+     * that runs when PHP includes the file, a backed enum's case, and a file that declares such constants
+     * in its own namespace (PHP reads those values: 5, 3.0, 1.0, 7), with an import of a built-in under
+     * another name as the accepted control.
+     */
+    private function qualifiedBuiltins(): void
+    {
+        $this->layout('p6', 'Qg', ['Qg' => ["const QG = \\Nope\\PHP_INT_MAX;\n\nfinal class Qg\n{\n    public const A = 1;\n}\n", ['Qg']]], [['const', 'Qg', 'A']]);
+        $this->layout('p6', 'Qh', ['Qh' => ["use const Dc\\Sub\\INF;\n\nconst QH = INF;\n\nfinal class Qh\n{\n    public const A = 1;\n}\n", ['Qh']]], [['const', 'Qh', 'A']]);
+        $this->program('p6', 'Qe', ['Qe' => "enum Qe: int\n{\n    case A = \\Nope\\PHP_INT_MAX;\n    case B = 1;\n}\n"], [['from', 'Qe', 'tryFrom', ['arg' => 1]], ['value', 'Qe', 'B'], ['const', 'Qe', 'B']]);
+        $this->program('p6', 'Qf', ['Qf' => "enum Qf: int\n{\n    case A = 1;\n    case B = Sub\\PHP_INT_MAX;\n}\n"], [['from', 'Qf', 'tryFrom', ['arg' => 5]], ['value', 'Qf', 'A']]);
+        $this->layout('p6', 'Qd', ['Qd' => [
+            "namespace Dc\\Qds;\n\nconst PHP_INT_MAX = 5;\nconst M_PI = 3.0;\nconst INF = 1.0;\nconst PHP_INT_MIN = 7;\n\n"
+            . "namespace Dc;\n\nuse const Dc\\Qds\\PHP_INT_MIN;\nuse const PHP_INT_MAX as BIG;\n\n"
+            . "final class Qd\n{\n    public const A = 1;\n    public const X = Qds\\PHP_INT_MAX;\n    public const Y = \\Dc\\Qds\\M_PI;\n    public const Z = namespace\\Qds\\INF;\n"
+            . "    public const U = PHP_INT_MIN;\n    public const W = BIG;\n    public const T = [Qds\\PHP_INT_MAX, \\PHP_INT_MAX];\n}\n",
+            ['Qd'],
+        ]], [['const', 'Qd', 'A'], ['const', 'Qd', 'X'], ['const', 'Qd', 'Y'], ['const', 'Qd', 'Z'], ['const', 'Qd', 'U'], ['const', 'Qd', 'W'], ['const', 'Qd', 'T']]);
+        // The file check refuses a file with a case value it cannot evaluate, so the enum has a file of its own.
+        $this->layout('p6', 'Qde', ['Qde' => [
+            "namespace Dc\\Qes;\n\nconst PHP_INT_MAX = 5;\n\nnamespace Dc;\n\nenum Qde: int\n{\n    case A = Qes\\PHP_INT_MAX;\n    case B = 1;\n}\n",
+            ['Qde'],
+        ]], [['from', 'Qde', 'tryFrom', ['arg' => 5]], ['value', 'Qde', 'A'], ['const', 'Qde', 'B']]);
     }
 
     // ----- P7 -----
@@ -784,7 +818,7 @@ final class Generator
                 2 => (string) mt_rand(-3, 9),
                 3 => ["'a'", "'1'", "''", "'xy'"][mt_rand(0, 3)],
                 4 => self::POOL[mt_rand(0, count(self::POOL) - 1)],
-                default => ['true', 'false', 'null', '2.5', 'PHP_INT_MAX'][mt_rand(0, 4)],
+                default => ['true', 'false', 'null', '2.5', 'PHP_INT_MAX', '\\PHP_INT_MIN', 'Sub\\PHP_INT_MAX', 'namespace\\INF'][mt_rand(0, 7)],
             };
         };
         if ($depth <= 0) {
