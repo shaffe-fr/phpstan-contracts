@@ -287,6 +287,11 @@ final class ConstantRuleTest extends RuleFixtureTestCase
                 'mathConstantInArithmetic' => [],
                 'platformConstantIsRefused' => ['contracts.unsupported: The initializer of PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeBuiltins::EOL reads the constant PHP_EOL, whose value depends on the platform or the PHP build that runs the code; how the extension models such values is still being designed (supported now: true, false, null, PHP_INT_MAX, PHP_INT_MIN, PHP_INT_SIZE, PHP_FLOAT_EPSILON, PHP_FLOAT_MAX, PHP_FLOAT_MIN, PHP_FLOAT_DIG, NAN, INF and the M_* math constants of PHP).'],
                 'invalidEscapeInAContractIsRejected' => ['contracts.unsupported: The string "\\u{zz}" holds the escape \\u{...} without hex digits, which PHP rejects with a parse error for the whole file.'],
+                'tryFromOfAnEnumWithoutCases' => ['contracts.unsupported: Enum PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeNoCases has no cases, so no value of it exists, and the extension models an enum through its cases. Add a case to PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeNoCases, or keep it out of verified code.'],
+                'caseNamedLikeAnInterfaceConstant' => [],
+                'parameterOfAnEnumWithACaseNamedLikeAConstant' => ['contracts.ensuresViolated: Counterexample: $e = CeCaseNamedTwo::A => $result = CeCaseNamedTwo::A'],
+                'tryFromOfACaseNamedLikeAConstant' => [],
+                'valueOfACaseNamedLikeAConstant' => [],
             ],
         ]);
     }

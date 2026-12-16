@@ -12,6 +12,8 @@ use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeBcPlus;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeBig;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeBody;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeBuiltins;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeCaseNamed;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeCaseNamedTwo;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeCollision;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeDiamond;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeEi;
@@ -24,6 +26,7 @@ use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeLiteral;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeLz;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeM;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeNan;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeNoCases;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CePr;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeScopedBreaks;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeScopedFits;
@@ -353,5 +356,35 @@ final class ConstantEvaluation
     public static function platformConstantIsRefused(): string
     {
         return CeBuiltins::EOL;
+    }
+
+    #[Ensures('$result !== null')]
+    public static function tryFromOfAnEnumWithoutCases(int $x): ?CeNoCases
+    {
+        return CeNoCases::tryFrom($x);
+    }
+
+    #[Pure]
+    public static function caseNamedLikeAnInterfaceConstant(): CeCaseNamed
+    {
+        return CeCaseNamed::A;
+    }
+
+    #[Ensures('$result === CeCaseNamedTwo::B')]
+    public static function parameterOfAnEnumWithACaseNamedLikeAConstant(CeCaseNamedTwo $e): CeCaseNamedTwo
+    {
+        return $e;
+    }
+
+    #[Ensures('$result === CeCaseNamedTwo::A')]
+    public static function tryFromOfACaseNamedLikeAConstant(): ?CeCaseNamedTwo
+    {
+        return CeCaseNamedTwo::tryFrom(1);
+    }
+
+    #[Ensures('$result === 2')]
+    public static function valueOfACaseNamedLikeAConstant(): int
+    {
+        return CeCaseNamedTwo::B->value;
     }
 }

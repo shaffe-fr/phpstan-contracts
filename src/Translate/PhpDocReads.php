@@ -281,7 +281,13 @@ final class PhpDocReads
             // value-of<> reads the backing values of an enum.
             $class = $this->lookups->getClass($name);
             if ($class->isBackedEnum()) {
-                foreach (array_keys($class->getEnumCases()) as $case) {
+                try {
+                    $cases = $this->constants->caseNames($class);
+                } catch (ConstantRefusal $refusal) {
+                    $refusals[] = [$site[1], sprintf('The PHPDoc type in %s reads the cases of %s, which the extension cannot model: %s', $site[0], $class->getDisplayName(), $refusal->getMessage())];
+                    continue;
+                }
+                foreach ($cases as $case) {
                     $refusals = [...$refusals, ...$this->followFetch($class, $case, $site)];
                 }
             }

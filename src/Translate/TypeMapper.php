@@ -540,6 +540,10 @@ final class TypeMapper
         if ($enum !== null) {
             return new VarSpec(Sort::enum($enum), description: $enum->shortName());
         }
+        $refusal = $this->enums->refusal($className);
+        if ($refusal !== null) {
+            throw new VerificationRejected($refusal, $line);
+        }
 
         return $this->mapRecord($className, $line);
     }

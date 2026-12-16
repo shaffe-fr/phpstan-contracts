@@ -162,11 +162,64 @@ final class ConstantEvaluator implements MemberSource
             if ($reflection->isBuiltin()) {
                 throw new ConstantRefusal(RefusalRule::InternalClass, sprintf('Enum %s is built into PHP or an extension, whose values the extension does not take from its stubs.', $reflection->getDisplayName()));
             }
+            $names = $this->caseNames($reflection);
             if (!$reflection->isBackedEnum()) {
-                return array_fill_keys(array_keys($reflection->getEnumCases()), null);
+                return array_fill_keys($names, null);
             }
 
             return $this->load($reflection, false)[0];
+        });
+    }
+
+    /**
+     * The cases of an enum as its declaration lists them. The translation builds the enum's type from
+     * them, and PHPStan's own types of the enum from its reflection: when the two lists differ, the enum
+     * is refused, so that no proof mixes them.
+     *
+     * @return list<string>
+     * @throws ConstantRefusal
+     */
+    public function caseNames(ClassReflection $enum): array
+    {
+        return $this->guarded(function () use ($enum): array {
+            [$classLike] = $this->declaration($enum->getName(), $enum->getFileName(), null);
+            $declared = [];
+            foreach ($classLike->stmts as $statement) {
+                if ($statement instanceof Stmt\EnumCase) {
+                    $declared[] = $statement->name->toString();
+                }
+            }
+            $reported = array_map(strval(...), array_keys($enum->getEnumCases()));
+            if ($declared === $reported) {
+                return $declared;
+            }
+            $missing = array_values(array_diff($declared, $reported));
+            if ($missing !== []) {
+                $case = $missing[0];
+                $source = null;
+                foreach ($enum->getInterfaces() as $interface) {
+                    if (!$interface->isBuiltin() && $this->betterClass($interface)->hasConstant(self::named($case))) {
+                        $source = $interface->getDisplayName();
+                        break;
+                    }
+                }
+
+                throw new ConstantRefusal(RefusalRule::CaseList, sprintf(
+                    'Enum %s declares the case %s, which PHPStan does not report as a case%s, so the types PHPStan gives the enum are not the ones PHP gives. Rename the case %s%s.',
+                    $enum->getDisplayName(),
+                    $case,
+                    $source === null ? '' : sprintf(' because the enum also gets a constant %s from the interface %s', $case, $source),
+                    $case,
+                    $source === null ? '' : sprintf(', or the constant %s of %s', $case, $source),
+                ));
+            }
+
+            throw new ConstantRefusal(RefusalRule::CaseList, sprintf(
+                'PHPStan reports the cases %s for enum %s, whose declaration lists %s, so the types PHPStan gives the enum are not the ones PHP gives. Let PHPStan read the declaration of the enum, not a stub that redeclares it.',
+                implode(', ', $reported),
+                $enum->getDisplayName(),
+                $declared === [] ? 'none' : implode(', ', $declared),
+            ));
         });
     }
 
@@ -319,13 +372,14 @@ final class ConstantEvaluator implements MemberSource
         }
         $value = $this->caseMember($enum, $case->case);
         if (!is_int($value) && !is_string($value)) {
+            // Read inside an initializer, PHP returns that value unchecked; it throws when it loads the enum.
             throw new ConstantRefusal(RefusalRule::BackingType, sprintf(
                 '%s reads ->value of %s, whose value is %s, but the enum is backed by %s, so PHP throws a TypeError when it evaluates the enum. Fix the value or the backing type.',
                 $subject,
                 $case->describe(),
                 PhpValues::describe($value),
                 $this->backingType($enum),
-            ));
+            ), overApproximated: true);
         }
 
         return $value;
@@ -638,9 +692,18 @@ final class ConstantEvaluator implements MemberSource
             $prefix = static fn (string $what, string $name): string => sprintf('Enum %s evaluates all its cases and constants when one is read, and its %s %s is refused: ', $enum->getDisplayName(), $what, $name);
             $native = $enum->getNativeReflection();
             try {
+                // The cases come from the enum's own declaration: a case hides a constant of the same name
+                // that an interface declares, which reflection lists in its place.
+                $caseNames = $this->caseNames($enum);
+                $members = array_fill_keys($caseNames, true);
                 foreach ($native->getReflectionConstants() as $member) {
-                    $name = $member->getName();
-                    if ($member->isEnumCase()) {
+                    if (!$member->isEnumCase() && !in_array($member->getName(), $caseNames, true)) {
+                        $members[$member->getName()] = false;
+                    }
+                }
+                foreach ($members as $name => $isCase) {
+                    $name = (string) $name;
+                    if ($isCase) {
                         try {
                             [$value, $caseTouched] = $this->collect(fn (): mixed => $this->caseMember($enum, $name));
                             $touched += $caseTouched;

@@ -2267,6 +2267,12 @@ final class ExpressionTranslator
             if ($caseEnum !== null && array_key_exists($value->case, $caseEnum->cases)) {
                 return $this->enumCaseTerm($caseEnum, $value->case);
             }
+            throw $this->reject($at, sprintf(
+                '%s holds the enum case %s, which the extension cannot model: %s',
+                $subject,
+                $value->describe(),
+                $this->enums->refusal($value->enum) ?? sprintf('the enum has no such case in the types PHPStan gives it. Read the case from the enum %s directly.', $value->enum),
+            ));
         }
 
         return match (true) {
@@ -2409,9 +2415,15 @@ final class ExpressionTranslator
         }
 
         $method = strtolower($expr->name->toString());
-        $enum = $method === 'from' || $method === 'tryfrom'
-            ? $this->enums->find($this->classes->resolveStatically($expr->class, $this->lineOf($expr)))
-            : null;
+        $enum = null;
+        if ($method === 'from' || $method === 'tryfrom') {
+            $className = $this->classes->resolveStatically($expr->class, $this->lineOf($expr));
+            $refusal = $this->enums->refusal($className);
+            if ($refusal !== null) {
+                throw $this->reject($expr, sprintf('%s::%s() is not supported: %s', $className, $expr->name->toString(), $refusal));
+            }
+            $enum = $this->enums->find($className);
+        }
 
         // A pure enum has no built-in from(), but may declare a static method of that name.
         if ($enum !== null && !$enum->backed) {

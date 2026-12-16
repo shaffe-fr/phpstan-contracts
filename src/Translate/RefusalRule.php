@@ -58,6 +58,7 @@ enum RefusalRule: string
     case DeclaredTypeUnresolved = 'declared-type-unresolved';
     case BackingType = 'backing-type';
     case DuplicateCase = 'duplicate-case';
+    case CaseList = 'case-list';
     case Budget = 'budget';
     case HostUnexpected = 'host-unexpected';
     case FileUnreadable = 'file-unreadable';
