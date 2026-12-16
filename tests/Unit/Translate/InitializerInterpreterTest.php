@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhpstanContracts\Tests\Unit\Translate;
 
+use PhpstanContracts\Translate\CompileScope;
 use PhpstanContracts\Translate\ConstantRefusal;
 use PhpstanContracts\Translate\EnumCaseValue;
 use PhpstanContracts\Translate\EvaluationScope;
@@ -14,6 +15,7 @@ use PhpstanContracts\Translate\RefusalRule;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ClassConstFetch;
 use PhpParser\Node\Stmt\Expression;
+use PhpParser\Node\Stmt\Function_;
 use PhpParser\ParserFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -72,6 +74,9 @@ final class InitializerInterpreterTest extends TestCase
         yield 'invalid escape' => ['"\u{zz}"', RefusalRule::InvalidEscape];
         yield 'octal escape over 377' => ['"\400"', RefusalRule::OctalEscapeOverflow];
         yield 'nullsafe' => ['E::A?->name', RefusalRule::OutsideGrammar];
+        yield 'an operator outside the grammar' => ["1 |> 'abs'", RefusalRule::OutsideGrammar];
+        yield 'a read with an empty dim' => ['K::A[]', RefusalRule::OutsideGrammar];
+        yield 'a fully qualified self' => ['\self::X', RefusalRule::OutsideGrammar];
         yield 'an array over the element budget' => ['[' . implode(', ', array_fill(0, PhpValues::MAX_ARRAY_ELEMENTS + 1, '1')) . ']', RefusalRule::Budget];
         yield 'a string over the byte budget' => [sprintf("'%1\$s' . '%1\$s'", str_repeat('a', intdiv(PhpValues::MAX_STRING_BYTES, 2) + 1)), RefusalRule::Budget];
     }
@@ -102,12 +107,86 @@ final class InitializerInterpreterTest extends TestCase
 
     public function testConstantExpressionSyntaxPerContext(): void
     {
-        self::assertSame(RefusalRule::InvalidConstantExpression, InitializerInterpreter::unsupportedNode(self::parse("strlen('a')"), false, 'K::C')?->rule);
-        self::assertSame(RefusalRule::InvalidConstantExpression, InitializerInterpreter::unsupportedNode(self::parse('new \stdClass'), false, 'K::C')?->rule);
-        self::assertNull(InitializerInterpreter::unsupportedNode(self::parse('new \stdClass'), true, 'K::C'));
-        self::assertSame(RefusalRule::ConstantExpressionFrom85, InitializerInterpreter::unsupportedNode(self::parse('(int) 1'), false, 'K::C')?->rule);
-        self::assertNull(InitializerInterpreter::unsupportedNode(self::parse('E::A?->value'), false, 'K::C'));
-        self::assertNull(InitializerInterpreter::unsupportedNode(self::parse('__CLASS__ . __LINE__'), false, 'K::C'));
+        $class = CompileScope::ClassWithParent;
+        self::assertSame(RefusalRule::InvalidConstantExpression, InitializerInterpreter::unsupportedNode(self::parse("strlen('a')"), false, 'K::C', $class)?->rule);
+        self::assertSame(RefusalRule::InvalidConstantExpression, InitializerInterpreter::unsupportedNode(self::parse('new \stdClass'), false, 'K::C', $class)?->rule);
+        self::assertNull(InitializerInterpreter::unsupportedNode(self::parse('new \stdClass'), true, 'K::C', $class));
+        self::assertSame(RefusalRule::ConstantExpressionFrom85, InitializerInterpreter::unsupportedNode(self::parse('(int) 1'), false, 'K::C', $class)?->rule);
+        self::assertNull(InitializerInterpreter::unsupportedNode(self::parse('E::A?->value'), false, 'K::C', $class));
+        self::assertNull(InitializerInterpreter::unsupportedNode(self::parse('__CLASS__ . __LINE__'), false, 'K::C', $class));
+    }
+
+    /**
+     * What PHP 8.5.12's compiler rejects, from probes of each form in each context: the syntax pass
+     * accepts a node only under the condition of its class.
+     *
+     * @return iterable<string, array{string, bool, CompileScope, bool}>
+     */
+    public static function syntax(): iterable
+    {
+        yield 'a read with a dim' => ['[1, 2][0]', false, CompileScope::ClassWithoutParent, true];
+        yield 'a read with an empty dim' => ['[1, 2][]', false, CompileScope::ClassWithParent, false];
+        yield 'an empty dim under ??' => ['[1, 2][] ?? 3', false, CompileScope::Unknown, false];
+        yield 'the pipe operator' => ["1 |> 'abs'", false, CompileScope::ClassWithParent, false];
+        yield 'parent::class with a parent' => ['parent::class', false, CompileScope::ClassWithParent, true];
+        yield 'parent::class in a trait, a closure or the top level' => ['parent::class', false, CompileScope::Unknown, true];
+        yield 'parent::class without a parent' => ['parent::class', false, CompileScope::ClassWithoutParent, false];
+        yield 'PARENT::class without a parent' => ['PARENT::class', false, CompileScope::ClassWithoutParent, false];
+        yield '\parent::class without a parent' => ['\parent::class', false, CompileScope::ClassWithoutParent, false];
+        yield 'parent::class in a function' => ['parent::class', true, CompileScope::NoClass, false];
+        yield 'self::class in a class' => ['self::class', false, CompileScope::ClassWithoutParent, true];
+        yield 'self::class in a function' => ['self::class', true, CompileScope::NoClass, false];
+        yield 'parent::X without a parent, an Error only at run time' => ['parent::X', false, CompileScope::ClassWithoutParent, true];
+        yield '\self::X' => ['\self::X', false, CompileScope::ClassWithParent, false];
+        yield 'namespace\parent::X' => ['namespace\parent::X', false, CompileScope::ClassWithParent, false];
+        yield 'a qualified name ending in self' => ['Sub\self::X', false, CompileScope::ClassWithParent, true];
+        yield 'static::class' => ['static::class', false, CompileScope::Unknown, false];
+        yield '::class of an expression' => ['E::A::class', false, CompileScope::ClassWithParent, false];
+        yield 'new static' => ['new static', true, CompileScope::ClassWithParent, false];
+        yield 'new self' => ['new self', true, CompileScope::ClassWithParent, true];
+        yield 'new \self' => ['new \self', true, CompileScope::ClassWithParent, false];
+        yield 'new with an anonymous class' => ['new class {}', true, CompileScope::ClassWithParent, false];
+        yield 'new with named arguments' => ['new K(1, a: 2)', true, CompileScope::ClassWithParent, true];
+        yield 'new with an unpacked argument' => ['new K(...[1])', true, CompileScope::ClassWithParent, false];
+        yield 'new with a positional argument after a named one' => ['new K(a: 1, 2)', true, CompileScope::ClassWithParent, false];
+        yield 'new with a placeholder' => ['new K(...)', true, CompileScope::ClassWithParent, false];
+        yield 'an array element by reference' => ['[&$x]', false, CompileScope::ClassWithParent, false];
+        yield 'an interpolated string' => ['"a{$x}"', false, CompileScope::ClassWithParent, false];
+        yield 'an arrow function, rejected on 8.5 too' => ['static fn () => 1', false, CompileScope::ClassWithParent, false];
+        yield 'nested ternaries, which PHP accepts in a constant expression' => ['1 ? 2 : 3 ? 4 : 5', false, CompileScope::ClassWithoutParent, true];
+    }
+
+    #[DataProvider('syntax')]
+    public function testTheSyntaxPassAcceptsANodeOnlyUnderTheConditionOfItsClass(string $code, bool $newAllowed, CompileScope $scope, bool $accepted): void
+    {
+        $refusal = InitializerInterpreter::unsupportedNode(self::parse($code), $newAllowed, 'K::C', $scope);
+        if ($accepted) {
+            self::assertNull($refusal, $refusal?->getMessage() ?? '');
+
+            return;
+        }
+        self::assertNotNull($refusal);
+        self::assertContains($refusal->rule, [RefusalRule::InvalidConstantExpression, RefusalRule::ConstantExpressionFrom85], $refusal->getMessage());
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function attributeArguments(): iterable
+    {
+        yield 'named arguments' => ['a: 1, b: 2', true];
+        yield 'an unpacked argument' => ['...[1]', false];
+        yield 'a positional argument after a named one' => ['a: 1, 2', false];
+        yield 'a named argument twice' => ['a: 1, a: 2', false];
+    }
+
+    #[DataProvider('attributeArguments')]
+    public function testTheArgumentsOfAnAttribute(string $arguments, bool $accepted): void
+    {
+        $statement = ((new ParserFactory())->createForNewestSupportedVersion()->parse('<?php #[A(' . $arguments . ')] function f() {}') ?? [])[0] ?? null;
+        self::assertInstanceOf(Function_::class, $statement);
+        $refusal = InitializerInterpreter::unsupportedArguments($statement->attrGroups[0]->attrs[0]->args, true, 'The attribute A');
+        self::assertSame($accepted, $refusal === null, $refusal?->getMessage() ?? '');
     }
 
     private static function evaluate(string $code): mixed

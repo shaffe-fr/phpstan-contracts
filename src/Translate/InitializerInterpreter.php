@@ -62,6 +62,45 @@ final class InitializerInterpreter
         'M_SQRT3' => '3ffbb67ae8584caa',
     ];
 
+    /**
+     * The binary operators of the grammar, as exact classes: a subclass of BinaryOp that php-parser adds,
+     * such as the pipe of PHP 8.5, is refused by the interpreter and by the syntax pass until it is listed.
+     */
+    public const BINARY_OPERATORS = [
+        BinaryOp\BitwiseAnd::class, BinaryOp\BitwiseOr::class, BinaryOp\BitwiseXor::class, BinaryOp\BooleanAnd::class,
+        BinaryOp\BooleanOr::class, BinaryOp\Coalesce::class, BinaryOp\Concat::class, BinaryOp\Div::class, BinaryOp\Equal::class,
+        BinaryOp\Greater::class, BinaryOp\GreaterOrEqual::class, BinaryOp\Identical::class, BinaryOp\LogicalAnd::class,
+        BinaryOp\LogicalOr::class, BinaryOp\LogicalXor::class, BinaryOp\Minus::class, BinaryOp\Mod::class, BinaryOp\Mul::class,
+        BinaryOp\NotEqual::class, BinaryOp\NotIdentical::class, BinaryOp\Plus::class, BinaryOp\Pow::class, BinaryOp\ShiftLeft::class,
+        BinaryOp\ShiftRight::class, BinaryOp\Smaller::class, BinaryOp\SmallerOrEqual::class, BinaryOp\Spaceship::class,
+    ];
+
+    /** The magic constants, which PHP accepts in every constant expression. */
+    public const MAGIC_CONSTANTS = [
+        Scalar\MagicConst\Class_::class, Scalar\MagicConst\Dir::class, Scalar\MagicConst\File::class, Scalar\MagicConst\Function_::class,
+        Scalar\MagicConst\Line::class, Scalar\MagicConst\Method::class, Scalar\MagicConst\Namespace_::class, Scalar\MagicConst\Property::class,
+        Scalar\MagicConst\Trait_::class,
+    ];
+
+    /**
+     * The node classes the syntax pass accepts in a constant expression, each under the conditions that
+     * {@see unsupportedNode()} checks for it. They are exact classes, never a parent class, so a node class
+     * that php-parser adds is refused until it is listed here.
+     */
+    public const SYNTAX_PRODUCTIONS = [
+        Scalar\Int_::class, Scalar\Float_::class, Scalar\String_::class, ...self::MAGIC_CONSTANTS, Expr\ConstFetch::class,
+        Expr\ClassConstFetch::class, Expr\PropertyFetch::class, Expr\NullsafePropertyFetch::class, Expr\Array_::class,
+        Expr\ArrayDimFetch::class, Expr\UnaryMinus::class, Expr\UnaryPlus::class, Expr\BitwiseNot::class, Expr\BooleanNot::class,
+        ...self::BINARY_OPERATORS, Expr\Ternary::class, Expr\New_::class,
+    ];
+
+    /** The conditions under which the syntax pass refuses a node, for the coverage of the differential test. */
+    public const SYNTAX_REFUSALS = [
+        'empty-dim', 'operator', 'static', 'prefixed-special', 'self-without-class', 'parent-without-parent', 'class-of-expression',
+        'computed-name', 'new-in-member', 'new-class', 'argument-unpack', 'argument-placeholder', 'positional-after-named',
+        'duplicate-named', 'by-reference', 'from-8-5', 'other',
+    ];
+
     public const SUPPORTED_CONSTANTS = 'true, false, null, PHP_INT_MAX, PHP_INT_MIN, PHP_INT_SIZE, PHP_FLOAT_EPSILON, PHP_FLOAT_MAX, PHP_FLOAT_MIN, PHP_FLOAT_DIG, NAN, INF and the M_* math constants of PHP';
 
     /** Built-in constants whose value depends on the platform or the PHP build that runs the code. */
@@ -112,7 +151,7 @@ final class InitializerInterpreter
             $expr instanceof BinaryOp\BooleanOr, $expr instanceof BinaryOp\LogicalOr => PhpValues::truthy($this->value($expr->left, $scope, $subject), $subject)
                 || PhpValues::truthy($this->value($expr->right, $scope, $subject), $subject),
             $expr instanceof BinaryOp\Coalesce => $this->coalesce($expr, $scope, $subject),
-            $expr instanceof BinaryOp => PhpValues::binary(
+            $expr instanceof BinaryOp && in_array($expr::class, self::BINARY_OPERATORS, true) => PhpValues::binary(
                 $expr->getOperatorSigil(),
                 $this->value($expr->left, $scope, $subject),
                 $this->value($expr->right, $scope, $subject),
@@ -254,6 +293,10 @@ final class InitializerInterpreter
     {
         if (!$expr->class instanceof Name || !$expr->name instanceof Node\Identifier) {
             throw self::outside($subject, 'a dynamic class constant fetch');
+        }
+        $special = self::specialName($expr->class);
+        if ($special !== null && $special[1]) {
+            throw self::outside($subject, 'the class name ' . self::written($expr->class));
         }
         $class = $expr->class->toLowerString();
         if ($scope->traitOwn && in_array($class, ['self', 'parent', 'static'], true)) {
@@ -438,16 +481,43 @@ final class InitializerInterpreter
      * The first node of an initializer that PHP does not accept in a constant expression of that
      * context on every supported version, as a refusal; null when every node is accepted.
      *
+     * This is an allow-list: a node is accepted only when its exact class is one of
+     * {@see SYNTAX_PRODUCTIONS} and the condition this method checks for that class holds. Every other
+     * node is refused, so a construct PHP's compiler rejects cannot pass because its class looks like an
+     * accepted one (a read with an empty dim, the pipe operator, `parent::class` without a parent).
+     *
      * @param bool $newAllowed `new` is valid in parameter defaults, attribute arguments, static variables and global constants
+     * @param CompileScope $scope the class scope PHP compiles the expression in
      */
-    public static function unsupportedNode(Expr $expr, bool $newAllowed, string $subject): ?ConstantRefusal
+    public static function unsupportedNode(Expr $expr, bool $newAllowed, string $subject, CompileScope $scope): ?ConstantRefusal
     {
         $found = null;
-        $visit = static function (Node $node) use (&$visit, &$found, $newAllowed, $subject): void {
+        // A construct PHP rejects while it compiles the file.
+        $refuse = static function (string $condition, string $construct, string $instruction) use (&$found, $subject): void {
+            self::$coverage['syntax-refused:' . $condition] = (self::$coverage['syntax-refused:' . $condition] ?? 0) + 1;
+            $found = new ConstantRefusal(RefusalRule::InvalidConstantExpression, sprintf(
+                '%s uses %s, which PHP does not accept in a constant expression, so PHP stops the whole file when it compiles it. %s',
+                $subject,
+                $construct,
+                $instruction,
+            ));
+        };
+        // A construct PHP accepts or rejects depending on what it can compute while compiling, which the extension does not model.
+        $unmodelled = static function (string $condition, string $construct, string $instruction) use (&$found, $subject): void {
+            self::$coverage['syntax-refused:' . $condition] = (self::$coverage['syntax-refused:' . $condition] ?? 0) + 1;
+            $found = new ConstantRefusal(RefusalRule::InvalidConstantExpression, sprintf(
+                '%s uses %s, which PHP accepts in a constant expression only when it can compute part of it while compiling, and the extension does not model when it can, so PHP may stop the whole file. %s',
+                $subject,
+                $construct,
+                $instruction,
+            ), overApproximated: true);
+        };
+        $visit = static function (Node $node) use (&$visit, &$found, $refuse, $unmodelled, $newAllowed, $subject, $scope): void {
             if ($found !== null) {
                 return;
             }
-            if ($node instanceof Expr\Cast || $node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction) {
+            if ($node instanceof Expr\Cast || ($node instanceof Expr\Closure && $node->static && $node->uses === []) || self::firstClassCallable($node)) {
+                self::$coverage['syntax-refused:from-8-5'] = (self::$coverage['syntax-refused:from-8-5'] ?? 0) + 1;
                 $found = new ConstantRefusal(RefusalRule::ConstantExpressionFrom85, sprintf(
                     '%s uses %s, which PHP accepts in a constant expression only from PHP 8.5, so PHP 8.3 and 8.4 stop the whole file when they compile it. Write the value as a literal.',
                     $subject,
@@ -456,41 +526,216 @@ final class InitializerInterpreter
 
                 return;
             }
-            $accepted = $node instanceof Scalar\Int_ || $node instanceof Scalar\Float_ || $node instanceof Scalar\String_
-                || $node instanceof Scalar\MagicConst || $node instanceof Expr\ConstFetch || $node instanceof Expr\Array_
-                || $node instanceof Node\ArrayItem || $node instanceof Expr\ArrayDimFetch || $node instanceof Expr\UnaryMinus
-                || $node instanceof Expr\UnaryPlus || $node instanceof Expr\BitwiseNot || $node instanceof Expr\BooleanNot
-                || $node instanceof BinaryOp || $node instanceof Expr\Ternary || $node instanceof Name || $node instanceof Node\Identifier
-                || $node instanceof Node\Arg
-                || (($node instanceof Expr\PropertyFetch || $node instanceof Expr\NullsafePropertyFetch) && $node->name instanceof Node\Identifier)
-                || ($node instanceof Expr\ClassConstFetch && $node->class instanceof Name && $node->class->toLowerString() !== 'static' && $node->name instanceof Node\Identifier)
-                || ($newAllowed && $node instanceof Expr\New_ && $node->class instanceof Name);
-            if (!$accepted) {
-                $what = match (true) {
-                    $node instanceof Expr\New_ => ['new', 'Create the object in a method instead.'],
-                    $node instanceof Expr\ClassConstFetch => ['static::', 'Use self:: instead.'],
-                    default => [self::construct($node), 'Write the value as a literal.'],
-                };
-                $found = new ConstantRefusal(RefusalRule::InvalidConstantExpression, sprintf(
-                    '%s uses %s, which PHP does not accept in a constant expression, so PHP stops the whole file when it compiles it. %s',
-                    $subject,
-                    $what[0],
-                    $what[1],
-                ));
+            if (!in_array($node::class, self::SYNTAX_PRODUCTIONS, true)) {
+                if ($node instanceof BinaryOp) {
+                    $refuse('operator', 'the operator ' . $node->getOperatorSigil(), 'Write the value with the operators listed in Class constants.');
+                } else {
+                    $refuse('other', self::construct($node), 'Write the value as a literal.');
+                }
 
                 return;
             }
-            foreach ($node->getSubNodeNames() as $name) {
-                $child = $node->$name;
-                foreach (is_array($child) ? $child : [$child] as $inner) {
-                    if ($inner instanceof Node) {
-                        $visit($inner);
+            $children = [];
+            if ($node instanceof Expr\ClassConstFetch) {
+                $isClass = $node->name instanceof Node\Identifier && $node->name->toLowerString() === 'class';
+                if (!$node->class instanceof Name) {
+                    if ($isClass) {
+                        $refuse('class-of-expression', '::class on an expression', 'Write the class name.');
+                    } else {
+                        $unmodelled('class-of-expression', 'a constant of a class given by an expression', 'Write the class name.');
+                    }
+
+                    return;
+                }
+                $special = self::specialName($node->class);
+                if ($special !== null && $special[0] === 'static') {
+                    $refuse('static', self::written($node->class) . '::', 'Use self:: instead.');
+
+                    return;
+                }
+                if ($isClass) {
+                    // PHP reads `\self::class` and `namespace\parent::class` as `self::class` and `parent::class`.
+                    if ($special !== null && $special[0] === 'self' && $scope === CompileScope::NoClass) {
+                        $refuse('self-without-class', 'self::class outside a class', 'Write the class name.');
+
+                        return;
+                    }
+                    if ($special !== null && $special[0] === 'parent' && ($scope === CompileScope::NoClass || $scope === CompileScope::ClassWithoutParent)) {
+                        $refuse('parent-without-parent', 'parent::class where there is no parent class', 'Write the class name.');
+
+                        return;
+                    }
+                } elseif ($special !== null && $special[1]) {
+                    $refuse('prefixed-special', 'the class name ' . self::written($node->class), 'Write self:: or parent:: without a namespace.');
+
+                    return;
+                } elseif (!$node->name instanceof Node\Identifier) {
+                    $unmodelled('computed-name', 'a class constant with a computed name', 'Write the name of the constant.');
+
+                    return;
+                }
+            } elseif ($node instanceof Expr\New_) {
+                if (!$newAllowed) {
+                    $refuse('new-in-member', 'new', 'Create the object in a method instead.');
+
+                    return;
+                }
+                if ($node->class instanceof Node\Stmt\Class_) {
+                    $refuse('new-class', 'new with an anonymous class', 'Declare the class and create it by its name.');
+
+                    return;
+                }
+                if (!$node->class instanceof Name) {
+                    $unmodelled('new-class', 'new with a computed class name', 'Write the class name.');
+
+                    return;
+                }
+                $special = self::specialName($node->class);
+                if ($special !== null && ($special[0] === 'static' || $special[1])) {
+                    $refuse('new-class', 'new ' . self::written($node->class), 'Write self, parent or the class name.');
+
+                    return;
+                }
+                $found = self::unsupportedArguments($node->args, false, $subject);
+                if ($found !== null) {
+                    return;
+                }
+                foreach ($node->args as $arg) {
+                    if ($arg instanceof Node\Arg) {
+                        $children[] = $arg->value;
                     }
                 }
+            } elseif ($node instanceof Expr\Array_) {
+                foreach ($node->items as $item) {
+                    if ($item->byRef) {
+                        $refuse('by-reference', 'an array element taken by reference', 'Remove the &.');
+
+                        return;
+                    }
+                    if ($item->key !== null) {
+                        $children[] = $item->key;
+                    }
+                    $children[] = $item->value;
+                }
+            } elseif ($node instanceof Expr\ArrayDimFetch) {
+                if ($node->dim === null) {
+                    $refuse('empty-dim', '[] to read an element', 'Write the key of the element.');
+
+                    return;
+                }
+                $children = [$node->var, $node->dim];
+            } elseif ($node instanceof Expr\PropertyFetch || $node instanceof Expr\NullsafePropertyFetch) {
+                if (!$node->name instanceof Node\Identifier) {
+                    $unmodelled('computed-name', 'a property with a computed name', 'Write ->name or ->value.');
+
+                    return;
+                }
+                $children = [$node->var];
+            } elseif ($node instanceof Expr\UnaryMinus || $node instanceof Expr\UnaryPlus || $node instanceof Expr\BitwiseNot || $node instanceof Expr\BooleanNot) {
+                $children = [$node->expr];
+            } elseif ($node instanceof BinaryOp) {
+                $children = [$node->left, $node->right];
+            } elseif ($node instanceof Expr\Ternary) {
+                $children = $node->if === null ? [$node->cond, $node->else] : [$node->cond, $node->if, $node->else];
+            }
+            // Scalars, magic constants and constant fetches have no part left to check.
+            self::$coverage['syntax:' . $node::class] = (self::$coverage['syntax:' . $node::class] ?? 0) + 1;
+            foreach ($children as $child) {
+                $visit($child);
             }
         };
         $visit($expr);
 
         return $found;
+    }
+
+    /**
+     * The first argument of an attribute or of a `new` in a constant expression that PHP's compiler
+     * rejects, as a refusal; null when the argument list is accepted.
+     *
+     * @param array<Node> $args
+     */
+    public static function unsupportedArguments(array $args, bool $attribute, string $subject): ?ConstantRefusal
+    {
+        $found = null;
+        $refuse = static function (string $condition, string $construct, string $instruction) use (&$found, $subject): void {
+            self::$coverage['syntax-refused:' . $condition] = (self::$coverage['syntax-refused:' . $condition] ?? 0) + 1;
+            $found = new ConstantRefusal(RefusalRule::InvalidConstantExpression, sprintf(
+                '%s uses %s, which PHP does not accept in a constant expression, so PHP stops the whole file when it compiles it. %s',
+                $subject,
+                $construct,
+                $instruction,
+            ));
+        };
+        $named = [];
+        foreach ($args as $arg) {
+            if (!$arg instanceof Node\Arg) {
+                $refuse('argument-placeholder', 'a placeholder among the arguments', 'Write the arguments.');
+
+                break;
+            }
+            if ($arg->unpack) {
+                $refuse('argument-unpack', 'an argument unpacked with ...', 'Write each argument.');
+
+                break;
+            }
+            if ($arg->byRef) {
+                $refuse('by-reference', 'an argument passed by reference', 'Remove the &.');
+
+                break;
+            }
+            if ($arg->name === null) {
+                if ($named !== []) {
+                    $refuse('positional-after-named', 'a positional argument after a named one', 'Move the positional arguments first.');
+
+                    break;
+                }
+                continue;
+            }
+            $name = $arg->name->toString();
+            // PHP checks the names of the arguments of a `new` only when it creates the object.
+            if ($attribute && isset($named[$name])) {
+                $refuse('duplicate-named', 'the named argument ' . $name . ' twice', 'Name each argument once.');
+
+                break;
+            }
+            $named[$name] = true;
+        }
+
+        return $found;
+    }
+
+    /**
+     * `self`, `parent` or `static` (lower-cased) when the class name is one of them as written, with
+     * whether it is written with a leading `\` or `namespace\`, which PHP rejects except before `::class`.
+     *
+     * @return array{string, bool}|null
+     */
+    private static function specialName(Name $name): ?array
+    {
+        $written = $name->getAttribute('originalName');
+        $written = $written instanceof Name ? $written : $name;
+        $parts = $written->getParts();
+        if (count($parts) !== 1) {
+            return null;
+        }
+        $lower = strtolower($parts[0]);
+        if (!in_array($lower, ['self', 'parent', 'static'], true)) {
+            return null;
+        }
+
+        return [$lower, $written instanceof Name\FullyQualified || $written instanceof Name\Relative];
+    }
+
+    private static function written(Name $name): string
+    {
+        $written = $name->getAttribute('originalName');
+
+        return ($written instanceof Name ? $written : $name)->toCodeString();
+    }
+
+    private static function firstClassCallable(Node $node): bool
+    {
+        return ($node instanceof Expr\FuncCall || $node instanceof Expr\StaticCall) && $node->isFirstClassCallable();
     }
 }

@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace PhpstanContracts\Tests\Support\ConstantCorpus;
 
+use PhpParser\Node;
+use PhpParser\Node\Expr;
+use PhpParser\Node\Scalar;
 use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 use PhpParser\ParserFactory;
+use PhpParser\PrettyPrinter\Standard;
+use ReflectionClass;
 use RuntimeException;
 
 /**
@@ -23,7 +28,8 @@ use RuntimeException;
  * - P5: backed and pure enums, read by case, by constant, by `from()`/`tryFrom()` with a present and a
  *   missing value, by `->value` and from inside another initializer;
  * - P6: scopes (`self::`, `parent::`, interfaces, traits, visibility, cycles), compile-time shapes in every
- *   context of a file, top-level statements, class linking, declaration order, `new`, and the rules that
+ *   context of a file, the syntax pass against PHP's compiler (every node class it accepts and every
+ *   condition under which it refuses one, in every context), top-level statements, class linking, declaration order, `new`, and the rules that
  *   only a whole program reaches;
  * - P7: random programs of up to four class-likes with expressions of depth up to four over every
  *   production, the ternary and `?:` included;
@@ -67,6 +73,28 @@ final class Generator
     /** The pool classes every program may read; `single/` files import them. */
     private const POOL_CLASSES = ['V', 'E', 'Eb', 'R', 'Iface', 'Ij', 'Iother', 'Cls', 'Attr', 'Open'];
 
+    /**
+     * The contexts of a constant expression in which the syntax-pass family writes each form, next to the
+     * read class: a member of the read class, without and with a parent, a sibling class, an interface, an
+     * enum and a trait of the same file, a property default, a parameter default of a method, of a function
+     * and of a closure, an attribute argument of a method and of the read class, and a global constant.
+     */
+    public const SYNTAX_TEMPLATES = [
+        'member' => "final class %1\$s\n{\n    public const A = 1;\n    public const S = %2\$s;\n}\n",
+        'member-parent' => "final class %1\$s extends Open\n{\n    public const A = 1;\n    public const S = %2\$s;\n}\n",
+        'sibling' => "final class %1\$s\n{\n    public const A = 1;\n}\n\nfinal class %1\$sOther\n{\n    public const S = %2\$s;\n}\n",
+        'interface' => "final class %1\$s\n{\n    public const A = 1;\n}\n\ninterface %1\$sIface\n{\n    public const S = %2\$s;\n}\n",
+        'enum' => "final class %1\$s\n{\n    public const A = 1;\n}\n\nenum %1\$sEnum\n{\n    case X;\n\n    public const S = %2\$s;\n}\n",
+        'trait' => "final class %1\$s\n{\n    public const A = 1;\n}\n\ntrait %1\$sTrait\n{\n    public const S = %2\$s;\n}\n",
+        'property' => "final class %1\$s\n{\n    public const A = 1;\n    public \$p = %2\$s;\n}\n",
+        'parameter' => "final class %1\$s\n{\n    public const A = 1;\n\n    public static function m(\$p = %2\$s): mixed\n    {\n        return \$p;\n    }\n}\n",
+        'attribute' => "final class %1\$s\n{\n    public const A = 1;\n\n    #[Attr(%2\$s)]\n    public static function m(): void\n    {\n    }\n}\n",
+        'class-attribute' => "#[Attr(%2\$s)]\nfinal class %1\$s\n{\n    public const A = 1;\n}\n",
+        'function' => "final class %1\$s\n{\n    public const A = 1;\n}\n\nfunction %1\$sFn(\$p = %2\$s): mixed\n{\n    return \$p;\n}\n",
+        'closure' => "final class %1\$s\n{\n    public const A = 1;\n\n    public static function m(): \\Closure\n    {\n        return static fn (\$p = %2\$s): mixed => \$p;\n    }\n}\n",
+        'global' => "const G_%1\$s = %2\$s;\n\nfinal class %1\$s\n{\n    public const A = 1;\n}\n",
+    ];
+
     private const SHARED_SIZE = 400;
 
     /** @var array<string, string> relative file => contents */
@@ -106,6 +134,7 @@ final class Generator
         $this->enums();
         $this->scopes();
         $this->shapes();
+        $this->syntaxPass();
         $this->topLevel();
         $this->linking();
         $this->declarationOrder();
@@ -566,6 +595,150 @@ final class Generator
                 $this->layout('p6', $name, [$name => [sprintf($template, $name, $shape), [$name, $name . 'Other']]], [['const', $name, 'A']]);
             }
         }
+    }
+
+    /**
+     * The syntax pass of the file check (check 3) against PHP's compiler: every node class it accepts, and
+     * every condition under which it refuses a node, in each context of a constant expression, next to the
+     * read class. The binary operators, magic constants and casts are those of the installed php-parser,
+     * so a node class it adds meets PHP's compiler here.
+     */
+    private function syntaxPass(): void
+    {
+        $n = 0;
+        foreach ($this->syntaxForms() as [$key, $form, $arguments]) {
+            foreach (self::SYNTAX_TEMPLATES as $context => $template) {
+                if ($arguments && !in_array($context, ['attribute', 'class-attribute'], true)) {
+                    continue;
+                }
+                $name = 'Syn' . $n++;
+                $this->layout('p6', $name, [$name => [sprintf($template, $name, $form), [$name]]], [['const', $name, 'A', ['syntax' => [$key, $context]]]]);
+            }
+        }
+    }
+
+    /**
+     * @return list<array{string, string, bool}> the production or the condition, the form, and whether the
+     *         form is an argument list, which only an attribute holds
+     */
+    private function syntaxForms(): array
+    {
+        $forms = [
+            [Scalar\Int_::class, '7'],
+            [Scalar\Float_::class, '1.5'],
+            [Scalar\String_::class, "'s'"],
+            [Expr\ConstFetch::class, 'PHP_INT_MAX'],
+            [Expr\ClassConstFetch::class, 'V::V1'],
+            [Expr\PropertyFetch::class, 'E::A->name'],
+            [Expr\NullsafePropertyFetch::class, 'E::A?->name'],
+            [Expr\Array_::class, "[1, 'k' => 2, ...[3]]"],
+            [Expr\ArrayDimFetch::class, '[1, 2][1]'],
+            [Expr\UnaryMinus::class, '-7'],
+            [Expr\UnaryPlus::class, '+7'],
+            [Expr\BitwiseNot::class, '~7'],
+            [Expr\BooleanNot::class, '!7'],
+            [Expr\Ternary::class, '1 ? 2 : 3'],
+            [Expr\Ternary::class, '0 ?: 2'],
+            // PHP accepts nested ternaries without parentheses in a constant expression, as php-parser reads them.
+            [Expr\Ternary::class, '1 ? 2 : 3 ? 4 : 5'],
+            [Expr\New_::class, 'new Cls()'],
+            [Expr\New_::class, 'new Cls(value: 1)'],
+            [Expr\New_::class, 'new self()'],
+            [Expr\New_::class, 'new parent()'],
+            ['empty-dim', '[1, 2][]'],
+            ['empty-dim', '[1, 2][] ?? 3'],
+            ['empty-dim', '[1, 2][] === 1'],
+            // PHP reads `\self::class` as `self::class`, but PHPStan finds no class of a file that writes `\self` or
+            // `\parent`, so a read of such a class is refused before the file check (the unit test pins those names).
+            ['self-class', 'self::class'],
+            ['parent-class', 'parent::class'],
+            ['parent-class', 'PARENT::class'],
+            ['parent-constant', 'parent::A'],
+            ['static', 'static::class'],
+            ['static', 'static::A'],
+            ['static', '\\static::A'],
+            ['static', 'new static()'],
+            ['prefixed-special', '\\self::A'],
+            ['prefixed-special', 'namespace\\parent::A'],
+            ['prefixed-special', 'new \\self()'],
+            ['qualified-special', 'Sub\\self::A'],
+            ['class-of-expression', 'E::A::class'],
+            ['class-of-expression', 'V::class::V1'],
+            ['computed-name', "V::{'V1'}"],
+            ['computed-name', "E::A->{'name'}"],
+            ['new-class', 'new class {}'],
+            ['new-class', 'new (Cls::class)()'],
+            ['argument-unpack', 'new Cls(...[1])'],
+            ['argument-placeholder', 'new Cls(...)'],
+            ['positional-after-named', 'new Cls(value: 1, 2)'],
+            ['by-reference', '[&$x]'],
+            ['from-8-5', 'static function () { return 1; }'],
+            ['from-8-5', 'strlen(...)'],
+            ['other', "strlen('a')"],
+            ['other', '$x'],
+            ['other', 'match (1) { default => 1 }'],
+            ['other', '"a{$x}"'],
+            ['other', 'static fn () => 1'],
+            ['other', 'function () { return 1; }'],
+            ['other', '@V::V1'],
+            ['other', 'V::V1 instanceof Cls'],
+            ['other', 'print 1'],
+        ];
+        foreach (self::nodeClasses('Expr/BinaryOp') as $class) {
+            $forms[] = [$class, self::printed($class, [new Scalar\Int_(6), new Scalar\Int_(3)])];
+        }
+        foreach (self::nodeClasses('Scalar/MagicConst') as $class) {
+            $forms[] = [$class, self::printed($class, [])];
+        }
+        foreach (self::nodeClasses('Expr/Cast') as $class) {
+            $forms[] = ['from-8-5', self::printed($class, [new Scalar\Int_(1)])];
+        }
+        $forms = array_map(static fn (array $form): array => [$form[0], $form[1], false], $forms);
+        foreach ([['argument-unpack', '...[1]'], ['positional-after-named', 'value: 1, 2'], ['duplicate-named', 'value: 1, value: 2'], ['named', 'value: 1']] as [$key, $arguments]) {
+            $forms[] = [$key, $arguments, true];
+        }
+
+        return $forms;
+    }
+
+    /**
+     * @param class-string<Node> $class
+     * @param list<Node> $arguments
+     */
+    private static function printed(string $class, array $arguments): string
+    {
+        $node = (new ReflectionClass($class))->newInstance(...$arguments);
+        if (!$node instanceof Expr) {
+            throw new RuntimeException(sprintf('%s is not an expression.', $class));
+        }
+
+        return (new Standard())->prettyPrintExpr($node);
+    }
+
+    /**
+     * The concrete node classes that a directory of the installed php-parser declares, without the aliases
+     * it keeps for old names.
+     *
+     * @return list<class-string<Node>>
+     */
+    public static function nodeClasses(string $directory): array
+    {
+        $root = dirname((string) (new ReflectionClass(Node::class))->getFileName()) . '/Node/';
+        $classes = [];
+        foreach (glob($root . $directory . '/*.php') ?: [] as $file) {
+            $class = 'PhpParser\\Node\\' . str_replace('/', '\\', $directory) . '\\' . basename($file, '.php');
+            if (!is_a($class, Node::class, true)) {
+                continue;
+            }
+            $reflection = new ReflectionClass($class);
+            if ($reflection->isAbstract() || $reflection->getName() !== $class) {
+                continue;
+            }
+            $classes[] = $class;
+        }
+        sort($classes);
+
+        return $classes;
     }
 
     /**

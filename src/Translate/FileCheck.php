@@ -291,20 +291,45 @@ final class FileCheck
     }
 
     /**
-     * Check 3: what PHP does not accept in a constant expression stops the whole file.
+     * Check 3: what PHP does not accept in a constant expression stops the whole file. Whether `self` and
+     * `parent` are valid depends on the class scope PHP compiles the expression in, which the walk tracks:
+     * a class-like sets it, a function outside a class clears it, and a closure, an arrow function, a trait
+     * and the top level of the file leave it to run time.
      */
     private function syntax(CompiledFile $file): ?ConstantRefusal
     {
         self::$coverage['check3'] = (self::$coverage['check3'] ?? 0) + 1;
         $failure = null;
-        $this->walk($file, function (Node $node, ?Stmt\ClassLike $classLike) use (&$failure): void {
+        $visit = function (Node $node, CompileScope $scope, ?Stmt\ClassLike $classLike) use (&$visit, &$failure): void {
             if ($failure !== null) {
                 return;
             }
-            foreach ($this->constantExpressions($node, $classLike) as [$expr, $newAllowed, $subject]) {
-                $failure ??= InitializerInterpreter::unsupportedNode($expr, $newAllowed, $subject);
+            if ($node instanceof Stmt\ClassLike) {
+                $classLike = $node;
+                $scope = CompileScope::of($node);
+            } elseif ($node instanceof Stmt\Function_) {
+                $scope = CompileScope::NoClass;
+            } elseif ($node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction) {
+                $scope = CompileScope::Unknown;
             }
-        });
+            if ($node instanceof Node\Attribute) {
+                $failure = InitializerInterpreter::unsupportedArguments($node->args, true, sprintf('The attribute %s on line %d', $node->name->toString(), $node->getStartLine()));
+            }
+            foreach ($this->constantExpressions($node, $classLike) as [$expr, $newAllowed, $subject]) {
+                $failure ??= InitializerInterpreter::unsupportedNode($expr, $newAllowed, $subject, $scope);
+            }
+            foreach ($node->getSubNodeNames() as $name) {
+                $child = $node->$name;
+                foreach (is_array($child) ? $child : [$child] as $part) {
+                    if ($part instanceof Node) {
+                        $visit($part, $scope, $classLike);
+                    }
+                }
+            }
+        };
+        foreach ($file->topLevel as [$statement]) {
+            $visit($statement, CompileScope::Unknown, null);
+        }
 
         return $failure;
     }

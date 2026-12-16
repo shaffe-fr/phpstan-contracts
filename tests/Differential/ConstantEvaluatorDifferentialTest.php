@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace PhpstanContracts\Tests\Differential;
 
 use PhpParser\Node\Expr;
-use PhpParser\Node\Expr\BinaryOp;
 use PhpParser\Node\Scalar;
 use PhpParser\Node\Stmt;
 use PhpstanContracts\Tests\Support\ConstantCorpus\Generator;
@@ -39,7 +38,11 @@ use Symfony\Component\Process\Process;
  *   contexts and the reasons of check 10, and every form of the declaration order is reached;
  * - A5: no evaluation ends in `host-unexpected`, a failure of the operand rules;
  * - A6: the evaluator's outcomes on P1 to P6 are those of `tests/Fixtures/ConstantCorpus/golden.txt`,
- *   regenerated with `CONTRACTS_UPDATE_CONSTANT_GOLDEN=1` on one PHP version and checked on the others.
+ *   regenerated with `CONTRACTS_UPDATE_CONSTANT_GOLDEN=1` on one PHP version and checked on the others;
+ * - A7: every node class the syntax pass of the file check accepts in a constant expression has, in every
+ *   context of {@see Generator::SYNTAX_TEMPLATES}, an entry the evaluator accepts, so A1 compared that
+ *   acceptance with PHP's compiler in every configuration; and every condition under which the syntax
+ *   pass refuses a node was reached.
  *
  * This is the empirical half of the argument that what the extension accepts is what PHP does; the
  * structural half is the closed grammar with its refusing default.
@@ -53,6 +56,24 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
     private const MAX_JOBS = 8;
 
     private const GOLDEN = __DIR__ . '/../Fixtures/ConstantCorpus/golden.txt';
+
+    /** The productions the interpreter evaluates: A4 asserts that each is reached. */
+    private const INTERPRETED = [
+        Scalar\Int_::class, Scalar\Float_::class, Scalar\String_::class, Expr\ConstFetch::class, Expr\ClassConstFetch::class,
+        Expr\PropertyFetch::class, Expr\Array_::class, Expr\ArrayDimFetch::class, Expr\UnaryMinus::class, Expr\UnaryPlus::class,
+        Expr\BitwiseNot::class, Expr\BooleanNot::class, Expr\Ternary::class, 'short-ternary', 'isset-dim',
+        ...InitializerInterpreter::BINARY_OPERATORS,
+    ];
+
+    /**
+     * The conditions of the syntax pass that no entry can reach: PHPStan finds no class of a file that
+     * writes `\self`, `\parent`, `\static` or `namespace\self` before `::`, so every read of a class of
+     * such a file is refused as unresolved before the file check runs. InitializerInterpreterTest pins them.
+     */
+    private const UNREACHED_SYNTAX_REFUSALS = ['prefixed-special'];
+
+    /** The contexts of {@see Generator::SYNTAX_TEMPLATES} that hold class members, where PHP rejects `new`. */
+    private const MEMBER_CONTEXTS = ['member', 'member-parent', 'sibling', 'interface', 'enum', 'trait', 'property'];
 
     /** The rules no corpus entry can reach: they have their own unit tests, or guard a state no program creates. */
     private const UNREACHED_RULES = [RefusalRule::HostUnexpected, RefusalRule::Budget, RefusalRule::FileUnreadable, RefusalRule::CaseList];
@@ -170,7 +191,7 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         ini_set('memory_limit', '3G');
         $directory = self::corpus();
         [$seed, $size] = self::sampling();
-        /** @var list<array{id: string, family: string, kind: string, class: string, member: string, arg?: int|string, props?: list<string>, fixture?: bool, preload?: list<string>, link?: bool}> $entries */
+        /** @var list<array{id: string, family: string, kind: string, class: string, member: string, arg?: int|string, props?: list<string>, fixture?: bool, preload?: list<string>, link?: bool, syntax?: array{string, string}}> $entries */
         $entries = json_decode((string) file_get_contents($directory . '/entries.json'), true, flags: JSON_THROW_ON_ERROR);
         /** @var list<string> $shared */
         $shared = json_decode((string) file_get_contents($directory . '/shared.json'), true, flags: JSON_THROW_ON_ERROR);
@@ -196,6 +217,7 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         $rules = [];
         $messages = [];
         $golden = [];
+        $validated = [];
         foreach ($entries as $index => $entry) {
             [$expected, $refusal] = $this->evaluate($evaluator, $reflection, $entry);
             $php = [];
@@ -209,10 +231,15 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
             }
             if ($refusal === null) {
                 $accepted++;
+                $agrees = true;
                 foreach ($php as $configuration => $outcome) {
                     if ($expected === 'ok *' ? !str_starts_with($outcome, 'ok ') : $outcome !== $expected) {
                         $failures[] = sprintf('A1 %s: accepted as %s, PHP %s gives %s', $label, $expected, $configuration, self::short($outcome));
+                        $agrees = false;
                     }
+                }
+                if ($agrees && isset($entry['syntax'])) {
+                    $validated[$entry['syntax'][0]][$entry['syntax'][1]] = true;
                 }
                 continue;
             }
@@ -232,7 +259,7 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         }
         $evaluatorTime = microtime(true) - $started - $phpTime;
 
-        $failures = [...$failures, ...self::coverageGaps($rules, $messages), ...self::goldenDifferences($golden)];
+        $failures = [...$failures, ...self::coverageGaps($rules, $messages), ...self::syntaxGaps($validated), ...self::goldenDifferences($golden)];
         $summary = sprintf(
             "%d entries, %d accepted, configurations %s; PHP %.1fs (%d processes, %d after a fatal error), evaluator %.1fs; refusals: %s",
             count($entries),
@@ -263,18 +290,7 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
     private static function coverageGaps(array $rules, array $messages): array
     {
         $gaps = [];
-        $productions = [
-            Scalar\Int_::class, Scalar\Float_::class, Scalar\String_::class, Expr\ConstFetch::class, Expr\ClassConstFetch::class,
-            Expr\PropertyFetch::class, Expr\Array_::class, Expr\ArrayDimFetch::class, Expr\UnaryMinus::class, Expr\UnaryPlus::class,
-            Expr\BitwiseNot::class, Expr\BooleanNot::class, Expr\Ternary::class, 'short-ternary', 'isset-dim',
-            BinaryOp\BooleanAnd::class, BinaryOp\LogicalAnd::class, BinaryOp\BooleanOr::class, BinaryOp\LogicalOr::class, BinaryOp\LogicalXor::class,
-            BinaryOp\Coalesce::class, BinaryOp\Plus::class, BinaryOp\Minus::class, BinaryOp\Mul::class, BinaryOp\Div::class, BinaryOp\Mod::class,
-            BinaryOp\Pow::class, BinaryOp\BitwiseAnd::class, BinaryOp\BitwiseOr::class, BinaryOp\BitwiseXor::class, BinaryOp\ShiftLeft::class,
-            BinaryOp\ShiftRight::class, BinaryOp\Concat::class, BinaryOp\Identical::class, BinaryOp\NotIdentical::class, BinaryOp\Equal::class,
-            BinaryOp\NotEqual::class, BinaryOp\Smaller::class, BinaryOp\SmallerOrEqual::class, BinaryOp\Greater::class,
-            BinaryOp\GreaterOrEqual::class, BinaryOp\Spaceship::class,
-        ];
-        foreach ($productions as $production) {
+        foreach (self::INTERPRETED as $production) {
             if (!isset(InitializerInterpreter::$coverage[$production])) {
                 $gaps[] = 'A4: the interpreter never evaluates ' . $production;
             }
@@ -296,6 +312,36 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         foreach (self::MESSAGES as $what => $text) {
             if (array_filter($messages, static fn (string $message): bool => str_contains($message, $text)) === []) {
                 $gaps[] = sprintf('A4: no refusal gives the reason "%s" (%s)', $text, $what);
+            }
+        }
+
+        return $gaps;
+    }
+
+    /**
+     * A7: the syntax pass against PHP's compiler. A production the interpreter does not evaluate is not
+     * required in the global context: the file check evaluates a global constant when PHP includes the
+     * file (check 4), so it refuses that file whatever the syntax pass says. `new` is not required where
+     * PHP rejects it, in class members.
+     *
+     * @param array<string, array<string, true>> $validated production => context => an accepted entry PHP agreed with
+     * @return list<string>
+     */
+    private static function syntaxGaps(array $validated): array
+    {
+        $gaps = [];
+        foreach (InitializerInterpreter::SYNTAX_PRODUCTIONS as $production) {
+            foreach (array_keys(Generator::SYNTAX_TEMPLATES) as $context) {
+                $exempt = ($context === 'global' && !in_array($production, self::INTERPRETED, true))
+                    || ($production === Expr\New_::class && in_array($context, self::MEMBER_CONTEXTS, true));
+                if (!$exempt && !isset($validated[$production][$context])) {
+                    $gaps[] = sprintf('A7: no accepted entry puts %s in the %s context, so its acceptance by the syntax pass there never met PHP\'s compiler', $production, $context);
+                }
+            }
+        }
+        foreach (array_diff(InitializerInterpreter::SYNTAX_REFUSALS, self::UNREACHED_SYNTAX_REFUSALS) as $condition) {
+            if (!isset(InitializerInterpreter::$coverage['syntax-refused:' . $condition])) {
+                $gaps[] = 'A7: the syntax pass never refuses a node for the condition ' . $condition;
             }
         }
 
