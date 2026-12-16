@@ -16,13 +16,13 @@ A verified method can take and return the types below. Anything else is rejected
 
 Not supported: arrays with arbitrary keys (`array`, `array<K, V>`), lists of lists, `mixed`, `object`, `callable`, closures, unions of different types (`int|string`, `int|float`), `iterable`, `void`, `never`, interfaces and abstract classes, and classes without any `public readonly` property that can be modelled. A class can have mutable properties as long as the proof does not read them.
 
-A class constant whose value is a single `int`, `float`, `string`, `bool` or enum case, such as `self::OFFSET` or `ErpCode::RANGE_END`, is inlined as that value, in the body and in contracts. A constant array of such values, such as `self::FACTORS`, is read as the array literal it was written as, a lookup table. `static::` needs a final class or a final constant. See [Class constants, `self` and `$this`](writing-contracts.md#class-constants-self-and-this).
+A class constant whose value is a single `int`, `float`, `string`, `bool` or enum case, such as `self::OFFSET` or `ErpCode::RANGE_END`, is inlined as that value, in the body and in contracts. A constant array of such values, such as `self::FACTORS`, is read as the array PHP builds, a lookup table. The value is computed by the extension from the initializer, as PHP computes it, and an initializer it cannot evaluate exactly is rejected. `static::` needs a final class or a final constant. See [Class constants, `self` and `$this`](writing-contracts.md#class-constants-self-and-this).
 
 The rest of this page describes each type: what it can do, what it cannot, and the real bugs that the prover found in the [examples](real-world-examples.md).
 
 ## int
 
-`int` is the full 64-bit PHP range unless a PHPDoc range narrows it (`@param int<1, 365> $nights`, `@var int<0, 100> $percent` on a property). The range is an assumption for inputs and, on a returned value, something the method must honour (see [`contracts.returnType`](#data-classes-and-the-return-type)).
+`int` is the full 64-bit PHP range unless a PHPDoc range narrows it (`@param int<1, 365> $nights`, `@var int<0, 100> $percent` on a property). A bound, or a whole PHPDoc type, may read a constant or an enum, such as `int<0, Limits::MAX>`, `Limits::MAX`, `key-of<self::T>`, `value-of<Status>`, through a `@phpstan-type` alias or an imported one: PHPStan computes such a type from its own reading of the constant, so it is accepted only when the extension evaluates every constant the type reads and PHPStan's reading of it is exactly that value. Otherwise it is rejected, naming the constant: `key-of<self::T>` with `T = [-5 => 'a', 'b']` (PHPStan numbers the second key 0, PHP -4), a `float` constant written as an int (PHPStan reads the int 5, PHP holds 5.0), or a constant whose initializer the extension cannot evaluate. The range is an assumption for inputs and, on a returned value, something the method must honour (see [`contracts.returnType`](#data-classes-and-the-return-type)).
 
 In the body, every operation that can leave the 64-bit range is checked. In a contract, integers are mathematical. See [Writing contracts](writing-contracts.md#the-contract-language).
 
@@ -397,7 +397,7 @@ Pure enums and backed enums, with `int` or `string` backing values.
 |---|---|
 | `Status::Paid` | |
 | `===`, `!==`, `match ($status)` | A `match` without a `default` must cover every case, or it is reported as `contracts.unhandledMatch`. |
-| `$status->value` | Backed enums only. The value has the type of the backing. Every backing value must be one PHPStan folds to a literal: `case Huge = PHP_INT_MAX;` is not, so `->value`, `from()` and `tryFrom()` of that enum are rejected, and its cases can still be used. |
+| `$status->value` | Backed enums only. The value has the type of the backing. Every case and constant of the enum must be evaluated by the extension (see [Class constants](writing-contracts.md#class-constants-self-and-this)): `case Eol = PHP_EOL;` is not, so `->value`, `from()` and `tryFrom()` of that enum are rejected, and its cases can still be used with `->name` and `match`. |
 | `$status->name` | A `string`. |
 | `Status::from($value)` | Carries a `contracts.invalidEnumValue` check: it throws `ValueError` for a value that is not a backing value. |
 | `Status::tryFrom($value)` | Returns `?Status`. The argument must be of the backing type. |

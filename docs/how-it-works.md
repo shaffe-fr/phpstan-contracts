@@ -202,7 +202,7 @@ A check that stays `unknown` after the retry and the split is stored as an undec
 
 ## Constants, `self` and `$this`
 
-None of these adds a theory. `self::` and `static::` are resolved to the declaring class before translation, `static::` only where late binding cannot change the target. A class constant is read from PHPStan's reflection: its initializer is folded to a type, and a type with a single int, float, string, bool or enum case value becomes that literal in the script. No symbol is declared for it.
+None of these adds a theory. `self::` and `static::` are resolved to the declaring class before translation, `static::` only where late binding cannot change the target. The initializer of a class constant is evaluated by the extension, as PHP evaluates it, over a closed grammar whose every other construct is rejected, and its value, an int, float, string, bool, enum case or an array of them, becomes a literal in the script. PHPStan's own folding of the initializer is not used. A differential test compares the evaluator with the PHP binary on some thirteen thousand generated initializers, in four configurations (classes compiled first, operands loaded first so that PHP folds while compiling, another `precision`, OPcache). No symbol is declared for it.
 
 In an instance method of an enum or of a readonly data class, `$this` is declared as one more input, before the parameters, with the sort of the class and the domain of a parameter of that type. It is declared only when the method or its contracts use it, so other instance methods are encoded exactly as before. Its value cannot change during the call, which is why the contracts and the body read the same constant.
 
