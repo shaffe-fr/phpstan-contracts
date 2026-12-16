@@ -4,11 +4,21 @@ declare(strict_types=1);
 
 namespace PhpstanContracts\Tests\Solver;
 
+use PhpstanContracts\Smt\Smt;
+use PhpstanContracts\Smt\Sort;
+use PhpstanContracts\Smt\UnionMember;
+use PhpstanContracts\Smt\UnionSort;
 use PhpstanContracts\Solver\PersistentZ3Runner;
 use PhpstanContracts\Solver\ProofCache;
+use PhpstanContracts\Solver\ScriptRenderer;
 use PhpstanContracts\Solver\SolverResult;
+use PhpstanContracts\Solver\Verdict;
 use PhpstanContracts\Solver\Z3Runner;
 use PhpstanContracts\Tests\Support\RequiresZ3;
+use PhpstanContracts\Translate\DomainBuilder;
+use PhpstanContracts\Translate\Encoding;
+use PhpstanContracts\Translate\EnsuresCheck;
+use PhpstanContracts\Translate\VarSpec;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -167,6 +177,55 @@ final class PersistentVsDisposableTest extends TestCase
             $disposableResults = $disposable->run($script, $checkCount);
             $persistentResults = $persistent->run($script, $checkCount);
             self::assertScriptResultsIdentical('script ' . $index, $disposableResults, $persistentResults);
+        }
+    }
+
+    /**
+     * Scripts as a verified method renders them, with a union datatype and a map's arrays. The second one
+     * declares the same datatypes and constants again under the same names, with an assumption that
+     * contradicts the first one's: a process that kept the first script's assertions would answer `unsat`
+     * to its first check, and one that kept its declarations would fail on them.
+     */
+    public function testScriptsWithUnionsAndMapsAreAnsweredAlikeAndAsTheyShouldBe(): void
+    {
+        $binary = $this->requireZ3();
+        $disposable = new Z3Runner($binary, 30000, new ProofCache(null));
+        $persistent = new PersistentZ3Runner($binary, 30000, new ProofCache(null));
+        $union = Sort::union(UnionSort::of([new UnionMember(Sort::int()), new UnionMember(Sort::string())]));
+        $int = $union->union?->positionOf(Sort::int()) ?? 0;
+        $map = Sort::map(Sort::string(), Sort::int());
+        $spec = new VarSpec($map, element: new VarSpec(Sort::int(), 0, 5), key: new VarSpec(Sort::string()));
+        $script = static function (bool $positive) use ($union, $int, $map, $spec): array {
+            $encoding = new Encoding();
+            $domains = new DomainBuilder();
+            $u = $encoding->declareInput('u', $union);
+            $encoding->assert($domains->constraint(new VarSpec($union, members: [new VarSpec(Sort::int(), 0, 10), new VarSpec(Sort::string())]), $u, true));
+            $m = $encoding->declareInput('m', $map);
+            $encoding->assert($domains->constraint($spec, $m, true));
+            $encoding->registerMap($m, $spec);
+            $key = Smt::stringLiteral('kg');
+            $encoding->registerKey($key);
+            $encoding->assert(Smt::all(Smt::unionIs($u, $int), Smt::mapHasKey($m, $key)));
+            $encoding->assert(Smt::compare($positive ? '>' : '<', Smt::unionPayload($u, $int), Smt::int(5)));
+            $encoding->endAssumptions();
+            // Holds: the value at a present key is in the value range.
+            $encoding->ensures[] = new EnsuresCheck('in range', 1, Smt::compare('<=', Smt::mapValue($m, $key), Smt::int(5)));
+            // Does not hold: nothing ties the value to the union's payload.
+            $encoding->ensures[] = new EnsuresCheck('equal', 2, Smt::eq(Smt::mapValue($m, $key), Smt::unionPayload($u, $int)));
+            $renderer = new ScriptRenderer();
+
+            return [$renderer->render($encoding), $renderer->checkCount($encoding)];
+        };
+
+        foreach ([true, false] as $positive) {
+            [$text, $checks] = $script($positive);
+            $results = $persistent->run($text, $checks);
+            self::assertScriptResultsIdentical($positive ? 'payload above 5' : 'payload below 5', $disposable->run($text, $checks), $results);
+            self::assertSame(
+                [Verdict::Sat, Verdict::Unsat, Verdict::Sat],
+                array_map(static fn (SolverResult $result): Verdict => $result->verdict, $results),
+                'the assumptions are satisfiable, the range holds, the equality does not',
+            );
         }
     }
 
