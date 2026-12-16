@@ -47,7 +47,7 @@ final class ResultCacheTest extends TestCase
      * where `expected` is `"identifier: message fragment"` or {@see self::REANALYSED}.
      *
      * Batches:
-     * - `batch1`: 17 breaking edits with completely disjoint dependency files
+     * - `batch1`: 21 breaking edits with completely disjoint dependency files
      * - `batch2`: 2 breaking edits whose dependency class (`Rank`, `B`) was already touched in `batch1`
      * - `reanalysed`: 6 disjoint `lib/` PHPDoc edits whose constructs are dropped by translation
      * - `typeAliases`: 1 edit to a constant named in the global `typeAliases` parameter (affects every file)
@@ -415,6 +415,78 @@ final class ResultCacheTest extends TestCase
             'return $value;',
             'return $value === 0 ? 1 : $value;',
             'contracts.ensuresViolated: Counterexample: $taxed = 0',
+        ];
+        yield 'an entry spread into a constant table from another file' => [
+            'batch1',
+            'CaseTable',
+            <<<'PHP'
+            final class CaseTable
+            {
+                #[Ensures('$result === 1000')]
+                public static function check(): int
+                {
+                    return Units::FACTORS['kg'];
+                }
+            }
+            PHP,
+            'src/UnitBase.php',
+            "['kg' => 1000]",
+            "['kg' => 1001]",
+            'contracts.ensuresViolated: #[Ensures(\'$result === 1000\')]',
+        ];
+        yield 'a member of a union checked with instanceof loses final in its own file' => [
+            'batch1',
+            'CaseWeighed',
+            <<<'PHP'
+            final class CaseWeighed
+            {
+                #[Ensures('$result === ($mass instanceof Gram)')]
+                public static function check(Gram|Ounce $mass): bool
+                {
+                    return $mass instanceof Weight;
+                }
+            }
+            PHP,
+            'src/Ounce.php',
+            'final readonly class Ounce',
+            'readonly class Ounce',
+            'contracts.unsupported: Ounce is not final, so a subclass of Ounce could also be an instance of Weight',
+        ];
+        yield 'a sibling case of a read enum case reads a constant of another file that becomes deprecated' => [
+            'batch1',
+            'CaseShade',
+            <<<'PHP'
+            final class CaseShade
+            {
+                #[Ensures('$result === "light"')]
+                public static function check(): string
+                {
+                    return Shade::Light->value;
+                }
+            }
+            PHP,
+            'src/ShadeBase.php',
+            "    public const DARK = 'dark';",
+            "    #[\\Deprecated]\n    public const DARK = 'dark';",
+            'contracts.unsupported: Enum CacheProject\Shade evaluates all its cases and constants when one is read, and its case Dark is refused: Constant CacheProject\ShadeBase::DARK is deprecated',
+        ];
+        yield 'a typed constant whose initializer reads a constant of another file' => [
+            'batch1',
+            'CaseTyped',
+            <<<'PHP'
+            final class CaseTyped
+            {
+                #[Ensures('$result === 10')]
+                public static function check(): int
+                {
+                    return Typed::LIMIT;
+                }
+            }
+            PHP,
+            'src/TypedEnd.php',
+            'public const LIMIT = 10;',
+            "public const LIMIT = 'ten';",
+            'contracts.unsupported: Constant CacheProject\Typed::LIMIT is declared int but its initializer folds to \'ten\'',
         ];
 
         // Second batch: edits whose dependency class (Rank, B) was already touched in batch1.
