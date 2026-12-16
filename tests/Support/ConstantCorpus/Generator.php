@@ -761,11 +761,36 @@ final class Generator
     return 1;
 }',
             'use Dc\\Cls as ClsAlias;',
+            // After the namespace of the header: no longer a statement that opens the file.
+            'declare(strict_types=1);',
         ];
         foreach ($statements as $n => $statement) {
             $name = 'Tl_' . $n;
             $parent = $n === 1 ? ' extends Open' : '';
             $this->layout('p6', $name, [$name => [$statement . "\n\nfinal class {$name}{$parent}\n{\n    public const A = 1;\n}\n", [$name]]], [['const', $name, 'A']]);
+        }
+        // declare(strict_types) where PHP's compiler accepts it and where it stops the whole file, and other
+        // directives, which the file check refuses wherever they are.
+        $declares = [
+            "<?php\n\ndeclare(strict_types=0);\n\nnamespace Dc;\n\n",
+            "<?php\n\ndeclare(strict_types=1);\ndeclare(strict_types=1);\n\nnamespace Dc;\n\n",
+            "<?php\n\ndeclare(strict_types=1);\n\nnamespace Dc {\n\n",
+            "<?php\n\ndeclare(strict_types=2);\n\nnamespace Dc;\n\n",
+            "<?php\n\ndeclare(strict_types=true);\n\nnamespace Dc;\n\n",
+            "<?php\n\ndeclare(strict_types=1 - 0);\n\nnamespace Dc;\n\n",
+            "<?php\n\nnamespace Dc {\n\ndeclare(strict_types=1);\n\n",
+            "\u{FEFF}<?php\n\ndeclare(strict_types=1);\n\nnamespace Dc;\n\n",
+        ];
+        foreach ($declares as $n => $header) {
+            $name = 'Tld' . $n;
+            $close = str_contains($header, 'namespace Dc {') ? "}\n" : '';
+            $this->files['lazy/' . $name . '.php'] = $header . "final class {$name}\n{\n    public const A = 1;\n}\n" . $close;
+            $this->classes[self::NAMESPACE . '\\' . $name] = 'lazy/' . $name . '.php';
+            $this->entry('p6', $name . '-0', 'const', self::NAMESPACE . '\\' . $name, 'A', ['preload' => [self::NAMESPACE . '\\' . $name], 'program' => $name]);
+        }
+        foreach (['declare(strict_types=1);', 'declare(ticks=1);', 'declare(ticks=PHP_INT_MAX);'] as $n => $statement) {
+            $name = 'Tlb' . $n;
+            $this->layout('p6', $name, [$name => ["final class {$name}\n{\n    public const A = 1;\n\n    public static function m(): void\n    {\n        {$statement}\n    }\n}\n", [$name]]], [['const', $name, 'A']]);
         }
         // A global constant that reads a class whose own file fails when it is included.
         $this->layout('p6', 'Tlg', [

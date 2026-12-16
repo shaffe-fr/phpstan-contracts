@@ -304,7 +304,7 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
                 $gaps[] = 'A4: no entry is refused with the rule ' . $rule->value;
             }
         }
-        foreach ([...array_map(static fn (int $n): string => 'check' . $n, range(1, 11)), 'C1', 'C2', 'C3', 'C5'] as $check) {
+        foreach ([...array_map(static fn (int $n): string => 'check' . $n, range(1, 11)), 'C1', 'C2', 'C3', 'C5', 'declare-strict-types', 'declare-other'] as $check) {
             if (!isset(FileCheck::$coverage[$check])) {
                 $gaps[] = 'A4: the file check never runs ' . $check;
             }

@@ -294,15 +294,30 @@ final class FileCheck
      * Check 3: what PHP does not accept in a constant expression stops the whole file. Whether `self` and
      * `parent` are valid depends on the class scope PHP compiles the expression in, which the walk tracks:
      * a class-like sets it, a function outside a class clears it, and a closure, an arrow function, a trait
-     * and the top level of the file leave it to run time.
+     * and the top level of the file leave it to run time. The value of a declare directive is a constant
+     * expression too, which PHP checks while it compiles the file.
      */
     private function syntax(CompiledFile $file): ?ConstantRefusal
     {
         self::$coverage['check3'] = (self::$coverage['check3'] ?? 0) + 1;
+        // The statements that open the file, outside any namespace: the only place of strict_types.
+        $opening = [];
+        foreach ($file->statements as $statement) {
+            if (!$statement instanceof Stmt\Declare_ && !$statement instanceof Stmt\Nop) {
+                break;
+            }
+            $opening[spl_object_id($statement)] = true;
+        }
         $failure = null;
-        $visit = function (Node $node, CompileScope $scope, ?Stmt\ClassLike $classLike) use (&$visit, &$failure): void {
+        $visit = function (Node $node, CompileScope $scope, ?Stmt\ClassLike $classLike) use (&$visit, &$failure, $opening): void {
             if ($failure !== null) {
                 return;
+            }
+            if ($node instanceof Stmt\Declare_) {
+                $failure = self::declaration($node, isset($opening[spl_object_id($node)]));
+                if ($failure !== null) {
+                    return;
+                }
             }
             if ($node instanceof Stmt\ClassLike) {
                 $classLike = $node;
@@ -332,6 +347,37 @@ final class FileCheck
         }
 
         return $failure;
+    }
+
+    /**
+     * A declare statement as PHP's compiler accepts it, and as the extension models it: only
+     * `declare(strict_types=0)` or `declare(strict_types=1)` with a literal value, without a block, among
+     * the statements that open the file. PHP stops the whole file on a strict_types elsewhere or with
+     * another value, and checks the value of the other directives while it compiles, with a fatal error
+     * or a warning.
+     */
+    private static function declaration(Stmt\Declare_ $declare, bool $opening): ?ConstantRefusal
+    {
+        $strict = count($declare->declares) === 1 && $declare->declares[0]->key->toLowerString() === 'strict_types';
+        if (!$strict) {
+            self::$coverage['declare-other'] = (self::$coverage['declare-other'] ?? 0) + 1;
+
+            return new ConstantRefusal(RefusalRule::TopLevelCode, sprintf(
+                'The declare statement on line %d sets a directive other than strict_types alone, whose value PHP checks while it compiles the file, with a fatal error or a warning, which the extension does not model. Remove the directive.',
+                $declare->getStartLine(),
+            ));
+        }
+        $value = $declare->declares[0]->value;
+        if (!$opening || $declare->stmts !== null || !$value instanceof Node\Scalar\Int_ || ($value->value !== 0 && $value->value !== 1)) {
+            self::$coverage['declare-strict-types'] = (self::$coverage['declare-strict-types'] ?? 0) + 1;
+
+            return new ConstantRefusal(RefusalRule::TopLevelCode, sprintf(
+                'The declare(strict_types) on line %d is not among the statements that open the file, outside any namespace, has a block, or has another value than the literal 0 or 1, so PHP stops the whole file when it compiles it. Write declare(strict_types=1); as the first statement of the file.',
+                $declare->getStartLine(),
+            ));
+        }
+
+        return null;
     }
 
     /**

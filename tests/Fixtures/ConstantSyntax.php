@@ -6,6 +6,7 @@ namespace PhpstanContracts\Tests\Fixtures;
 
 use PhpstanContracts\Attribute\Ensures;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeSyntaxArguments;
+use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeSyntaxDeclare;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeSyntaxDim;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeSyntaxFits;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeSyntaxParent;
@@ -40,6 +41,12 @@ final class ConstantSyntax
     public static function unpackedAttributeArgumentInAScannedFile(): int
     {
         return CeSyntaxArguments::A;
+    }
+
+    #[Ensures('$result === 1')]
+    public static function strictTypesAfterTheNamespaceInAScannedFile(): int
+    {
+        return CeSyntaxDeclare::A;
     }
 
     #[Ensures('$result === 1')]
