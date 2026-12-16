@@ -329,21 +329,24 @@ final class ExpressionTranslator
             return $compared === null ? $env : $this->narrowMembers($compared[0], $compared[1] ? 'true' : 'false', !$nonNull, $env);
         }
 
-        if (
-            $condition instanceof FuncCall
-            && $condition->name instanceof Name
-            && strtolower($condition->name->toString()) === 'is_null'
-            && $this->isGlobalFunction($condition->name, 'is_null')
-        ) {
+        // Only the names that narrow are looked up, as each lookup is recorded for the result cache.
+        $function = null;
+        if ($condition instanceof FuncCall && $condition->name instanceof Name) {
+            $global = GlobalNames::globalName($condition->name, $this->classes->namespace());
+            if ($global !== null && (strtolower($global) === 'is_null' || isset(self::TYPE_PREDICATES[strtolower($global)]))) {
+                $function = GlobalNames::globalFunction($this->lookups, $this->classes->namespace(), $condition->name);
+            }
+        }
+
+        if ($condition instanceof FuncCall && $function === 'is_null') {
             $argument = $condition->args[0] ?? null;
 
             return $argument instanceof Arg && !$truth ? $this->markNonNull($argument->value, $env) : $env;
         }
 
-        if ($condition instanceof FuncCall && $condition->name instanceof Name) {
-            $function = strtolower($condition->name->toString());
+        if ($condition instanceof FuncCall && $function !== null) {
             $argument = $condition->args[0] ?? null;
-            if (isset(self::TYPE_PREDICATES[$function]) && $this->isGlobalFunction($condition->name, $function) && $argument instanceof Arg && count($condition->args) === 1) {
+            if (isset(self::TYPE_PREDICATES[$function]) && $argument instanceof Arg && count($condition->args) === 1) {
                 return $this->narrowMembers($argument->value, self::TYPE_PREDICATES[$function], $truth, $env);
             }
         }
@@ -498,27 +501,50 @@ final class ExpressionTranslator
 
     private function constant(ConstFetch $expr): Term
     {
-        $name = ltrim($expr->name->toString(), '\\');
+        $namespace = $this->classes->namespace();
 
-        // true, false and null are the only case-insensitive constants, and no namespace can declare them.
-        $keyword = match (strtolower($name)) {
-            'true' => Smt::bool(true),
-            'false' => Smt::bool(false),
-            'null' => Smt::nullLiteral(),
-            default => null,
-        };
+        // true, false and null are the only case-insensitive constants, and no namespace can shadow them.
+        $keyword = GlobalNames::keyword($expr->name, $namespace);
         if ($keyword !== null) {
-            return $keyword;
+            return match ($keyword) {
+                'true' => Smt::bool(true),
+                'false' => Smt::bool(false),
+                default => Smt::nullLiteral(),
+            };
         }
 
-        if (!$this->isGlobalConstant($expr->name, $name)) {
+        $global = GlobalNames::globalName($expr->name, $namespace);
+        $resolved = GlobalNames::resolvedName($expr->name, $namespace);
+        if ($global !== null && !GlobalNames::isGlobalConstant($this->lookups, $namespace, $expr->name)) {
             throw $this->reject($expr, sprintf(
-                'Constant %s\\%s is not part of the verified subset: PHP reads it instead of the built-in constant.',
-                $this->classes->namespace(),
-                $name,
+                'Constant %s is not part of the verified subset: PHP reads it instead of the built-in constant.',
+                GlobalNames::shadowCandidate($expr->name, $namespace) ?? $resolved,
             ));
         }
 
+        $literal = $global === null ? null : self::bodyConstant($global);
+        if ($literal !== null) {
+            return $literal;
+        }
+
+        $last = GlobalNames::builtinLast($expr->name, $namespace);
+        if ($last !== null) {
+            throw $this->reject($expr, sprintf(
+                'Constant %s is not part of the verified subset: it is not the built-in constant %s. PHP reads a qualified, relative or imported name in its own namespace only, with no fallback to the global constant, and throws an Error when that namespace does not declare it. %s',
+                $resolved,
+                $last,
+                self::builtinAdvice($last),
+            ));
+        }
+
+        throw $this->reject($expr, sprintf('Constant %s is not part of the verified subset.', $resolved));
+    }
+
+    /**
+     * The value of a built-in constant that a verified method and its contracts read directly.
+     */
+    private static function bodyConstant(string $name): ?Term
+    {
         return match ($name) {
             'PHP_INT_MAX' => Smt::int(PHP_INT_MAX),
             'PHP_INT_MIN' => Smt::int(PHP_INT_MIN),
@@ -527,22 +553,48 @@ final class ExpressionTranslator
             'PHP_FLOAT_EPSILON' => Smt::floatLiteral(PHP_FLOAT_EPSILON),
             'PHP_FLOAT_MAX' => Smt::floatLiteral(PHP_FLOAT_MAX),
             'PHP_FLOAT_MIN' => Smt::floatLiteral(PHP_FLOAT_MIN),
-            default => throw $this->reject($expr, sprintf('Constant %s is not part of the verified subset.', $expr->name->toString())),
+            default => null,
         };
     }
 
     /**
-     * Whether a constant resolves to the global one: an unqualified name in a namespace
-     * reads the constant of that namespace when there is one, as PHP does at runtime.
+     * What to write instead of a name that only looks like the built-in constant (or keyword) $last.
      */
-    private function isGlobalConstant(Name $name, string $constant): bool
+    private static function builtinAdvice(string $last): string
     {
-        $namespace = $this->classes->namespace();
-        if ($name->isFullyQualified() || $namespace === null || $namespace === '') {
-            return true;
+        // PHP reads the unqualified keyword as the value in every namespace, so it needs no backslash.
+        if (in_array($last, ['true', 'false', 'null'], true)) {
+            return sprintf('Write %s to read the built-in constant.', $last);
+        }
+        if (self::bodyConstant($last) !== null) {
+            return sprintf('Write \%s to read the built-in constant.', $last);
+        }
+        $short = self::shortName($last);
+
+        return sprintf(
+            'Writing \%s would read the built-in constant, which is refused too: it can be read in a verified method or a contract only through a class constant. Declare private const %s = %s; and read self::%s.',
+            $last,
+            $short,
+            $last,
+            $short,
+        );
+    }
+
+    /**
+     * The name of the class constant to declare for a built-in constant: without its leading M_ or PHP_,
+     * unless what remains starts with a digit, which a constant name cannot (M_1_PI keeps its name).
+     */
+    private static function shortName(string $name): string
+    {
+        foreach (['M_', 'PHP_'] as $prefix) {
+            if (str_starts_with($name, $prefix)) {
+                $rest = substr($name, strlen($prefix));
+
+                return preg_match('/^[A-Za-z]/', $rest) === 1 ? $rest : $name;
+            }
         }
 
-        return !$this->lookups->hasConstant(new Name\FullyQualified($namespace . '\\' . $constant), null);
+        return $name;
     }
 
     /**
@@ -1348,7 +1400,7 @@ final class ExpressionTranslator
     private function match(Match_ $expr, array $env, Term $pc, bool $tail): Term
     {
         $subject = $this->translate($expr->cond, $env, $pc);
-        $matchesTrue = $expr->cond instanceof ConstFetch && strtolower($expr->cond->name->toString()) === 'true';
+        $matchesTrue = $expr->cond instanceof ConstFetch && GlobalNames::keyword($expr->cond->name, $this->classes->namespace()) === 'true';
 
         /** @var list<array{Term, Term}> $arms */
         $arms = [];
@@ -1681,13 +1733,17 @@ final class ExpressionTranslator
             throw $this->reject($call, 'First-class callable syntax is not supported.');
         }
 
-        $name = strtolower(ltrim($call->name->toString(), '\\'));
-        // implies() is not a PHP function: it only exists in contracts, which PHP never runs.
-        if ($name !== 'implies' && !$this->isGlobalFunction($call->name, $name)) {
+        $namespace = $this->classes->namespace();
+        $global = GlobalNames::globalName($call->name, $namespace);
+        // implies() is not a PHP function: it only exists in contracts, which PHP never runs, so no
+        // function of the namespace can shadow it.
+        $name = $global !== null && strtolower($global) === 'implies'
+            ? 'implies'
+            : GlobalNames::globalFunction($this->lookups, $namespace, $call->name);
+        if ($name === null) {
             throw $this->reject($call, sprintf(
-                'Call to %s\\%s() is not part of the verified subset: purity cannot be established.',
-                $this->classes->namespace(),
-                $call->name->toString(),
+                'Call to %s() is not part of the verified subset: purity cannot be established.',
+                GlobalNames::shadowCandidate($call->name, $namespace) ?? GlobalNames::resolvedName($call->name, $namespace),
             ));
         }
         if ($name === 'in_array') {
@@ -1799,20 +1855,6 @@ final class ExpressionTranslator
         }
         return $expr instanceof ConstFetch || $expr instanceof ClassConstFetch
             || $expr instanceof Int_ || $expr instanceof Float_ || $expr instanceof String_;
-    }
-
-    /**
-     * Whether a call resolves to the global function: an unqualified name in a namespace
-     * calls the function of that namespace when there is one, as PHP does at runtime.
-     */
-    private function isGlobalFunction(Name $name, string $function): bool
-    {
-        $namespace = $this->classes->namespace();
-        if ($name->isFullyQualified() || $namespace === null || $namespace === '') {
-            return true;
-        }
-
-        return !$this->lookups->hasFunction(new Name\FullyQualified($namespace . '\\' . $function), null);
     }
 
     /**
@@ -3082,12 +3124,13 @@ final class ExpressionTranslator
      */
     private function subjectComparedToBool(BinaryOp $comparison): ?array
     {
-        $literal = static function (Expr $e): ?bool {
+        $namespace = $this->classes->namespace();
+        $literal = static function (Expr $e) use ($namespace): ?bool {
             if (!$e instanceof ConstFetch) {
                 return null;
             }
 
-            return match (strtolower($e->name->toString())) {
+            return match (GlobalNames::keyword($e->name, $namespace)) {
                 'true' => true,
                 'false' => false,
                 default => null,
@@ -3105,7 +3148,8 @@ final class ExpressionTranslator
 
     private function subjectComparedToNull(BinaryOp $comparison): ?Expr
     {
-        $isNull = static fn (Expr $e): bool => $e instanceof ConstFetch && strtolower($e->name->toString()) === 'null';
+        $namespace = $this->classes->namespace();
+        $isNull = static fn (Expr $e): bool => $e instanceof ConstFetch && GlobalNames::keyword($e->name, $namespace) === 'null';
 
         return match (true) {
             $isNull($comparison->right) => $comparison->left,

@@ -241,7 +241,9 @@ final class Generator
             // Qualified, relative and fully qualified names that end in a built-in name: PHP reads them in
             // their namespace only. `Dc\Sub` declares some for PHPStan, none for PHP; nothing declares `Nope`.
             '\\Nope\\PHP_INT_MAX', '\\Nope\\M_PI', 'Sub\\PHP_INT_MAX', 'Sub\\INF', 'Sub\\NAN', 'namespace\\NAN', 'namespace\\Sub\\M_E',
-            '\\Dc\\Sub\\PHP_INT_MAX', '\\Dc\\PHP_FLOAT_EPSILON', '\\Nope\\PHP_EOL', '-Sub\\INF', '\\INF'] as $constant) {
+            '\\Dc\\Sub\\PHP_INT_MAX', '\\Dc\\PHP_FLOAT_EPSILON', '\\Nope\\PHP_EOL', '-Sub\\INF', '\\INF',
+            // A keyword written relative or qualified is a constant of that namespace, which PHP throws for here.
+            'namespace\\true', 'Sub\\null'] as $constant) {
             $this->constant('p1c', $constant);
         }
         // An array key the file check cannot evaluate refuses the whole file, so this one has a class of its own.

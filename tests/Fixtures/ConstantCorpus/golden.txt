@@ -11437,6 +11437,8 @@ p1c-42 refused builtin-constant
 p1c-43 refused builtin-constant
 p1c-44 refused global-constant
 p1c-45 ok d:7ff0000000000000
+p1c-46 refused builtin-constant
+p1c-47 refused builtin-constant
 Qk-A refused builtin-constant
 Qk-B refused builtin-constant
 Qk-C refused global-constant

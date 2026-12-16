@@ -93,6 +93,25 @@ final class InitializerInterpreterTest extends TestCase
     }
 
     /**
+     * PHP reads the unqualified keyword as the value in every namespace, so the advice writes it without a
+     * backslash; a fully qualified one-segment keyword is the keyword.
+     */
+    public function testAKeywordOfANamespaceIsRefusedWithTheKeywordAsAdvice(): void
+    {
+        self::assertTrue(self::evaluate('\TRUE'));
+        try {
+            self::evaluate('\N\true');
+            self::fail('The initializer is refused.');
+        } catch (ConstantRefusal $refusal) {
+            self::assertSame(RefusalRule::BuiltinConstant, $refusal->rule);
+            self::assertSame(
+                'The initializer of K::C reads the constant N\true, which is not the built-in constant true: PHP reads a qualified, relative or imported name in its own namespace only, with no fallback to the global constant, and throws an Error when that namespace does not declare it. Write true to read the built-in constant.',
+                $refusal->getMessage(),
+            );
+        }
+    }
+
+    /**
      * The pinned bits of the math constants are the doubles of this PHP: a platform whose constants
      * differ fails here instead of giving another value than the one proven.
      */

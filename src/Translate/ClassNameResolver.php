@@ -13,7 +13,8 @@ use PHPStan\Reflection\ClassReflection;
 /**
  * Contract strings are parsed outside the file's name-resolution pass, so `use`
  * imports are unavailable. A short name resolves first against the types in the
- * method signature, then against the current namespace, then globally.
+ * method signature, then against the current namespace, then globally. A relative
+ * name (`namespace\Limits`) is read as PHP reads it, in the current namespace only.
  *
  * `self` and `static` resolve to the class that declares the method, in the body
  * and in contracts alike. `static` is late bound, so it only means that class when
@@ -34,6 +35,7 @@ final class ClassNameResolver
 
     public function resolve(Name $name, int $line): string
     {
+        self::refuseMisqualifiedSpecial($name, $line);
         $special = $name->toLowerString();
         if ($special === 'static' && !$this->declaringClassIsFinal()) {
             throw new VerificationRejected(
@@ -54,6 +56,7 @@ final class ClassNameResolver
      */
     public function resolveStatically(Name $name, int $line): string
     {
+        self::refuseMisqualifiedSpecial($name, $line);
         switch ($name->toLowerString()) {
             case 'self':
             case 'static':
@@ -66,8 +69,23 @@ final class ClassNameResolver
                 throw new VerificationRejected('parent:: is not supported; write the name of the parent class.', $line);
         }
 
-        if ($name->isFullyQualified()) {
-            return $name->toString();
+        $qualified = GlobalNames::fullyQualifiedClass($name);
+        if ($qualified !== null) {
+            return $qualified;
+        }
+
+        // A relative name names exactly one class, which PHP never looks for elsewhere.
+        $relative = GlobalNames::relativeClass($name, $this->namespace);
+        if ($relative !== null) {
+            if ($this->lookups->hasClass($relative)) {
+                return $this->lookups->getClass($relative)->getName();
+            }
+
+            throw new VerificationRejected(
+                sprintf('Cannot resolve class %s; write its fully qualified name.', $relative),
+                $line,
+                'contracts.invalidContract',
+            );
         }
 
         $written = $name->toString();
@@ -87,6 +105,28 @@ final class ClassNameResolver
 
         throw new VerificationRejected(
             sprintf('Cannot resolve class %s; write its fully qualified name.', $written),
+            $line,
+            'contracts.invalidContract',
+        );
+    }
+
+    /**
+     * `\self`, `namespace\static` and the like, which PHP refuses to compile. Only a contract string can
+     * hold one: php-parser's name resolution refuses them in a body.
+     */
+    private static function refuseMisqualifiedSpecial(Name $name, int $line): void
+    {
+        if (!GlobalNames::misqualifiedSpecialClass($name)) {
+            return;
+        }
+        $special = $name->toLowerString();
+
+        throw new VerificationRejected(
+            sprintf(
+                "'%s' is an invalid class name, which PHP refuses to compile; %s.",
+                $name->toCodeString(),
+                $special === 'parent' ? 'write the name of the parent class' : 'write ' . $special,
+            ),
             $line,
             'contracts.invalidContract',
         );

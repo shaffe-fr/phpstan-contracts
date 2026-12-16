@@ -38,7 +38,10 @@
             "PhpstanContracts\\Tests\\": "tests/"
         },
         "classmap": [
-            "tests/Fixtures/GlobalConstants.php"
+            "tests/Fixtures/GlobalConstants.php",
+            "tests/Fixtures/Shadowing",
+            "tests/Fixtures/RelativeNames/Lim.php",
+            "tests/Fixtures/RelativeNames/RelativeNamesInTheGlobalNamespace.php"
         ]
     },
     "extra": {

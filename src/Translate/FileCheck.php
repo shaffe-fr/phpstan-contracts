@@ -513,7 +513,8 @@ final class FileCheck
                 }
                 $name = ltrim($fetch->name->toString(), '\\');
                 // PHP reads an unqualified name in the namespace first, and that constant can have any value.
-                if (!$fetch->name->isFullyQualified() && $namespace !== null && $namespace !== '' && $this->evaluator->hasNamespacedConstant($namespace . '\\' . $name)) {
+                $candidate = GlobalNames::shadowCandidate($fetch->name, $namespace);
+                if ($candidate !== null && $this->evaluator->hasNamespacedConstant($candidate)) {
                     return ValueKinds::ANY;
                 }
 
