@@ -31,6 +31,13 @@ enum Limit: int
     case Huge = PHP_INT_MAX;
 }
 
+/** PHP_EOL depends on the platform, so the extension does not evaluate it. */
+enum Newline: string
+{
+    case Eol = PHP_EOL;
+    case None = '';
+}
+
 final class EnumFromFixture
 {
     #[Ensures('$result === Rank::High')]
@@ -61,5 +68,23 @@ final class EnumFromFixture
     public static function caseOfAnEnumWithAnUnfoldedValue(): Limit
     {
         return Limit::Small;
+    }
+
+    #[Pure]
+    public static function tryFromOfAnEnumWithAnUnevaluatedValue(string $value): ?Newline
+    {
+        return Newline::tryFrom($value);
+    }
+
+    #[Pure]
+    public static function valueOfAnEnumWithAnUnevaluatedValue(Newline $newline): string
+    {
+        return $newline->value;
+    }
+
+    #[Ensures('$result === "None" || $result === "Eol"')]
+    public static function nameOfAnEnumWithAnUnevaluatedValue(Newline $newline): string
+    {
+        return $newline->name;
     }
 }

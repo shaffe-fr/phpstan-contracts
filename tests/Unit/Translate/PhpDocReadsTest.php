@@ -29,7 +29,8 @@ use PhpstanContracts\Tests\Fixtures\Lookups\LookupRate;
 use PhpstanContracts\Tests\Fixtures\Lookups\LookupResult;
 use PhpstanContracts\Tests\Fixtures\Lookups\LookupShares;
 use PhpstanContracts\Tests\Fixtures\Lookups\LookupStamps;
-use PhpstanContracts\Translate\ConstantGuard;
+use PhpstanContracts\Translate\ConstantEvaluator;
+use PhpstanContracts\Translate\PhpDocFold;
 use PhpstanContracts\Translate\Lookups;
 use PhpstanContracts\Translate\PhpDocReads;
 use PhpstanContracts\Translate\SourceFiles;
@@ -74,7 +75,8 @@ final class PhpDocReadsTest extends PHPStanTestCase
         return new PhpDocReads(
             $this->lookups,
             $sources,
-            new ConstantGuard($this->lookups, self::getContainer()->getByType(InitializerExprTypeResolver::class), $sources),
+            new ConstantEvaluator($this->lookups, $sources),
+            new PhpDocFold(self::getContainer()->getByType(InitializerExprTypeResolver::class)),
             self::getContainer()->getByType(Lexer::class),
             self::getContainer()->getByType(PhpDocParser::class),
             $typeAliases,

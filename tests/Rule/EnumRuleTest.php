@@ -80,8 +80,11 @@ final class EnumRuleTest extends RuleFixtureTestCase
             EnumFromFixture::class => [
                 'callsTheFromOfAPureEnum' => [],
                 'fromOfAPureEnumWithoutOne' => ['contracts.unsupported: Flag is not a backed enum, so it has no from().'],
-                'tryFromOfAnEnumWithAnUnfoldedValue' => ['contracts.unsupported: Limit::tryFrom() is not supported: The backing value of PhpstanContracts\Tests\Fixtures\Limit::Huge cannot be folded to a literal; write it as a literal.'],
-                'valueOfAnEnumWithAnUnfoldedValue' => ['contracts.unsupported: ->value of Limit is not supported: The backing value of PhpstanContracts\Tests\Fixtures\Limit::Huge cannot be folded to a literal'],
+                'tryFromOfAnEnumWithAnUnfoldedValue' => [],
+                'valueOfAnEnumWithAnUnfoldedValue' => [],
+                'tryFromOfAnEnumWithAnUnevaluatedValue' => ['contracts.unsupported: Newline::tryFrom() is not supported: Enum PhpstanContracts\Tests\Fixtures\Newline evaluates all its cases and constants when one is read, and its case Eol is refused: The value of case PhpstanContracts\Tests\Fixtures\Newline::Eol reads the constant PHP_EOL, whose value depends on the platform or the PHP build that runs the code'],
+                'valueOfAnEnumWithAnUnevaluatedValue' => ['contracts.unsupported: ->value of Newline is not supported: Enum PhpstanContracts\Tests\Fixtures\Newline evaluates all its cases and constants when one is read, and its case Eol is refused'],
+                'nameOfAnEnumWithAnUnevaluatedValue' => [],
                 'caseOfAnEnumWithAnUnfoldedValue' => [],
             ],
         ]);

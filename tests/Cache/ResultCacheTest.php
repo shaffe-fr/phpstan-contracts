@@ -486,7 +486,7 @@ final class ResultCacheTest extends TestCase
             'src/TypedEnd.php',
             'public const LIMIT = 10;',
             "public const LIMIT = 'ten';",
-            'contracts.unsupported: Constant CacheProject\Typed::LIMIT is declared int but its initializer folds to \'ten\'',
+            'contracts.unsupported: Constant CacheProject\Typed::LIMIT is declared int but its value is \'ten\'',
         ];
 
         // Second batch: edits whose dependency class (Rank, B) was already touched in batch1.

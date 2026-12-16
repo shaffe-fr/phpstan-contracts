@@ -39,7 +39,8 @@ services:
 			typeAliases: %typeAliases%
 			stubFiles: %stubFiles%
 			typeExtensions: tagged(phpstan.phpDoc.typeNodeResolverExtension)
-	- PhpstanContracts\Translate\ConstantGuard
+	- PhpstanContracts\Translate\ConstantEvaluator
+	- PhpstanContracts\Translate\PhpDocFold
 	- PhpstanContracts\Translate\EnumRegistry
 	- PhpstanContracts\Translate\TypeMapper
 	- PhpstanContracts\Translate\DomainBuilder

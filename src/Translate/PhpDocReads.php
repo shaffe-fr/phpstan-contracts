@@ -7,9 +7,6 @@ namespace PhpstanContracts\Translate;
 use PhpstanContracts\Exception\VerificationRejected;
 use PhpParser\Comment\Doc;
 use PhpParser\Node;
-use PhpParser\Node\Expr\ClassConstFetch;
-use PhpParser\Node\Expr\ConstFetch;
-use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
@@ -74,8 +71,9 @@ use Throwable;
  * A found class records its file and its ancestors' files, so a constant inherited from
  * a parent or a trait and the template types behind `template-type<>` are covered. The
  * value of each constant named (`X::MAX`, `self::MAX`, `X::PREFIX_*`, a global constant)
- * and of each case of an enum named (`value-of<>`) is followed through its initializer
- * by {@see ConstantGuard::foldedReads()}, since `MAX = Other::MAX` reads another file.
+ * and of each case of an enum named (`value-of<>`) is evaluated by {@see ConstantEvaluator},
+ * which records what it reads (`MAX = Other::MAX` reads another file), and the type is
+ * rejected unless PHPStan's own fold of it is exactly that value ({@see PhpDocFold}).
  * The source of an imported alias is read in turn, since the alias is written there.
  *
  * A type that another PHPStan extension resolves, a form this list does not know, or a
@@ -115,7 +113,8 @@ final class PhpDocReads
     public function __construct(
         private readonly Lookups $lookups,
         private readonly SourceFiles $sources,
-        private readonly ConstantGuard $constants,
+        private readonly ConstantEvaluator $constants,
+        private readonly PhpDocFold $fold,
         private readonly Lexer $lexer,
         private readonly PhpDocParser $parser,
         private readonly array $typeAliases = [],
@@ -311,7 +310,7 @@ final class PhpDocReads
             foreach ($context->resolveConstant($name) as $candidate) {
                 $constant = new Name\FullyQualified($candidate);
                 if ($this->lookups->hasConstant($constant, null)) {
-                    $refusals = [...$refusals, ...self::followed($this->constants->foldedReads(new ConstFetch($constant), null), $site)];
+                    $refusals = [...$refusals, ...$this->followGlobal($constant, $site)];
                     break;
                 }
             }
@@ -326,9 +325,54 @@ final class PhpDocReads
      */
     private function followFetch(ClassReflection $class, string $constant, array $site): array
     {
-        $fetch = new ClassConstFetch(new Name\FullyQualified($class->getName()), new Identifier($constant));
+        $label = sprintf('%s::%s', $class->getDisplayName(), $constant);
+        if (!$class->hasConstant($constant)) {
+            return self::followed($label . ', which cannot be resolved', $site);
+        }
+        try {
+            $value = $this->constants->phpDocValue($class, $constant);
+        } catch (ConstantRefusal $refusal) {
+            return [[$site[1], sprintf(
+                'The PHPDoc type in %s reads %s, whose value the extension does not take from PHPStan, and it cannot evaluate it: %s',
+                $site[0],
+                $label,
+                $refusal->getMessage(),
+            )]];
+        }
+        $difference = $this->fold->difference($class, $constant, $value);
+        if ($difference === null) {
+            return [];
+        }
 
-        return self::followed($this->constants->foldedReads($fetch, $class), $site);
+        return [[$site[1], sprintf(
+            'The PHPDoc type in %s reads %s, which PHP evaluates to %s while PHPStan computes %s from it. Write the type with the values PHP gives, as literals.',
+            $site[0],
+            $label,
+            PhpValues::export($value),
+            $difference,
+        )]];
+    }
+
+    /**
+     * A global constant in a PHPDoc type: only the built-in ones the evaluator knows have a value that
+     * does not depend on which file has run.
+     *
+     * @param Site $site
+     * @return Refusals
+     */
+    private function followGlobal(Name\FullyQualified $constant, array $site): array
+    {
+        $reflection = $this->lookups->getConstant($constant, null);
+        if ($reflection->isBuiltin()->yes() && (array_key_exists($constant->getLast(), InitializerInterpreter::BUILTIN_CONSTANTS) || array_key_exists($constant->getLast(), InitializerInterpreter::MATH_CONSTANTS))) {
+            return [];
+        }
+
+        return [[$site[1], sprintf(
+            'The PHPDoc type in %s reads the constant %s, which is not part of the verified subset: PHP defines a global constant only when the file that declares it has run (supported built-in constants: %s). Write the value as a literal, such as int<0, 100>.',
+            $site[0],
+            $reflection->getName(),
+            InitializerInterpreter::SUPPORTED_CONSTANTS,
+        )]];
     }
 
     /**

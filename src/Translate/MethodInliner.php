@@ -23,7 +23,6 @@ use PhpParser\NodeVisitorAbstract;
 use PhpParser\PrettyPrinter\Standard;
 use PHPStan\Reflection\ClassReflection;
 use PHPStan\Reflection\ExtendedMethodReflection;
-use PHPStan\Reflection\InitializerExprTypeResolver;
 use PHPStan\Type\TypeCombinator;
 use PHPStan\Type\VerbosityLevel;
 
@@ -59,7 +58,7 @@ final class MethodInliner
         private readonly Lookups $lookups,
         private readonly SourceFiles $sources,
         private readonly PhpDocReads $phpDocs,
-        private readonly InitializerExprTypeResolver $initializers,
+        private readonly LoadedFiles $loaded,
         private readonly ContractReader $contracts,
         private array $stack,
         private readonly int $loopUnroll = 10,
@@ -132,6 +131,14 @@ final class MethodInliner
             throw new VerificationRejected(sprintf('Recursive calls are not supported: %s is already being translated.', $label), $line);
         }
         $this->checkLimits($label, $line);
+        if (!$onAnObject) {
+            // A static call makes PHP load the class, its ancestors, interfaces and traits; an object's class is loaded already.
+            try {
+                $this->enums->evaluator()->classLoad($called->getName(), $this->loaded);
+            } catch (ConstantRefusal $refusal) {
+                throw new VerificationRejected(sprintf('The call to %s cannot be verified: %s', $label, $refusal->getMessage()), $line);
+            }
+        }
 
         $parameters = $this->parameterSorts($method, $label, $line);
         $values = $this->bindArguments($caller, $call, $arguments, $parameters, $label, $line, $env, $pc);
@@ -567,7 +574,7 @@ final class MethodInliner
         };
         // The calls that lead here from the verified method, outermost first, this one last.
         $calls = array_slice($this->stack, 1);
-        $body = new ExpressionTranslator($this->encoding, $this->types, $this->enums, $classes, $this->lookups, $this->initializers, false, $line, $thisRefusal, $this, $calls, $policy, statelessThis: $statelessThis);
+        $body = new ExpressionTranslator($this->encoding, $this->types, $this->enums, $classes, $this->lookups, $this->loaded, false, $line, $thisRefusal, $this, $calls, $policy, statelessThis: $statelessThis);
 
         $entry = [];
         if ($receiver !== null && !$method->isStatic()) {
@@ -588,7 +595,7 @@ final class MethodInliner
         // The callee was proven assuming its preconditions; here they are checked.
         $view = $entry;
         foreach ($this->contracts->read($node)->requires as $clause) {
-            $contract = new ExpressionTranslator($this->encoding, $this->types, $this->enums, $classes, $this->lookups, $this->initializers, true, $line, $thisRefusal, null, $calls);
+            $contract = new ExpressionTranslator($this->encoding, $this->types, $this->enums, $classes, $this->lookups, $this->loaded, true, $line, $thisRefusal, null, $calls);
             $this->encoding->require(new Obligation(
                 ObligationKind::RequiresViolated,
                 $line,

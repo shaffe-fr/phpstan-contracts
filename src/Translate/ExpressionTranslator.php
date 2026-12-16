@@ -40,12 +40,6 @@ use PhpParser\Node\Scalar\Int_;
 use PhpParser\Node\Scalar\String_;
 use PhpParser\PrettyPrinter\Standard;
 use PHPStan\Reflection\ClassReflection;
-use PHPStan\Reflection\InitializerExprContext;
-use PHPStan\Reflection\InitializerExprTypeResolver;
-use PHPStan\Type\Constant\ConstantArrayType;
-use PHPStan\Type\Constant\ConstantIntegerType;
-use PHPStan\Type\FloatType;
-use PHPStan\Type\IntegerType;
 use PHPStan\Type\MixedType;
 use PHPStan\Type\StaticType;
 use PHPStan\Type\Type;
@@ -101,7 +95,7 @@ final class ExpressionTranslator
         private readonly EnumRegistry $enums,
         private readonly ClassNameResolver $classes,
         private readonly Lookups $lookups,
-        private readonly InitializerExprTypeResolver $initializers,
+        private readonly LoadedFiles $loaded,
         private readonly bool $isContract,
         private readonly ?int $fixedLine = null,
         private readonly string $thisRefusal = 'Object state ($this) is not part of the verified subset yet.',
@@ -123,8 +117,8 @@ final class ExpressionTranslator
 
         return match (true) {
             $expr instanceof Int_ => Smt::int($expr->value),
-            $expr instanceof Float_ => Smt::floatLiteral($expr->value),
-            $expr instanceof String_ => Smt::stringLiteral($expr->value),
+            $expr instanceof Float_ => Smt::floatLiteral($this->floatValue($expr)),
+            $expr instanceof String_ => Smt::stringLiteral($this->stringValue($expr)),
             $expr instanceof ConstFetch => $this->constant($expr),
             $expr instanceof Variable => $this->variable($expr, $env),
             $expr instanceof UnaryMinus => $this->unaryMinus($expr, $env, $pc),
@@ -2095,15 +2089,14 @@ final class ExpressionTranslator
     private function listElements(Expr $list, array $env, Term $pc): array
     {
         if ($list instanceof ClassConstFetch) {
-            [$type, $label] = $this->constantType($list);
-            $arrays = $type->getConstantArrays();
-            if (count($arrays) !== 1) {
+            [$value, $label] = $this->constantValue($list);
+            if (!is_array($value)) {
                 throw $this->reject($list, sprintf('Constant %s does not hold a single array literal.', $label));
             }
 
             return array_values(array_map(
-                fn (Type $value): Term => $this->literalOfType($list, $value, sprintf('An element of %s', $label)),
-                $arrays[0]->getValueTypes(),
+                fn (mixed $element): Term => $this->literalOfValue($list, $element, sprintf('An element of %s', $label)),
+                $value,
             ));
         }
 
@@ -2178,8 +2171,8 @@ final class ExpressionTranslator
 
 
     /**
-     * An enum case, or a class constant whose value PHPStan folds to one scalar, one enum
-     * case or one array of them, which is then inlined as a literal.
+     * An enum case, or a class constant whose value {@see ConstantEvaluator} computes as PHP does: one
+     * scalar, one enum case or one array of them, which is then inlined as a literal.
      *
      * @param array<string, Term> $env
      */
@@ -2188,46 +2181,47 @@ final class ExpressionTranslator
         if ($expr->class instanceof Name && $expr->name instanceof Identifier && $expr->name->toLowerString() !== 'class') {
             $enum = $this->enums->find($this->classes->resolveStatically($expr->class, $this->lineOf($expr)));
             if ($enum !== null && array_key_exists($expr->name->toString(), $enum->cases)) {
-                $refusal = $this->enums->guard()->caseRefusal($this->lookups->getClass($enum->className), $expr->name->toString(), $expr->getAttribute('contractsTableCase') !== true);
-                if ($refusal !== null) {
-                    throw $this->reject($expr, $refusal);
+                try {
+                    $this->enums->evaluator()->enumCase($enum->className, $expr->name->toString(), $this->loaded);
+                } catch (ConstantRefusal $refusal) {
+                    throw $this->reject($expr, $refusal->getMessage());
                 }
 
                 return $this->enumCaseTerm($enum, $expr->name->toString());
             }
         }
 
-        [$type, $label] = $this->constantType($expr);
+        [$value, $label] = $this->constantValue($expr);
 
-        $arrays = $type->getConstantArrays();
-        if (count($arrays) === 1) {
-            return $this->arrayLiteral($this->tableLiteral($expr, $arrays[0], $label), $env, $pc);
+        if (is_array($value)) {
+            return $this->arrayLiteral($this->tableLiteral($expr, $value, $label), $env, $pc);
         }
 
-        return $this->literalOfType($expr, $type, 'Constant ' . $label);
+        return $this->literalOfValue($expr, $value, 'Constant ' . $label);
     }
 
     /**
-     * A constant array as the array literal it was written as: a list when its keys are 0, 1, 2…, otherwise
-     * the keys in the order written. Every value is a scalar or an enum case (literalOfType() refuses the
-     * rest), so the literal goes through the rules of any literal, and a dynamic key on it reads a closed table.
+     * A constant array as an array literal: a list when its keys are 0, 1, 2…, otherwise its keys in the
+     * order PHP keeps them. Every value is a scalar or an enum case (literalOfValue() refuses the rest), so
+     * the literal goes through the rules of any literal, and a dynamic key on it reads a closed table.
+     *
+     * @param array<int|string, mixed> $array
      */
-    private function tableLiteral(ClassConstFetch $at, ConstantArrayType $array, string $label): Expr\Array_
+    private function tableLiteral(ClassConstFetch $at, array $array, string $label): Expr\Array_
     {
-        $isList = $array->isList()->yes();
+        $isList = array_is_list($array);
         $items = [];
-        foreach ($array->getValueTypes() as $position => $value) {
-            if ($value->getConstantArrays() !== []) {
+        foreach ($array as $key => $value) {
+            if (is_array($value)) {
                 throw $this->reject($at, sprintf('An element of %s is an array: only a table of ints, floats, strings, bools, null or enum cases is supported, not a table of arrays.', $label));
             }
-            $this->literalOfType($at, $value, sprintf('An element of %s', $label));
-            $key = null;
+            $this->literalOfValue($at, $value, sprintf('An element of %s', $label));
+            $keyNode = null;
             if (!$isList) {
-                $keyType = $array->getKeyTypes()[$position];
-                $key = $keyType instanceof ConstantIntegerType ? new Int_($keyType->getValue()) : new String_((string) $keyType->getValue());
-                $key->setAttributes($at->getAttributes());
+                $keyNode = is_int($key) ? new Int_($key) : new String_($key);
+                $keyNode->setAttributes($at->getAttributes());
             }
-            $item = new ArrayItem($this->literalNode($at, $value), $key);
+            $item = new ArrayItem($this->literalNode($at, $value), $keyNode);
             $item->setAttributes($at->getAttributes());
             $items[] = $item;
         }
@@ -2239,73 +2233,62 @@ final class ExpressionTranslator
     }
 
     /**
-     * The expression that holds a scalar or an enum case of a constant, for a value that literalOfType() accepted.
+     * The expression that holds a scalar or an enum case of a constant, for a value that literalOfValue()
+     * accepted. A float keeps its exact bits, which no source text gives for -0.0, NAN or INF.
      */
-    private function literalNode(ClassConstFetch $at, Type $type): Expr
+    private function literalNode(ClassConstFetch $at, mixed $value): Expr
     {
-        $cases = $type->getEnumCases();
-        if (count($cases) === 1 && $type->isObject()->yes()) {
-            $node = new ClassConstFetch(new Name\FullyQualified($cases[0]->getClassName()), new Identifier($cases[0]->getEnumCaseName()));
-        } else {
-            $value = $type->getConstantScalarValues()[0];
-            $node = match (true) {
-                is_int($value) => new Int_($value),
-                is_float($value) => new Float_($value),
-                is_string($value) => new String_($value),
-                default => new ConstFetch(new Name\FullyQualified(match (true) {
-                    $value === null => 'null',
-                    $value => 'true',
-                    default => 'false',
-                })),
-            };
-        }
+        $node = match (true) {
+            $value instanceof EnumCaseValue => new ClassConstFetch(new Name\FullyQualified($value->enum), new Identifier($value->case)),
+            is_int($value) => new Int_($value),
+            is_float($value) => new Float_($value),
+            is_string($value) => new String_($value),
+            default => new ConstFetch(new Name\FullyQualified(match (true) {
+                $value === null => 'null',
+                $value === true => 'true',
+                default => 'false',
+            })),
+        };
         $node->setAttributes($at->getAttributes());
-        if ($node instanceof ClassConstFetch) {
-            // A constant initializer evaluates that case only: its siblings are not loaded (see ConstantGuard::tableEnumCase()).
-            $node->setAttribute('contractsTableCase', true);
+        if ($node instanceof Float_) {
+            $node->setAttribute('contractsExactFloat', true);
         }
 
         return $node;
     }
+
     /**
      * A single scalar or a single enum case, as a literal.
      */
-    private function literalOfType(Expr $at, Type $type, string $subject): Term
+    private function literalOfValue(Expr $at, mixed $value, string $subject): Term
     {
-        $cases = $type->getEnumCases();
-        if (count($cases) === 1 && $type->isObject()->yes()) {
-            $caseEnum = $this->enums->find($cases[0]->getClassName());
-            if ($caseEnum !== null && array_key_exists($cases[0]->getEnumCaseName(), $caseEnum->cases)) {
-                return $this->enumCaseTerm($caseEnum, $cases[0]->getEnumCaseName());
+        if ($value instanceof EnumCaseValue) {
+            $caseEnum = $this->enums->find($value->enum);
+            if ($caseEnum !== null && array_key_exists($value->case, $caseEnum->cases)) {
+                return $this->enumCaseTerm($caseEnum, $value->case);
             }
         }
 
-        $values = $type->getConstantScalarValues();
-        if (count($values) === 1) {
-            $value = $values[0];
-
-            return match (true) {
-                is_int($value) => Smt::int($value),
-                is_float($value) => Smt::floatLiteral($value),
-                is_string($value) => Smt::stringLiteral($value),
-                is_bool($value) => Smt::bool($value),
-                default => Smt::nullLiteral(),
-            };
-        }
-
-        throw $this->reject($at, sprintf(
-            '%s has type %s; only constants holding a single int, float, string, bool or enum case are supported.',
-            $subject,
-            $type->describe(VerbosityLevel::typeOnly()),
-        ));
+        return match (true) {
+            is_int($value) => Smt::int($value),
+            is_float($value) => Smt::floatLiteral($value),
+            is_string($value) => Smt::stringLiteral($value),
+            is_bool($value) => Smt::bool($value),
+            $value === null => Smt::nullLiteral(),
+            default => throw $this->reject($at, sprintf(
+                '%s holds %s; only constants holding a single int, float, string, bool or enum case are supported.',
+                $subject,
+                PhpValues::noun($value),
+            )),
+        };
     }
 
     /**
-     * The value of a class constant, folded by PHPStan from its initializer.
+     * The value of a class constant, as {@see ConstantEvaluator} computes it from its initializer.
      *
-     * @return array{Type, string}
+     * @return array{mixed, string}
      */
-    private function constantType(ClassConstFetch $expr): array
+    private function constantValue(ClassConstFetch $expr): array
     {
         if (!$expr->class instanceof Name || !$expr->name instanceof Identifier) {
             throw $this->reject($expr, 'Dynamic class constant access is forbidden in verified methods.');
@@ -2344,42 +2327,44 @@ final class ExpressionTranslator
         if (!$this->canAccess($constant->getDeclaringClass(), $constant->isPrivate(), $constant->isPublic())) {
             throw $this->reject($expr, sprintf('Constant %s is not accessible here.', $label));
         }
-        $refusal = $enum !== null && $class->hasEnumCase($name)
-            ? $this->enums->guard()->caseRefusal($class, $name)
-            : $this->enums->guard()->constantRefusal($constant) ?? $this->enums->guard()->enumRefusal($class);
-        if ($refusal !== null) {
-            throw $this->reject($expr, $refusal);
+
+        try {
+            return [$this->enums->evaluator()->classConstant($class->getName(), $name, $this->loaded), $label];
+        } catch (ConstantRefusal $refusal) {
+            throw $this->reject($expr, $refusal->getMessage());
+        }
+    }
+
+    /**
+     * The value of a float literal as PHP's lexer reads its source text; php-parser's own value differs
+     * for hex, octal and binary literals over PHP_INT_MAX. A literal built from a constant's value keeps
+     * that value.
+     */
+    private function floatValue(Float_ $expr): float
+    {
+        if ($expr->getAttribute('contractsExactFloat') === true) {
+            return $expr->value;
+        }
+        try {
+            return PhpValues::floatLiteral($expr, 'The float literal');
+        } catch (ConstantRefusal $refusal) {
+            throw $this->reject($expr, $refusal->getMessage());
+        }
+    }
+
+    /**
+     * A contract is parsed by the extension only, so a `\u{` escape PHP rejects with a parse error would
+     * otherwise be read as php-parser's bytes.
+     */
+    private function stringValue(String_ $expr): string
+    {
+        $raw = $expr->getAttribute('rawValue');
+        $kind = $expr->getAttribute('kind');
+        if (is_string($raw) && ($kind === String_::KIND_DOUBLE_QUOTED || $kind === String_::KIND_HEREDOC) && PhpValues::invalidEscape($raw) !== null) {
+            throw $this->reject($expr, InitializerInterpreter::invalidEscape(sprintf('The string %s', $raw))->getMessage());
         }
 
-        // Not getValueType(): for a typed constant it is the declared type, which a subclass
-        // may narrow. The access is statically bound here, so the initializer is the value.
-        $type = $this->initializers->getType(
-            $constant->getValueExpr(),
-            InitializerExprContext::fromClassReflection($constant->getDeclaringClass()),
-        );
-        $nativeType = $constant->getNativeType();
-        if (
-            $nativeType !== null
-            && $type->isInteger()->yes()
-            && !$nativeType->isSuperTypeOf(new FloatType())->no()
-            && $nativeType->isSuperTypeOf(new IntegerType())->no()
-        ) {
-            // `const float RATE = 1;` (also `?float`, `float|string`) holds 1.0.
-            $type = $type->toFloat();
-        }
-
-        // What PHPStan folds is not always what PHP builds: see ConstantGuard::tableRefusal().
-        // A scalar constant can read an offset of such an array, so this is not limited to tables.
-        $refusal = $this->enums->guard()->tableRefusal($constant);
-        if ($refusal !== null) {
-            throw $this->reject($expr, $refusal);
-        }
-        $arrays = $type->getConstantArrays();
-        if (count($arrays) === 1 && $arrays[0]->getOptionalKeys() !== []) {
-            throw $this->reject($expr, sprintf('Constant %s does not fold to an array with a known set of keys: PHPStan folds int keys near PHP_INT_MAX in a spread to optional keys. Write the keys out.', $label));
-        }
-
-        return [$type, $label];
+        return $expr->value;
     }
 
     private function enumCaseTerm(EnumSort $enum, string $case): Term
@@ -2457,9 +2442,10 @@ final class ExpressionTranslator
             throw $this->reject($expr, sprintf('%s() expects exactly one positional argument.', $expr->name->toString()));
         }
 
-        $loading = $this->enums->guard()->enumRefusal($this->lookups->getClass($enum->className));
-        if ($loading !== null) {
-            throw $this->reject($expr, $loading);
+        try {
+            $this->enums->evaluator()->enumUse($enum->className, $this->loaded);
+        } catch (ConstantRefusal $refusal) {
+            throw $this->reject($expr, sprintf('%s::%s() is not supported: %s', $enum->shortName(), $expr->name->toString(), $refusal->getMessage()));
         }
 
         $value = $this->translate($argument->value, $env, $pc);
@@ -2671,6 +2657,11 @@ final class ExpressionTranslator
         }
 
         if ($property === 'value' && $enum->backingType !== null) {
+            try {
+                $this->enums->evaluator()->enumUse($enum->className, $this->loaded);
+            } catch (ConstantRefusal $refusal) {
+                throw $this->reject($at, sprintf('->value of %s is not supported: %s', $enum->shortName(), $refusal->getMessage()));
+            }
             $this->encoding->requireEnumFunction($enum, 'value');
 
             return Smt::call($enum->valueFunction(), $enum->backingType === 'int' ? Sort::int() : Sort::string(), $object);
@@ -2756,7 +2747,7 @@ final class ExpressionTranslator
         if (!$this->canAccess($constructor->getDeclaringClass(), $constructor->isPrivate(), $constructor->isPublic())) {
             throw $this->reject($expr, sprintf('Cannot instantiate %s: its constructor is not accessible here.', $record->shortName()));
         }
-        if (ConstantGuard::hasDeprecatedAttribute($constructor->getAttributes())) {
+        if (DeprecatedAttribute::amongReflected($constructor->getAttributes())) {
             throw $this->reject($expr, sprintf(
                 'Cannot instantiate %s: its constructor is #[\Deprecated], and calling it triggers E_USER_DEPRECATED, which runs the error handler.',
                 $record->shortName(),
@@ -2765,6 +2756,18 @@ final class ExpressionTranslator
         // The object built here is destroyed at the end of the statement, or later.
         if ($class->hasNativeMethod('__destruct')) {
             throw $this->reject($expr, sprintf('Cannot instantiate %s: its destructor runs code that is not verified.', $record->shortName()));
+        }
+        try {
+            $this->enums->evaluator()->instantiation($record->className, $this->loaded);
+        } catch (ConstantRefusal $refusal) {
+            throw $this->reject($expr, $refusal->escalated
+                ? sprintf('Cannot instantiate %s: %s', $record->shortName(), $refusal->getMessage())
+                : sprintf(
+                    'Cannot instantiate %s: PHP evaluates every constant and property default of %s, its parents, interfaces and traits when it creates an object, and %s',
+                    $record->shortName(),
+                    $class->getDisplayName(),
+                    $refusal->getMessage(),
+                ));
         }
 
         $values = [];

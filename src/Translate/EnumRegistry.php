@@ -6,8 +6,12 @@ namespace PhpstanContracts\Translate;
 
 use PhpstanContracts\Smt\EnumSort;
 use PhpstanContracts\Smt\SmtName;
-use PHPStan\BetterReflection\Reflection\Adapter\ReflectionEnumBackedCase;
 
+/**
+ * The enum sorts, built from the cases and backing values that {@see ConstantEvaluator} computes. A backed
+ * enum whose load PHP fails, or that the evaluator cannot evaluate, gets no backing type: its cases stay
+ * usable with `->name`, `match` and `===`, and `->value`, `from()` and `tryFrom()` are refused with the reason.
+ */
 final class EnumRegistry
 {
     /** @var array<string, array{EnumSort|null, Dependencies}> class name => its enum, null when it is not one, and what finding it read */
@@ -15,13 +19,13 @@ final class EnumRegistry
 
     public function __construct(
         private readonly Lookups $lookups,
-        private readonly ConstantGuard $guard,
+        private readonly ConstantEvaluator $evaluator,
     ) {
     }
 
-    public function guard(): ConstantGuard
+    public function evaluator(): ConstantEvaluator
     {
-        return $this->guard;
+        return $this->evaluator;
     }
 
     public function find(string $className): ?EnumSort
@@ -49,46 +53,20 @@ final class EnumRegistry
             return null;
         }
 
-        $cases = [];
-        $unmodelled = null;
-        $native = $class->getNativeReflection();
-        foreach ($class->getEnumCases() as $case) {
-            $backing = $case->getBackingValueType();
-            $constants = $backing?->getConstantScalarValues() ?? [];
-            $value = count($constants) === 1 && (is_int($constants[0]) || is_string($constants[0])) ? $constants[0] : null;
-            $cases[$case->getName()] = $value;
-
-            if (!$class->isBackedEnum()) {
-                continue;
-            }
-            // Both checks run even when a refusal is already known, or when the value cannot be folded:
-            // each records the classes and constants that the folding read.
-            $initializer = $native->getCase($case->getName());
-            $refusal = null;
-            if ($initializer instanceof ReflectionEnumBackedCase) {
-                $walked = $this->guard->initializerRefusal($initializer->getValueExpression(), $class);
-                $table = $this->guard->backingTableRefusal($initializer->getValueExpression(), $class);
-                $refusal = $walked ?? $table;
-            }
-            if ($unmodelled !== null) {
-                continue;
-            }
-            $unmodelled = $value === null
-                ? sprintf(
-                    'The backing value of %s::%s cannot be folded to a literal; write it as a literal.',
-                    $class->getDisplayName(),
-                    $case->getName(),
-                )
-                : $refusal;
-        }
-
-        if ($cases === []) {
+        $names = array_keys($class->getEnumCases());
+        if ($names === []) {
             return null;
         }
-
+        $cases = array_fill_keys($names, null);
         $backingType = null;
-        if ($class->isBackedEnum() && $unmodelled === null) {
-            $backingType = is_int(reset($cases)) ? 'int' : 'string';
+        $unmodelled = null;
+        if ($class->isBackedEnum()) {
+            try {
+                $cases = $this->evaluator->enum($class->getName());
+                $backingType = $this->evaluator->backingType($class);
+            } catch (ConstantRefusal $refusal) {
+                $unmodelled = $refusal->getMessage();
+            }
         }
 
         return new EnumSort(
