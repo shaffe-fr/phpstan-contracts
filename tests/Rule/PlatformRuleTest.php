@@ -15,6 +15,7 @@ use PhpstanContracts\Tests\Fixtures\PlatformConstants\Names\ImportedUnderAnother
 use PhpstanContracts\Tests\Fixtures\PlatformConstants\Names\QualifiedName;
 use PhpstanContracts\Tests\Fixtures\PlatformConstants\Names\RelativeName;
 use PhpstanContracts\Tests\Fixtures\PlatformConstants\PhpDocTypes;
+use PhpstanContracts\Tests\Fixtures\PlatformConstants\SystemChecks;
 use PhpstanContracts\Tests\Fixtures\PlatformConstants\Systems;
 use PhpstanContracts\Tests\Fixtures\PlatformShadowing\ShadowedEol;
 use PhpstanContracts\Tests\Fixtures\Shadowing\PlatformInArray;
@@ -112,6 +113,22 @@ final class PlatformRuleTest extends RuleFixtureTestCase
                 'callsTheMethodThatMacosExcludes' => ["contracts.requiresViolated: The call to PhpstanContracts\\Tests\\Fixtures\\PlatformConstants\\Systems::neverCalledOnMacos() can violate its precondition #[Requires('PHP_OS_FAMILY !== \"Darwin\"')]. Counterexample on macOS: no parameters. It is proven on Linux and Windows. If the code never runs on macOS, set contracts.platforms.macos to false."],
                 'takesAOneByteLineBreak' => ["contracts.contradictoryRequires: The preconditions are contradictory on Windows: no input satisfies the parameter types and #[Requires] there, so every proof would be vacuous on Windows. If the method must not be called on Windows, state it with #[Requires('PHP_OS_FAMILY !== \"Windows\"')]. If the code never runs on Windows, set contracts.platforms.windows to false."],
                 'onTwoSystemsAtOnce' => ["contracts.contradictoryRequires: The preconditions exclude every system the proofs cover: #[Requires('PHP_OS_FAMILY === \"Linux\"')] is false on macOS and Windows; #[Requires('PHP_OS_FAMILY === \"Windows\"')] is false on Linux and macOS, so no call can satisfy them. No system satisfies these preconditions together. Remove the #[Requires] that does not hold where the code runs."],
+            ],
+        ]);
+    }
+
+    /**
+     * A match over PHP_OS_FAMILY with an arm for each of the three systems is complete on each of them, and
+     * one without an arm for macOS can throw there only. A caller that repeats the precondition that excludes
+     * macOS needs no proof for macOS.
+     */
+    public function testAMatchOverTheFamilyOfTheSystemAndACallerThatExcludesTheSameSystem(): void
+    {
+        $this->assertOutcomes([
+            SystemChecks::class => [
+                'matchesEverySystem' => [],
+                'forgetsMacos' => ['contracts.unhandledMatch: This match expression can throw UnhandledMatchError. Counterexample on macOS: no parameters. It is proven on Linux and Windows. If the code never runs on macOS, set contracts.platforms.macos to false.'],
+                'callsItWhereMacosIsExcluded' => [],
             ],
         ]);
     }

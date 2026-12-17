@@ -49,7 +49,8 @@ Available in contracts:
 
 | Construct | Example |
 |---|---|
-| int, float, string, bool and `null` literals; `PHP_INT_MAX`, `PHP_INT_MIN`, `NAN`, `INF`, `PHP_FLOAT_*` | `$result <= PHP_INT_MAX`, `$result === "EUR"` |
+| int, float, string, bool and `null` literals; `PHP_INT_MAX`, `PHP_INT_MIN`, `NAN`, `INF`, `PHP_FLOAT_EPSILON`, `PHP_FLOAT_MAX`, `PHP_FLOAT_MIN` | `$result <= PHP_INT_MAX`, `$result === "EUR"` |
+| `PHP_EOL`, `DIRECTORY_SEPARATOR`, `PATH_SEPARATOR`, `PHP_OS_FAMILY`, `PHP_SHLIB_SUFFIX`, proven for each system, see [Constants that depend on the platform](#constants-that-depend-on-the-platform) | `$result === $line . PHP_EOL`, `PHP_OS_FAMILY !== "Darwin"` |
 | arithmetic `+ - * %`, unary `-` | `$result * 10000 - $net * $rate` |
 | `/` on floats | `$total / 2.0` |
 | `.` between strings and ints, interpolation, `(string)` of an int | `$result === $a . "/" . $b`, `$result === "Ships in $days days"` |
@@ -86,7 +87,7 @@ PHP has no implication operator, so `implies($a, $b)` is provided. It means `!$a
 
 **Contract arithmetic on `float` is not.** A float expression in a contract is computed in IEEE 754, exactly as in the body, so `$result === $a + ($b + $c)` is a statement about rounding.
 
-**Class names in strings.** A contract string cannot see the file's `use` statements. A short name such as `OrderStatus` is resolved first against the enums and data classes in the method signature, then against the method's namespace, then globally. Use a fully qualified name for anything else. `self` and `static` mean the class that declares the method, with the same rules as in the body (see [Class constants, `self` and `$this`](#class-constants-self-and-this)).
+**Class names in strings.** A contract string cannot see the file's `use` statements. A short name such as `OrderStatus` is resolved first against the enums and data classes in the method signature, then against the method's namespace, then globally. Use a fully qualified name for anything else. `self` and `static` mean the class that declares the method, with the same rules as in the body (see [Class constants, `self` and `$this`](#class-constants-self-and-this)). A name that starts with `namespace\`, such as `namespace\OrderStatus`, means the class of the method's namespace and nothing else, as in PHP. `\self`, `\static` and `namespace\self` are refused, as PHP refuses them: write `self` or `static`.
 
 **`$this` in a contract** is the object the method is called on. It cannot change during the call, so it means the same thing in `#[Requires]` and in `#[Ensures]`.
 
@@ -199,8 +200,16 @@ Everything in the table in [the contract language](#the-contract-language) works
 | `min()` or `max()` on floats | `min() and max() are only supported on ints: PHP orders NaN and mixed int/float arguments in a way that is not modelled.` |
 | `round()` and any function other than those listed | `Call to round() is not part of the verified subset: purity cannot be established.` |
 | an unqualified call to a supported function, such as `abs()` or `in_array()`, in a namespace that declares a function of that name | `Call to PhpstanContracts\Tests\Fixtures\Shadowing\abs() is not part of the verified subset: purity cannot be established.` |
-| an unqualified supported constant, such as `PHP_INT_MAX` or `NAN`, in a namespace that declares a constant of that name | `Constant PhpstanContracts\Tests\Fixtures\Shadowing\PHP_INT_MAX is not part of the verified subset: PHP reads it instead of the built-in constant.` |
-| any other constant, including a supported one written in another case, such as `php_int_max` | `Constant php_int_max is not part of the verified subset.` |
+| an unqualified supported constant, such as `PHP_INT_MAX`, `NAN` or `PHP_EOL`, in a namespace that declares a constant of that name | `Constant PhpstanContracts\Tests\Fixtures\Shadowing\PHP_INT_MAX is not part of the verified subset: PHP reads it instead of the built-in constant. Write \PHP_INT_MAX to read the built-in constant.` |
+| a name that no constant has, including a supported one written in another case, such as `php_int_max` | `Constant php_int_max is not part of the verified subset: no constant of that name is known. Fix the name: constant names are case-sensitive, except true, false and null.` |
+| any other constant of PHP or of an extension, such as `E_ERROR` | `Constant E_ERROR is not part of the verified subset (supported in a verified method and its contracts: true, false, null, PHP_INT_MAX, PHP_INT_MIN, PHP_FLOAT_EPSILON, PHP_FLOAT_MAX, PHP_FLOAT_MIN, NAN, INF, and PHP_EOL, DIRECTORY_SEPARATOR, PATH_SEPARATOR, PHP_OS_FAMILY and PHP_SHLIB_SUFFIX, which are proven for each system of contracts.platforms; PHP_INT_SIZE, PHP_FLOAT_DIG and the M_* math constants through a class constant). Its value can differ between PHP versions, systems or installations. Read it where the code runs and pass it in as a parameter, or compare with the constant outside the verified method.` |
+| `PHP_OS`, which is the name of the system PHP was compiled on | `Constant PHP_OS is not part of the verified subset: it is the name of the system PHP was compiled on, which is not always the system the code runs on. Compare PHP_OS_FAMILY instead: it is 'Linux', 'Darwin' or 'Windows' on the systems the proofs cover.` |
+| a constant that depends on how PHP is started, on its version or on how it was built and installed, such as `PHP_SAPI`, `PHP_VERSION` or `PHP_BINDIR` | `Constant PHP_VERSION is not part of the verified subset: it depends on the PHP version that runs the code, and the extension does not tell PHP versions apart. Read the value where the code runs and pass it in as a parameter, instead of writing it in the verified code.` The other two give the same last sentence, after `it depends on how PHP is started (from the command line, by PHP-FPM, by a web server module), not on the system.` and `it depends on how PHP was built and installed on the machine that runs the code.` |
+| `PHP_INT_SIZE`, `PHP_FLOAT_DIG` or an `M_*` constant such as `M_PI`, read directly | `Constant M_PI can be read in a verified method or a contract only through a class constant. Declare private const PI = M_PI; and read self::PI.` The name of the class constant is the one of the constant without its `M_` or `PHP_` (`INT_SIZE` for `PHP_INT_SIZE`), and `M_1_PI` keeps its own name, because a constant name cannot start with a digit. |
+| a global constant that your own code declares | `Constant PhpstanContracts\Tests\Fixtures\SEVEN is not part of the verified subset: it is a global constant, and PHP defines a global constant only when the file that declares it has run, and define() can compute its value at run time. Move the value into a class constant and read that one.` |
+| a name with a namespace in front of a constant that PHP has, such as `\Nope\PHP_EOL` | `Constant Nope\PHP_EOL is not part of the verified subset: it is not the built-in constant PHP_EOL. PHP reads a qualified, relative or imported name in its own namespace only, with no fallback to the global constant, and throws an Error when that namespace does not declare it. Write \PHP_EOL to read the built-in constant.` When the built-in constant is itself refused in a body, the message ends with `Writing \PHP_INT_SIZE would read the built-in constant, which is refused too:` and the reason and advice of that constant. |
+| `namespace\true`, `namespace\null` or `namespace\PHP_INT_MAX` in a contract, in a namespace | `Constant PhpstanContracts\Tests\Fixtures\RelativeNames\true is not part of the verified subset: it is not the built-in constant true. PHP reads a qualified, relative or imported name in its own namespace only, with no fallback to the global constant, and throws an Error when that namespace does not declare it. Write true to read the built-in constant.` For a function, `Call to PhpstanContracts\Tests\Fixtures\RelativeNames\strlen() is not part of the verified subset: purity cannot be established.` |
+| `namespace\Lim` in a contract, when the namespace has no class `Lim`, and `\self`, `\static` or `namespace\self` | `Cannot resolve class PhpstanContracts\Tests\Fixtures\RelativeNames\Lim; write its fully qualified name.` and `'\self' is an invalid class name, which PHP refuses to compile; write self.` |
 | `Enum::cases()` or another method that PHP provides | `PhpstanContracts\Examples\RealWorld\ShippingZone::cases() is built into PHP, so there is no body to translate; write the cases you need as a list, such as [ShippingZone::Domestic, ShippingZone::Europe, ...].` (see [Calls to other methods](#calls-to-other-methods)) |
 | a chain of more than 16 nested calls | `The call to PhpstanContracts\Tests\Fixtures\CrossFile\Chain::depth1() cannot be verified: the chain of calls ... is deeper than 16 calls, the limit for translating the body of each called method in place. Call a method with a shorter chain of calls, or split the rule into smaller verified methods.` |
 | more than 256 bodies translated for one verified method | `... would translate more than 256 bodies of called methods, counting a method once per call that reaches it (...). Split the rule into smaller verified methods, or call fewer helpers from it.` |
@@ -238,7 +247,7 @@ Everything in the table in [the contract language](#the-contract-language) works
 | a constant, or a string backing value, whose initializer turns a float into a string, such as `'v' . (0.1 + 0.2)`, or orders a float and a string that is not numeric, such as `(0.1 + 0.2) < '0.3!'` (also `<=`, `>`, `>=`, `<=>`) | `The initializer of PhpstanContracts\Tests\Fixtures\ConstantInitializers::LABEL converts a float to a string, whose digits depend on the precision ini setting, which is not modelled. Write the string as a literal.` |
 | a constant, or a backing value, whose initializer converts a float to an int implicitly: a float operand of `\|`, `&`, `^`, `~`, `<<`, `>>` or `%`, or a float array key or offset, such as `1.5 \| 0` or `self::NAMES[1.5]` | `The initializer of PhpstanContracts\Tests\Fixtures\ConstantInitializers::MASKED converts a float to an int implicitly (a float operand of %, a bitwise operator or a shift, or a float array key or offset), which runs the error handler unless the float holds an integer in the range of int. Write an int.` |
 | a constant initializer that reads a global constant other than `true`, `false`, `null`, `PHP_INT_MAX`, `PHP_INT_MIN`, `PHP_INT_SIZE`, `PHP_FLOAT_EPSILON`, `PHP_FLOAT_MAX`, `PHP_FLOAT_MIN`, `PHP_FLOAT_DIG`, `NAN`, `INF`, the `M_*` math constants (`M_PI`, `M_E`, `M_SQRT2`, ...) and `PHP_EOL`, `DIRECTORY_SEPARATOR`, `PATH_SEPARATOR`, `PHP_OS_FAMILY` and `PHP_SHLIB_SUFFIX` (proven with the value of each system of `contracts.platforms`), such as `public const LABEL = PRINTED;` | `The initializer of PhpstanContracts\Tests\Fixtures\GlobalConstantInitializers::WEEK reads the global constant PhpstanContracts\Tests\Fixtures\SEVEN, which is not part of the verified subset: PHP defines a global constant only when the file that declares it has run, and define() can compute its value at run time. Move the value into a class constant and read that one.` A built-in constant whose value depends on how PHP was built, installed or started, or on its version, such as `PHP_OS`, `PHP_SAPI` or `PHP_VERSION`, is rejected too, with a message that says what to write instead. |
-| a constant initializer, a backing value or a global `const` whose name ends in a supported constant but is qualified, relative or imported, such as `Sub\PHP_INT_MAX`, `\App\M_PI`, `namespace\NAN`, or `INF` after `use const App\INF;` (PHP reads the constant of that namespace, with no fallback to the built-in one) | `The initializer of PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeQualifiedUndefined::FULLY reads the constant Nope\PHP_INT_MAX, which is not the built-in constant PHP_INT_MAX: PHP reads a qualified, relative or imported name in its own namespace only, with no fallback to the global constant, and throws an Error when that namespace does not declare it. Write \PHP_INT_MAX to read the built-in constant.` When the namespace declares it, the message is the one for a global constant above. `use const PHP_INT_MAX as BIG;` reads the built-in constant and is accepted. |
+| a constant initializer, a backing value or a global `const` whose name ends in a supported constant but is qualified, relative or imported, such as `Sub\PHP_INT_MAX`, `\App\M_PI`, `\App\PHP_EOL`, `namespace\NAN`, or `INF` after `use const App\INF;` (PHP reads the constant of that namespace, with no fallback to the built-in one) | `The initializer of PhpstanContracts\Tests\Fixtures\ConstantEvaluation\CeQualifiedUndefined::FULLY reads the constant Nope\PHP_INT_MAX, which is not the built-in constant PHP_INT_MAX: PHP reads a qualified, relative or imported name in its own namespace only, with no fallback to the global constant, and throws an Error when that namespace does not declare it. Write \PHP_INT_MAX to read the built-in constant.` When the namespace declares it, the message is the one for a global constant above. `use const PHP_INT_MAX as BIG;` reads the built-in constant and is accepted. |
 | `from()`, `tryFrom()` or `->value` of a backed enum with a backing value that the extension cannot evaluate, such as `case Os = PHP_OS;` | `SystemName::tryFrom() is not supported: Enum PhpstanContracts\Tests\Fixtures\SystemName evaluates all its cases and constants when one is read, and its case Os is refused: The value of case PhpstanContracts\Tests\Fixtures\SystemName::Os reads PHP_OS, the name of the system PHP was compiled on, which is not always the system the code runs on. Compare PHP_OS_FAMILY instead: ...` |
 | a read of a case, of a constant, or `from()`, `tryFrom()`, of a backed enum when another case or constant of that enum (also one it inherits from an interface or a trait) has an initializer that is refused, such as one reading a missing key or a deprecated constant | `Enum PhpstanContracts\Tests\Fixtures\ConstantTablesFoldingReadConst evaluates all its cases and constants when one is read, and its case A is refused: The value of case PhpstanContracts\Tests\Fixtures\ConstantTablesFoldingReadConst::A reads the key 0 of an array that does not have it: PHP raises the warning "Undefined array key" and uses null. Fix the key, or write ?? and a default.` |
 | an initializer outside what the extension evaluates, such as a cast, `::class`, a magic constant or a function call | `The initializer of {Class}::{NAME} uses a cast, which the extension cannot evaluate. Write the value as a literal, or with the operators listed in Class constants.` |
@@ -294,7 +303,7 @@ Everything in the table in [the contract language](#the-contract-language) works
 | `in_array()` with a needle of another type than the elements | `in_array() needs a needle of the element type of the list: got float for a list<int>. Convert the needle first, such as (float) $x.` |
 | a nullable value used as a number, string or float | `Expected a number (int or float) but got ?int, which may be null here: check it first with `!== null`, `isset()` or `??`.` |
 
-A supported function is the built-in one. As in PHP, an unqualified call such as `abs($x)` in a namespace that declares its own `abs()` calls that function, so it is rejected, in the body and in contracts alike. `\abs($x)` is always the built-in one, and so is an unqualified call when the namespace declares no function of that name. The same holds for the supported constants: an unqualified `PHP_INT_MAX` in a namespace that declares its own `PHP_INT_MAX` reads that constant and is rejected, while `\PHP_INT_MAX` is always the built-in one. Constant names are case-sensitive, except `true`, `false` and `null`. The check sees the declarations that PHPStan knows: a file that it neither analyses nor scans, such as when one file is analysed alone, can declare a function or a constant of the namespace without the check seeing it, so the fully qualified form is the one that does not depend on the files analysed (see [what a green run does not guarantee](limits-and-roadmap.md#what-it-does-not-guarantee)).
+A supported function is the built-in one. As in PHP, an unqualified call such as `abs($x)` in a namespace that declares its own `abs()` calls that function, so it is rejected, in the body and in contracts alike. `\abs($x)` is always the built-in one, and so is an unqualified call when the namespace declares no function of that name. The same holds for the supported constants: an unqualified `PHP_INT_MAX` in a namespace that declares its own `PHP_INT_MAX` reads that constant and is rejected, while `\PHP_INT_MAX` is always the built-in one. The same holds for `PHP_EOL` and the other [constants that depend on the platform](#constants-that-depend-on-the-platform): `\PHP_EOL`, or `PHP_EOL` in a namespace that declares no constant of that name, reads the built-in constant, and `namespace\PHP_EOL` reads the one of the current namespace. A contract string sees no `use` statement, so there `namespace\true`, `namespace\strlen()` and the like name that namespace's constant or function, as in PHP, and are refused; in the global namespace they are the built-in ones. Constant names are case-sensitive, except `true`, `false` and `null`. The check sees the declarations that PHPStan knows: a file that it neither analyses nor scans, such as when one file is analysed alone, can declare a function or a constant of the namespace without the check seeing it, so the fully qualified form is the one that does not depend on the files analysed (see [what a green run does not guarantee](limits-and-roadmap.md#what-it-does-not-guarantee)).
 
 `min()` and `max()` take exactly two `int` arguments. `match` needs at least one arm, and without a `default` arm it must be exhaustive (see below).
 
@@ -308,7 +317,7 @@ These need no new reasoning from the solver, only name resolution, and they are 
 
 **`self::` and `static::`** resolve to the class that declares the method, in the body and in contracts: `return self::Immediate;` in an enum, `self::tryFrom($code)`, `new self(...)` in a data class. `static::` is late bound, so it only means that class when no subclass can change it: always in an enum, and in a class declared `final`. A `@final` PHPDoc tag does not count, because it does not stop a subclass at runtime. `parent::` is rejected.
 
-**A class constant** is inlined as a literal when the extension evaluates its initializer, as PHP does, to a single int, float, string, bool or enum case. The initializer may use literals, `true`, `false`, `null`, `PHP_INT_MAX`, `PHP_INT_MIN`, `PHP_INT_SIZE`, `PHP_FLOAT_EPSILON`, `PHP_FLOAT_MAX`, `PHP_FLOAT_MIN`, `PHP_FLOAT_DIG`, `NAN`, `INF` and the `M_*` math constants (`M_PI`, `M_E`, `M_SQRT2`, ...), other class constants and enum cases of your own code (with `->value` and `->name`), arrays with keys and spreads, reads of keys, `??`, the ternary and `?:`, and the operators on these operands: arithmetic on ints and floats (`+` also on two arrays, `%` only on ints, `**` only between ints with an int result), bitwise operators and shifts on ints, `.` on ints, strings, bools and `null`, `==` and the orderings on scalars, `===` and `!==` on any value, and the logical operators. An operand of another type is rejected even where PHP accepts it without a warning, such as a bool in arithmetic, a string in a bitwise operator or a float in `.`; so is anything else, with the construct named, and so are constants of classes built into PHP or an extension, such as `\PDO::PARAM_INT`. That includes constants computed from other constants, such as `const SIZE = self::RANGE_END - self::OFFSET;`. The value comes from the constant's initializer, and a `float` constant written as an int literal holds the float, as in PHP:
+**A class constant** is inlined as a literal when the extension evaluates its initializer, as PHP does, to a single int, float, string, bool or enum case. The initializer may use literals, `true`, `false`, `null`, `PHP_INT_MAX`, `PHP_INT_MIN`, `PHP_INT_SIZE`, `PHP_FLOAT_EPSILON`, `PHP_FLOAT_MAX`, `PHP_FLOAT_MIN`, `PHP_FLOAT_DIG`, `NAN`, `INF`, the `M_*` math constants (`M_PI`, `M_E`, `M_SQRT2`, ...), the [constants that depend on the platform](#constants-that-depend-on-the-platform), other class constants and enum cases of your own code (with `->value` and `->name`), arrays with keys and spreads, reads of keys, `??`, the ternary and `?:`, and the operators on these operands: arithmetic on ints and floats (`+` also on two arrays, `%` only on ints, `**` only between ints with an int result), bitwise operators and shifts on ints, `.` on ints, strings, bools and `null`, `==` and the orderings on scalars, `===` and `!==` on any value, and the logical operators. An operand of another type is rejected even where PHP accepts it without a warning, such as a bool in arithmetic, a string in a bitwise operator or a float in `.`; so is anything else, with the construct named, and so are constants of classes built into PHP or an extension, such as `\PDO::PARAM_INT`. That includes constants computed from other constants, such as `const SIZE = self::RANGE_END - self::OFFSET;`. The value comes from the constant's initializer, and a `float` constant written as an int literal holds the float, as in PHP:
 
 ```php
 public const int OFFSET = 98_000_000;
@@ -839,6 +848,202 @@ The rules for a factory:
 - **The body of the factory is never read**, and it may be in another file. The proof assumes that the factory returns an instance of its declared class without throwing anything itself, see [What it does not guarantee](limits-and-roadmap.md#what-it-does-not-guarantee).
 A `throw` inside an operation, such as `($n ?? throw new E()) + 1`, or in a condition, is rejected: the rest of the expression would be computed on a path that has already ended. `try`/`catch` is still rejected, so an exception always leaves the method.
 
+## Constants that depend on the platform
+
+`PHP_EOL`, `DIRECTORY_SEPARATOR`, `PATH_SEPARATOR`, `PHP_OS_FAMILY` and `PHP_SHLIB_SUFFIX` exist to write code that runs on every system, and verified code can read them. Their value is not the same everywhere, so the extension proves a contract once for each system, with that system's value, and reports the systems where it fails. By default it proves for Linux, macOS and Windows, and [`contracts.platforms`](getting-started.md#configuration) selects the systems of your project. These constants can be read in a method body, in a contract, in a constant initializer and in a PHPDoc type.
+
+| Constant | Linux | macOS | Windows |
+|---|---|---|---|
+| `PHP_EOL` | `"\n"` | `"\n"` | `"\r\n"` |
+| `DIRECTORY_SEPARATOR` | `'/'` | `'/'` | `'\'` |
+| `PATH_SEPARATOR` | `':'` | `':'` | `';'` |
+| `PHP_OS_FAMILY` | `'Linux'` | `'Darwin'` | `'Windows'` |
+| `PHP_SHLIB_SUFFIX` | `'so'` | `'so'` | `'dll'` |
+
+A method that gets the same proof on every system is proven once, and its messages name no system. Every method that reads none of these constants is in that case. Linux and macOS differ only for `PHP_OS_FAMILY`, so most methods share one proof for the two, and a failure on both is reported once, as `Counterexample on Linux and macOS`.
+
+### A contract that holds on some systems only
+
+Appending `PHP_EOL` adds one byte on Linux and macOS and two on Windows:
+
+```php
+#[Ensures('strlen($result) === strlen($line) + 1')]
+public static function appendsOneByte(string $line): string
+{
+    return $line . PHP_EOL;
+}
+```
+```
+LineBreaks.php:18: Postcondition #[Ensures('strlen($result) === strlen($line) + 1')] can be violated. Counterexample on Windows: $line = '' => $result = "\x0D\x0A" (return at line 21). It is proven on Linux and macOS. If the code never runs on Windows, set contracts.platforms.windows to false.
+```
+
+The counterexample is a real run on the system it names: `"\x0D\x0A"` is the Windows line break, so the values do not reproduce on Linux. `It is proven on` lists the systems where the contract holds, and the last sentence is the line to write if the code never runs on the failing ones (see [below](#choosing-the-systems)). When the contract fails on every system, each group of systems that share a proof gets its own sentence, and there is no advice, since there is no system left to turn off:
+
+```php
+#[Ensures('strlen($result) === 1')]
+public static function endsAWord(): string
+{
+    return 'ab' . PHP_EOL;
+}
+```
+```
+LineBreaks.php:24: Postcondition #[Ensures('strlen($result) === 1')] can be violated. Counterexample on Linux and macOS: no parameters => $result = "ab\x0A" (return at line 27). Counterexample on Windows: no parameters => $result = "ab\x0D\x0A" (return at line 27).
+```
+
+The other checks name the systems the same way: `Possible integer overflow: ... Counterexample on macOS: ...`. A check that Z3 could not settle for one system says `Not proven on macOS: ...`. A method that reads `PHP_OS_FAMILY` is refuted on the systems whose value breaks the contract, one at a time, because their values differ.
+
+### Choosing the systems
+
+The systems of the proofs are a setting of the whole project, in `phpstan.neon`:
+
+```neon
+parameters:
+	contracts:
+		platforms:
+			macos: false
+```
+
+Each system is a key, set to `true` (the default) or `false`. A system set to `false` is left out: no proof runs for it, no error can be reported for it, and a green run says nothing about it. Every proof is still a real proof, over the systems that remain. Turn a system off only when the code never runs on it in production. A service that is deployed in Linux containers can set `macos: false` and `windows: false`: a container on a Mac runs Linux, so Linux is the system that counts. The systems that are not modelled are listed in [Limits and roadmap](limits-and-roadmap.md#what-it-does-not-guarantee).
+
+Turning macOS off changes no proof for a method that reads only `PHP_EOL`, `DIRECTORY_SEPARATOR`, `PATH_SEPARATOR` or `PHP_SHLIB_SUFFIX`, because macOS and Linux give them the same value. It matters for `PHP_OS_FAMILY`. Changing the setting analyses the whole project again once. `vendor/bin/phpstan dump-parameters` shows the systems in effect, and the [timing report](getting-started.md#configuration) writes the systems of each proof on its line. When all three systems are turned off, every method that has a contract is reported as `contracts.unsupported`: `contracts.platforms sets linux, macos and windows to false, so there is no system to prove this method on. Set to true the systems the code runs on.`
+
+### Can I ignore a failure on one system?
+
+Not with `phpstan-ignore`, which names a check and not a system. `// @phpstan-ignore contracts.ensuresViolated` hides that check for every system, and it keeps hiding it if a later change makes the contract fail on Linux too. It also has to be written on the line of the attribute, where the error is reported: on the line of the `return` it hides nothing, and PHPStan reports that the ignore matched nothing.
+
+An `ignoreErrors` entry can match the message of a macOS-only failure, because the message names its systems. The pattern has to match the whole message, so that it stops matching when the failure reaches another system. PHPStan then reports the error and the unused entry:
+
+```neon
+parameters:
+	ignoreErrors:
+		-
+			identifier: contracts.ensuresViolated
+			message: '#^Postcondition .+ can be violated\. Counterexample on macOS: .+ It is proven on Linux and Windows\. If the code never runs on macOS, set contracts\.platforms\.macos to false\.$#'
+```
+
+A loose pattern such as `#Counterexample on .*macOS#` keeps matching when Linux starts failing too, and hides that failure as well. In both cases the proof is not narrower: the extension still proves the contract for macOS, and the entry hides one message. To say that the code never runs on a system, so that the proofs use it, there are two ways.
+
+For the whole project, turn the system off with `contracts.platforms`, as above.
+
+For one method in a project that does run on several systems, say it in a precondition. The method is then proven for the systems that remain, and no call can reach it on the others:
+
+```php
+#[Requires('PHP_OS_FAMILY !== "Darwin"')]
+#[Ensures('$result === true')]
+public static function neverCalledOnMacos(): bool
+{
+    return PHP_OS_FAMILY !== 'Darwin';
+}
+```
+
+Every verified method that calls it has to show that the call does not happen on macOS, as for any `#[Requires]`. A caller that can reach the call on macOS is refuted there:
+
+```php
+#[Ensures('$result === true')]
+public static function callsTheMethodThatMacosExcludes(): bool
+{
+    return self::neverCalledOnMacos();
+}
+```
+```
+Systems.php:35: The call to PhpstanContracts\Tests\Fixtures\PlatformConstants\Systems::neverCalledOnMacos() can violate its precondition #[Requires('PHP_OS_FAMILY !== "Darwin"')]. Counterexample on macOS: no parameters. It is proven on Linux and Windows. If the code never runs on macOS, set contracts.platforms.macos to false.
+```
+
+A caller that carries the same `#[Requires('PHP_OS_FAMILY !== "Darwin"')]` is proven: the exclusion goes up the chain of calls, and it is visible there. As everywhere, a call from code that is not verified is not checked (see [Limits and roadmap](limits-and-roadmap.md#what-it-does-not-guarantee)).
+
+Preconditions on the system can also go wrong, and the message says where. When they contradict each other on some systems only, the method gets `contracts.contradictoryRequires`: `The preconditions are contradictory on Windows: no input satisfies the parameter types and #[Requires] there, so every proof would be vacuous on Windows. If the method must not be called on Windows, state it with #[Requires('PHP_OS_FAMILY !== "Windows"')]. If the code never runs on Windows, set contracts.platforms.windows to false.` When they leave no system at all, it says `The preconditions exclude every system the proofs cover`, lists the clauses with the systems each one is false on, and tells you which one to remove, or which system to turn back on.
+
+### `match` over `PHP_OS_FAMILY`
+
+A `match` with an arm for `'Linux'`, `'Darwin'` and `'Windows'` is proven complete on each of them. Without the arm of a system, it can throw `UnhandledMatchError` there:
+
+```php
+#[Ensures('$result === 1')]
+public static function forgetsMacos(): int
+{
+    return match (PHP_OS_FAMILY) {
+        'Linux' => 1,
+        'Windows' => 1,
+    };
+}
+```
+```
+SystemChecks.php:24: This match expression can throw UnhandledMatchError. Counterexample on macOS: no parameters. It is proven on Linux and Windows. If the code never runs on macOS, set contracts.platforms.macos to false.
+```
+
+The three arms are enough for the systems that the extension covers. PHP reports `'BSD'` on FreeBSD and the other BSD systems, and `'Solaris'` on Solaris, and a `match` without a `default` arm throws there. If the code can run on such a system, write a `default` arm.
+
+### PHPDoc types that read these constants
+
+A PHPDoc type that names one of these constants, such as `@param self::SEP $sep` or `@return self::SEP` where `SEP = DIRECTORY_SEPARATOR`, means what PHPStan says it means: the separator of any system, `'/'|'\\'`, not only the one of the system the code runs on. PHPStan checks every call against that type, and the extension proves the return value against it:
+
+```php
+public const SEP = DIRECTORY_SEPARATOR;
+
+/** @return self::SEP */
+#[Ensures('strlen($result) === 1')]
+public static function returnsTheSeparator(): string
+{
+    return DIRECTORY_SEPARATOR;
+}
+```
+
+This is weaker than "the separator of the system the code runs on": on Linux, `return '\\';` satisfies `@return self::SEP`, because `'\\'` is in the type. To prove that a method returns the separator of the system it runs on, write `#[Ensures('$result === DIRECTORY_SEPARATOR')]`, which is proven for each system. The same holds for `@param PHP_EOL $eol` (`"\n"|"\r\n"`), `value-of<>` of an enum whose case is backed by one of these constants, and `key-of<>` of a table keyed by one of them.
+
+The extension also checks that PHPStan's reading of the constant contains the value PHP gives on each system, and it refuses the type on a system where it does not. PHPStan can read a constant otherwise than PHP computes it. With a table keyed by the separator, PHPStan reads the keys in one order, and on Windows PHP builds them in another:
+
+```php
+public const T5 = [DIRECTORY_SEPARATOR => 1, '/' => 2];
+
+/** @param key-of<self::T5> $k */
+#[Ensures('strlen($result) === 1')]
+public static function takesAKeyThatPhpstanOrdersOtherwise(string $k): string
+{
+    return $k;
+}
+```
+```
+PhpDocTypes.php:91: Not verified on Windows: The PHPDoc type in ... reads PhpstanContracts\Tests\Fixtures\PlatformConstants\PhpDocTypes::T5, and PHPStan's reading of it, array{'/': 2, '\'?: 1}, does not include ['\\' => 1, '/' => 2], the value PHP gives it. Write the PHPDoc type itself with literals that cover the value on every system the code runs on (for key-of<> and value-of<>, list the keys or the values of every system).
+```
+
+On Linux and macOS PHP builds `['/' => 2]`, which PHPStan's reading contains, so the type is accepted there and refused on Windows only. The message does not suggest turning Windows off: writing the type with the values of every system fixes it everywhere, and that type is what PHPStan gives `key-of<self::T5>` anyway:
+
+```php
+/** @param '/'|'\\' $k */
+#[Ensures('strlen($result) === 1')]
+public static function takesAKeyWrittenWithLiterals(string $k): string
+{
+    return $k;
+}
+```
+
+A type that the extension cannot model for another reason, such as `@param self::T` with `T = [PHP_OS_FAMILY => 1, 'x' => 2]`, which PHPStan reads as an array with optional keys, is refused as such types always were, with the same message on every system.
+
+### The other built-in constants
+
+Besides these five, a method body and a contract can read `true`, `false`, `null`, `PHP_INT_MAX`, `PHP_INT_MIN`, `PHP_FLOAT_EPSILON`, `PHP_FLOAT_MAX`, `PHP_FLOAT_MIN`, `NAN` and `INF`. `PHP_INT_SIZE`, `PHP_FLOAT_DIG` and the `M_*` constants (`M_PI`, `M_E`, ...) are read through a class constant, as the message says:
+
+```php
+private const PI = M_PI;
+
+#[Ensures('$result > 3.0')]
+public static function piThroughAClassConstant(): float
+{
+    return self::PI;
+}
+```
+
+Every other constant of PHP or of an extension is refused, and the message names the reason and says what to do. The constants whose value depends on more than the system have a message of their own:
+
+| Constant | Why it is refused | What to do |
+|---|---|---|
+| `PHP_OS` | It is the name of the system PHP was compiled on, which is not always the system the code runs on. `PHP_OS_FAMILY` says the same for the three systems of the proofs. | Compare `PHP_OS_FAMILY` instead: it is `'Linux'`, `'Darwin'` or `'Windows'`. |
+| `PHP_SAPI`, `PHP_CLI_PROCESS_TITLE`, `STDIN`, `STDOUT`, `STDERR` | They depend on how PHP is started (from the command line, by PHP-FPM, by a web server module), and one system runs several. | Read the value where the code runs and pass it in as a parameter. |
+| `PHP_VERSION`, `PHP_VERSION_ID`, `PHP_MAJOR_VERSION`, `PHP_MINOR_VERSION`, `PHP_RELEASE_VERSION`, `PHP_EXTRA_VERSION`, `E_ALL`, `E_STRICT` | They depend on the PHP version that runs the code, and the extension does not tell PHP versions apart. | Read the value where the code runs and pass it in as a parameter. |
+| `PHP_DEBUG`, `PHP_ZTS`, `PHP_BINARY`, `PHP_BINDIR`, `PHP_EXTENSION_DIR`, `PHP_MAXPATHLEN`, `PHP_BUILD_DATE`, `PHP_WINDOWS_VERSION_*` and the like | They are set by the way PHP was built and installed on the machine that runs the code. | Read the value where the code runs and pass it in as a parameter. |
+
+Any other constant, such as `LC_CTYPE` or a flag of an extension, gets the generic message, which lists what is supported and ends with the same advice.
+
 ## What is checked automatically
 
 Besides your contracts, every checked method must satisfy a set of safety conditions. PHP integers are not mathematical integers, so these are not optional extras: without them a proof about `$a * $b` would be wrong the moment the product wraps into a float.
@@ -880,7 +1085,7 @@ Each condition is checked **under the path that reaches it**. In `$parts > 0 && 
 | `contracts.unexpectedThrow` | A `throw` can be reached where no `#[Throws]` allows it, or where the `#[Throws]` declarations do not allow it; the message then lists the conditions that allow it. | Declare it with its condition, or fix the guard. |
 | `contracts.throwsViolated` | The method can return although the condition of a `#[Throws]` holds. | Fix the guard, or the condition. |
 | `contracts.requiresViolated` | A call from a verified method can break one of the callee's `#[Requires]`. | Guard the call, or establish the precondition first. |
-| `contracts.contradictoryRequires` | No input satisfies the parameter types and `#[Requires]`, so every proof would be empty. | Loosen the preconditions. |
+| `contracts.contradictoryRequires` | No input satisfies the parameter types and `#[Requires]`, so every proof would be empty. A precondition on a [platform constant](#constants-that-depend-on-the-platform) can do that on some systems only, and the message names them. | Loosen the preconditions. |
 | `contracts.unknown` | Z3 answered `unknown` within `timeoutMs`. Nothing is proven or refuted. On the method line, it means Z3 could not tell whether any input satisfies the preconditions, so the proofs of the method may be vacuous. | See [when Z3 gives up](#when-z3-gives-up). |
 | `contracts.costly` | Only with `costWarnings`: the structure of the method (a loop unrolled over several divisions or modulos by a variable) makes `contracts.unknown` likely. It is a risk, not a failure, and it is not a measure of time. | Bound the list with `#[Requires('count($list) <= N')]`, simplify the arithmetic, raise `methodBudgetMs`, or ignore it by identifier with `ignoreErrors`. |
 | `contracts.unsupported` | The method leaves the supported subset. | Rewrite it, or extract the pure rule into a smaller method. |
@@ -929,7 +1134,7 @@ When that happens:
 A check that stays `unknown` is not given up on at once. It is asked again alone, then cut by the length of the list that the loop unrolls, with several Z3 processes at the same time: [`contracts.parallelism`](getting-started.md#configuration) sets how many, and PHPStan's own workers multiply it. A method with several checks that stay `unknown` pays for that every time, so a short `timeoutMs` makes a hopeless check cheaper.
 
 Z3 can also be stopped before it gives up. Three limits cap the time, and each has its own message:
-- `contracts.methodBudgetMs` (60 s by default) caps all the Z3 time of one method. A check that it cut before it was tried in full is reported as `contracts.unknown`: `Not proven: the time budget of this method (contracts.methodBudgetMs, 60000 ms) ran out before Z3 decided #[Ensures('...')]. Raise contracts.methodBudgetMs, or set it to 0 for no limit.` The answers that Z3 printed before it was stopped are kept, and a kill that the budget did not cause is a `contracts.solver` failure, never a verdict.
+- `contracts.methodBudgetMs` (60 s by default) caps all the Z3 time of one method. A method that reads a [platform constant](#constants-that-depend-on-the-platform) is proven once for each system that gets another proof, and these proofs share the budget, in the order Linux, macOS, Windows: the last systems run out of time first, and say `Not proven on Windows: the time budget of this method ...`. A check that it cut before it was tried in full is reported as `contracts.unknown`: `Not proven: the time budget of this method (contracts.methodBudgetMs, 60000 ms) ran out before Z3 decided #[Ensures('...')]. Raise contracts.methodBudgetMs, or set it to 0 for no limit.` The answers that Z3 printed before it was stopped are kept, and a kill that the budget did not cause is a `contracts.solver` failure, never a verdict.
 - `contracts.runBudgetMs` (no limit by default) caps all the Z3 time of one PHPStan process. Once it is spent, each method that needs Z3 reports `Not verified: the solver budget of this run is exhausted (contracts.runBudgetMs is M ms), so Z3 was not asked about this method. Raise contracts.runBudgetMs, or set it to 0 for no limit. The next run starts again with a fresh budget.`
 - A check that stays `unknown` after everything that is tried is remembered (`contracts.rememberUndecided`, on by default) under the same `timeoutMs`, `methodBudgetMs`, script and Z3 build. The next run does not ask again and says `Not proven: an earlier run, with the same limits (contracts.timeoutMs 10000 ms, contracts.methodBudgetMs 60000 ms), left #[Ensures('...')] undecided, so Z3 was not asked again. To try again, clear the cache directory (contracts.cacheDirectory) or change one of these limits.` A check that was not tried because a budget ran out is never remembered: the next run, with a fresh budget and the undecided checks skipped, reaches the later ones.
 
