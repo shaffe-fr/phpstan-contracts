@@ -58,7 +58,7 @@ vendor/bin/phpstan analyse
 
 The repository's `phpstan.neon.dist` sets `contracts.timeoutMs` to 30000 so that the float examples have a wide margin on a slow machine. The run takes about two minutes with a cold cache, because the two methods of `SolverLimits.php` wait for the full 30 seconds and the float methods take several seconds each. It reports the diagnostics of the methods that are meant to fail: the `*Broken`, `*Naive` and `*Unbounded` methods and `SolverLimits` in [`examples/RealWorld`](../examples/RealWorld), the cases in `examples/Rejected.php` that show each kind of rejection, the late-bound `static::` constant in `examples/CartLimits.php`, and one method in `examples/Pricing.php`. Every other annotated method in those files is proven. A few diagnostics come from PHPStan's own rules and not from this extension (`argument.type` twice, `offsetAccess.notFound`, `return.missing`, `return.type` and `match.unhandled`: 6 of the 86 errors of the run), on the deliberately broken methods.
 
-Of the 116 methods of `examples/RealWorld` that reach the solver, 67 are proven, 47 are refuted with a counterexample and 2 are not decided.
+Of the 127 methods of `examples/RealWorld` that reach the solver, 74 are proven, 51 are refuted with a counterexample and 2 are not decided.
 
 ## Status
 
