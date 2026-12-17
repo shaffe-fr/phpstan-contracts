@@ -15,6 +15,7 @@ use PhpstanContracts\Examples\RealWorld\DeliveryLabel;
 use PhpstanContracts\Examples\RealWorld\DiscountSplit;
 use PhpstanContracts\Examples\RealWorld\ErpCode;
 use PhpstanContracts\Examples\RealWorld\ErpExport;
+use PhpstanContracts\Examples\RealWorld\ExchangeRate;
 use PhpstanContracts\Examples\RealWorld\Floats;
 use PhpstanContracts\Examples\RealWorld\Invoice;
 use PhpstanContracts\Examples\RealWorld\LoyaltyPricing;
@@ -30,9 +31,11 @@ use PhpstanContracts\Examples\RealWorld\RateLimit;
 use PhpstanContracts\Examples\RealWorld\ReconciliationDeltaGuard;
 use PhpstanContracts\Examples\RealWorld\RefundPolicy;
 use PhpstanContracts\Examples\RealWorld\Shipping;
+use PhpstanContracts\Examples\RealWorld\ShippingRates;
 use PhpstanContracts\Examples\RealWorld\StockAvailability;
 use PhpstanContracts\Examples\RealWorld\StockLine;
 use PhpstanContracts\Examples\RealWorld\StockStatus;
+use PhpstanContracts\Examples\RealWorld\UnitConversion;
 use PhpstanContracts\Examples\RealWorld\Uploads;
 use PhpstanContracts\Examples\RealWorld\UserRole;
 use PhpstanContracts\Examples\RealWorld\VatSplit;
@@ -214,6 +217,23 @@ final class ExamplesTest extends RuleFixtureTestCase
                 'discountPercentBroken' => ['contracts.ensuresViolated: Counterexample: $this = PriceContext(quantity: 10'],
                 'hasNoExtraStateBroken' => ['contracts.unsupported: Property PhpstanContracts\Examples\RealWorld\PriceContext::$state must be public and readonly'],
             ],
+            UnitConversion::class => [
+                'toKilograms' => [],
+                'toKilogramsBroken' => ['contracts.undefinedKey: `self::FACTORS[$unit]` can read a key that does not exist'],
+                'summary' => [],
+                'summaryBroken' => ['contracts.intKey: `$result[$label] = $kilograms / 0.45359237` can use a key that PHP converts to an int'],
+            ],
+            ExchangeRate::class => [
+                'normalizeRate' => [],
+                'withMargin' => [],
+                'withMarginBroken' => ['contracts.ensuresViolated: Counterexample: $rate = '],
+            ],
+            ShippingRates::class => [
+                'rateFor' => [],
+                'rateForBroken' => ['contracts.undefinedKey: `$rates[$country]` can read a key that does not exist'],
+                'firstMatch' => [],
+                'rateOrDefault' => [],
+            ],
             StockStatus::class => [
                 'isPurchasable' => [],
                 'isPurchasableBroken' => ['contracts.ensuresViolated: Counterexample: $this = StockStatus::TemporarilyUnavailable => $result = true'],
@@ -243,6 +263,8 @@ final class ExamplesTest extends RuleFixtureTestCase
                 'partialMatch' => ['contracts.unhandledMatch'],
                 'loop' => ['contracts.unsupported: Only foreach over a list is supported: a while, do or for loop needs a termination argument'],
                 'rounding' => ['contracts.unsupported: Call to round()'],
+                'normalizeRate' => ['contracts.unsupported: Expected a number (int or float) but got float|string'],
+                'append' => ['contracts.unsupported: Appending ($totals[] = $value) to an array<string, int> is not supported'],
                 'array' => ['contracts.unsupported: Type array<int|string, int> is not supported in verified methods'],
                 'looseArrayEquality' => ['contracts.unsupported: Arrays compared with == are compared loosely'],
                 'effect' => ['contracts.unsupported: Side effects'],

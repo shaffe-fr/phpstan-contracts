@@ -106,6 +106,28 @@ final class Rejected
     }
 
     /**
+     * A string is not converted to a number: PHP accepts leading and trailing whitespace, exponents and "12abc"
+     * with a warning, which has no exact counterpart in the prover. Take int|float, or convert at the boundary.
+     */
+    #[Pure]
+    public static function normalizeRate(float|string $rate): float
+    {
+        return (float) $rate;
+    }
+
+    /**
+     * An append to a map would take the next free int key, which is not modelled: write the key.
+     *
+     * @param array<string, int> $totals
+     */
+    #[Pure]
+    public static function append(array $totals, int $amount): int
+    {
+        $totals[] = $amount;
+        return count($totals);
+    }
+
+    /**
      * == on arrays juggles the type of every element ([1] == [true]), so it is rejected.
      *
      * @param list<int> $left
