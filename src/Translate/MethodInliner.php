@@ -159,6 +159,7 @@ final class MethodInliner
                 sprintf('The call to %s cannot be verified: %s', $label, $rejected->getMessage()),
                 $line,
                 $rejected->identifier,
+                $rejected->offersPlatformHint,
             );
         } finally {
             array_pop($this->stack);

@@ -15,6 +15,7 @@ use PhpstanContracts\Tests\Fixtures\Lookups\LookupConfigured;
 use PhpstanContracts\Tests\Fixtures\Lookups\LookupDeepCase;
 use PhpstanContracts\Tests\Fixtures\Lookups\LookupDeepChain;
 use PhpstanContracts\Tests\Fixtures\Lookups\LookupDeepSelf;
+use PhpstanContracts\Tests\Fixtures\Lookups\LookupEol;
 use PhpstanContracts\Tests\Fixtures\Lookups\LookupFlags;
 use PhpstanContracts\Tests\Fixtures\Lookups\LookupFolded;
 use PhpstanContracts\Tests\Fixtures\Lookups\LookupForms;
@@ -33,6 +34,7 @@ use PhpstanContracts\Translate\ConstantEvaluator;
 use PhpstanContracts\Translate\PhpDocFold;
 use PhpstanContracts\Translate\Lookups;
 use PhpstanContracts\Translate\PhpDocReads;
+use PhpstanContracts\Translate\Platform;
 use PhpstanContracts\Translate\SourceFiles;
 use PHPStan\Analyser\NameScope;
 use PHPStan\PhpDoc\TypeNodeResolverExtension;
@@ -186,6 +188,20 @@ final class PhpDocReadsTest extends PHPStanTestCase
             );
         }
         self::assertContains((string) realpath((string) (new ReflectionClass(LookupForms::class))->getFileName()), $this->lookups->drain()->files, 'the file of the refusal is recorded');
+    }
+
+    public function testAPlatformConstantInAPhpDocTypeIsAcceptedOnEachPlatformAndReadForIt(): void
+    {
+        $class = self::createReflectionProvider()->getClass(LookupEol::class);
+
+        foreach (Platform::cases() as $platform) {
+            // PHPStan types PHP_EOL as "\n"|"\r\n", which holds the value of every system.
+            $this->lookups->onPlatform($platform, fn () => $this->phpDocs->record($class, 1, 'line'));
+
+            self::assertSame([$platform->value . ':PHP_EOL'], $this->lookups->drain()->platformReads, $platform->label());
+        }
+        $this->lookups->onPlatform(Platform::Windows, fn () => $this->phpDocs->record($class, 1, 'line'));
+        self::assertSame(['windows:PHP_EOL'], $this->lookups->drain()->platformReads, 'the entry kept for Windows is replayed for Windows');
     }
 
     public function testASecondClassOfTheSameFilesReplaysWhatTheFirstRead(): void

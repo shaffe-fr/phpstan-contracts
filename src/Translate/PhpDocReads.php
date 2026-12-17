@@ -74,7 +74,9 @@ use Throwable;
  * value of each constant named (`X::MAX`, `self::MAX`, `X::PREFIX_*`, a global constant)
  * and of each case of an enum named (`value-of<>`) is evaluated by {@see ConstantEvaluator},
  * which records what it reads (`MAX = Other::MAX` reads another file), and the type is
- * rejected unless PHPStan's own fold of it is exactly that value ({@see PhpDocFold}).
+ * rejected unless PHPStan's own fold of it is exactly that value ({@see PhpDocFold}), or,
+ * when the value was read for one platform, unless the fold contains it: PHPStan folds a
+ * platform constant to the union of the values of every system.
  * The source of an imported alias is read in turn, since the alias is written there.
  *
  * A type that another PHPStan extension resolves, a form this list does not know, or a
@@ -87,10 +89,11 @@ use Throwable;
  * too much re-analyses a file for nothing, recording too little keeps a stale proof.
  *
  * A Site is where a PHPDoc is, and the lower-case name of the method it is in. A refusal
- * is kept with the method it applies to, null for the whole class.
+ * is kept with the method it applies to, null for the whole class, and with `false` third
+ * when its fix works on every platform, so that no report advises turning a platform off.
  *
  * @phpstan-type Site array{string, string|null}
- * @phpstan-type Refusals list<array{string|null, string}>
+ * @phpstan-type Refusals list<array{0: string|null, 1: string, 2?: false}>
  * @phpstan-type Names array{site: Site, classes: list<array{string, Site}>, fetches: list<array{string, string, string, string|null, Site}>, constants: list<array{string, NameContext, Site}>, imports: array<string, string>, templateBounds: array<string, list<string>>, docsRead: array<int, true>, refusals: Refusals}
  */
 final class PhpDocReads
@@ -156,9 +159,10 @@ final class PhpDocReads
             }
         }
 
-        foreach ($refusals as [$refusalScope, $refusal]) {
+        foreach ($refusals as $refusal) {
+            [$refusalScope, $message] = $refusal;
             if ($refusalScope === null || ($targetMethod !== null && $refusalScope === $targetMethod)) {
-                throw new VerificationRejected($refusal, $line);
+                throw new VerificationRejected($message, $line, offersPlatformHint: $refusal[2] ?? true);
             }
         }
     }
@@ -314,7 +318,7 @@ final class PhpDocReads
             return self::followed($label . ', which cannot be resolved', $site);
         }
         try {
-            $value = $this->constants->phpDocValue($class, $constant);
+            [$value, $read] = $this->lookups->capture(fn (): mixed => $this->constants->phpDocValue($class, $constant));
         } catch (ConstantRefusal $refusal) {
             return [[$site[1], sprintf(
                 'The PHPDoc type in %s reads %s, whose value the extension does not take from PHPStan, and it cannot evaluate it: %s',
@@ -322,6 +326,12 @@ final class PhpDocReads
                 $label,
                 $refusal->getMessage(),
             )]];
+        }
+        if ($read->readsPlatform()) {
+            // PHPStan folds a platform value to a union of the values of every system, never equal to one value.
+            $missing = $this->fold->containment($class, $constant, $value);
+
+            return $missing === null ? [] : [self::notContained($site, $label, $missing, $value)];
         }
         $difference = $this->fold->difference($class, $constant, $value);
         if ($difference === null) {
@@ -339,7 +349,8 @@ final class PhpDocReads
 
     /**
      * A global constant in a PHPDoc type: only the built-in ones the evaluator knows have a value that
-     * does not depend on which file has run.
+     * does not depend on which file has run. A platform constant has the value of the platform being
+     * proven, which PHPStan's union must contain.
      *
      * @param Site $site
      * @return Refusals
@@ -352,6 +363,12 @@ final class PhpDocReads
         if ($reflection->isBuiltin()->yes() && (array_key_exists($name, InitializerInterpreter::BUILTIN_CONSTANTS) || array_key_exists($name, InitializerInterpreter::MATH_CONSTANTS))) {
             return [];
         }
+        if ($reflection->isBuiltin()->yes() && PlatformConstants::isModelled($name)) {
+            $value = $this->lookups->platformConstant($name);
+            $missing = $this->fold->globalContainment($name, $value);
+
+            return $missing === null ? [] : [self::notContained($site, 'the constant ' . $name, $missing, $value)];
+        }
 
         return [[$site[1], sprintf(
             'The PHPDoc type in %s reads the constant %s, which is not part of the verified subset: PHP defines a global constant only when the file that declares it has run (supported built-in constants: %s). Write the value as a literal, such as int<0, 100>.',
@@ -359,6 +376,25 @@ final class PhpDocReads
             $reflection->getName(),
             InitializerInterpreter::SUPPORTED_CONSTANTS,
         )]];
+    }
+
+    /**
+     * The refusal of a type whose fold misses the value of the platform being proven. PHP gives another
+     * value on each system, so it advises literals for every system, not the one value, and it offers no
+     * hint to turn the platform off: the advised type holds on every system.
+     *
+     * @param Site $site
+     * @return array{string|null, string, false}
+     */
+    private static function notContained(array $site, string $read, string $fold, mixed $value): array
+    {
+        return [$site[1], sprintf(
+            'The PHPDoc type in %s reads %s, and PHPStan\'s reading of it, %s, does not include %s, the value PHP gives it. Write the PHPDoc type itself with literals that cover the value on every system the code runs on (for key-of<> and value-of<>, list the keys or the values of every system).',
+            $site[0],
+            $read,
+            $fold,
+            PhpValues::export($value),
+        ), false];
     }
 
     /**
