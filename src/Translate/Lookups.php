@@ -24,8 +24,9 @@ use PHPStan\Reflection\ReflectionProvider;
  * short name in a contract string means.
  *
  * Results kept across methods by a service (a memo) must carry what computing them read,
- * otherwise the next method that hits the memo records nothing: {@see capture()} returns
- * it and {@see replay()} records it again.
+ * otherwise the next method that hits the memo records nothing. Every memo is stored here,
+ * through {@see remember()}, which records what a hit read again and keeps a result that read
+ * a platform value for that platform only.
  *
  * It also holds the platform of the encoding in progress ({@see onPlatform()}). The translation
  * reads a value that differs between platforms only through {@see platformConstant()}, which
@@ -42,6 +43,9 @@ final class Lookups
 
     /** @var list<array{files: array<string, string>, missingClasses: array<string, string>, symbols: array<string, string>, platformReads: array<string, string>}> the frames of the enclosing capture() calls, outermost first */
     private array $enclosing = [];
+
+    /** @var array<string, array<string, MemoEntry>> memo name => key, followed by "\0<platform id>" for a result that read a platform value => entry */
+    private array $memos = [];
 
     public function __construct(private readonly ReflectionProvider $reflection)
     {
@@ -245,6 +249,82 @@ final class Lookups
         $this->frame = self::emptyFrame();
 
         return $drained;
+    }
+
+    /**
+     * The single way to keep a result across methods. A hit records again what computing the result read.
+     * A result that read a platform value is kept for the platform of the encoding in progress only, so it
+     * is never found for another platform; any other result holds on every platform.
+     *
+     * @template T
+     * @param string                   $memo    the memo's name, "<Class>::<purpose>", such as 'ConstantEvaluator::members'
+     * @param callable(): T            $compute
+     * @param string                   $version what the entry is valid for, such as the sha1 of a file's contents ('' when none)
+     * @param (callable(T): bool)|null $keep    false for a result that must not be stored (a refusal that depends on where the evaluation started: the stack guard of the budget, a cycle, and what they caused)
+     * @return T
+     */
+    public function remember(string $memo, string $key, callable $compute, string $version = '', ?callable $keep = null): mixed
+    {
+        $entry = $this->entry($memo, $key, $version);
+        if ($entry !== null) {
+            $this->replay($entry->dependencies);
+
+            return $entry->value;
+        }
+        // An exception of $compute propagates and stores nothing; capture() still records what it read.
+        [$value, $dependencies] = $this->capture($compute);
+        if ($keep === null || $keep($value)) {
+            $stored = $dependencies->readsPlatform() ? $key . "\0" . $this->platform()->value : $key;
+            $this->memos[$memo][$stored] = new MemoEntry($value, $dependencies, $version);
+        }
+
+        return $value;
+    }
+
+    /**
+     * Runs $run with an empty memo store, the memo state of a new container, and gives the previous store
+     * back afterwards, also when $run throws.
+     *
+     * @template T
+     * @param callable(): T $run
+     * @return T
+     */
+    public function withFreshMemos(callable $run): mixed
+    {
+        if ($this->enclosing !== []) {
+            throw new InvariantViolation('Lookups::withFreshMemos() was called while a result is being computed: its entry would mix two memo stores.');
+        }
+        $previous = $this->memos;
+        $this->memos = [];
+        try {
+            return $run();
+        } finally {
+            $this->memos = $previous;
+        }
+    }
+
+    /**
+     * The test-only view of a memo entry, as remember() would find it, without recording anything.
+     */
+    public function memoized(string $memo, string $key, string $version = ''): ?MemoEntry
+    {
+        return $this->entry($memo, $key, $version);
+    }
+
+    private function entry(string $memo, string $key, string $version): ?MemoEntry
+    {
+        $candidates = [$key];
+        if ($this->platform !== null) {
+            $candidates[] = $key . "\0" . $this->platform->value;
+        }
+        foreach ($candidates as $candidate) {
+            $entry = $this->memos[$memo][$candidate] ?? null;
+            if ($entry !== null && $entry->version === $version) {
+                return $entry;
+            }
+        }
+
+        return null;
     }
 
     /**

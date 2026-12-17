@@ -31,9 +31,6 @@ final class TypeMapper
 {
     private const DECLARED_TWICE = 'under conditions that only running the file decides, so the constructor that runs is not known. Build a class declared once';
 
-    /** @var array<string, array{VarSpec, Dependencies}> class => its record, and what building it read */
-    private array $records = [];
-
     /** @var list<string> */
     private array $building = [];
 
@@ -45,8 +42,6 @@ final class TypeMapper
     /** How many properties a message names before it counts the rest. */
     private const LISTED_PROPERTIES = 5;
     private const SUPPORTED_CLASSES = 'only enums, readonly data classes, lists, array shapes with string keys and scalars are';
-    /** @var array<string, array{string|null, Dependencies}> class declaring a constructor => why its body cannot be modelled, null when it is empty, and what reading it read */
-    private array $constructorBodies = [];
 
     public function __construct(
         private readonly EnumRegistry $enums,
@@ -558,20 +553,13 @@ final class TypeMapper
         $class = $this->lookups->getClass($className);
         $className = $class->getName();
 
-        if (isset($this->records[$className])) {
-            [$record, $dependencies] = $this->records[$className];
-            $this->lookups->replay($dependencies);
+        return $this->lookups->remember('TypeMapper::records', $className, function () use ($class, $className, $line): VarSpec {
+            if (in_array($className, $this->building, true)) {
+                throw $this->recursion = new VerificationRejected(sprintf('Class %s refers to itself; recursive types are not supported.', $className), $line);
+            }
 
-            return $record;
-        }
-
-        if (in_array($className, $this->building, true)) {
-            throw $this->recursion = new VerificationRejected(sprintf('Class %s refers to itself; recursive types are not supported.', $className), $line);
-        }
-
-        $this->records[$className] = $this->lookups->capture(fn (): VarSpec => $this->buildRecord($class, $line));
-
-        return $this->records[$className][0];
+            return $this->buildRecord($class, $line);
+        });
     }
 
     private function buildRecord(ClassReflection $class, int $line): VarSpec
@@ -860,17 +848,9 @@ final class TypeMapper
                 ? sprintf('it is declared more than once in %s, %s', $twiceFile, self::DECLARED_TWICE)
                 : sprintf('its %s %s is declared more than once in %s, %s', SourceFiles::relation($twiceClass, $class), $twiceClass->getNativeReflection()->getShortName(), $twiceFile, self::DECLARED_TWICE);
         }
-        if (array_key_exists($key, $this->constructorBodies)) {
-            [$refusal, $dependencies] = $this->constructorBodies[$key];
-            $this->lookups->replay($dependencies);
-
-            return $refusal;
-        }
-
         $startLine = (int) $declaringClass->getStartLine();
-        $this->constructorBodies[$key] = $this->lookups->capture(fn (): ?string => $this->readConstructorBody($declaredIn, $key, $startLine));
 
-        return $this->constructorBodies[$key][0];
+        return $this->lookups->remember('TypeMapper::constructorBodies', $key, fn (): ?string => $this->readConstructorBody($declaredIn, $key, $startLine));
     }
 
     private function readConstructorBody(string $file, string $className, int $startLine): ?string

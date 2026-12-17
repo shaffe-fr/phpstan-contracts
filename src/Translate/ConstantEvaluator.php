@@ -26,7 +26,7 @@ use Throwable;
  * ({@see FileCheck}).
  *
  * Every result kept across requests carries what computing it read, so that PHPStan's result cache
- * re-analyses a proof when one of those files changes ({@see Lookups::capture()}).
+ * re-analyses a proof when one of those files changes ({@see Lookups::remember()}).
  */
 final class ConstantEvaluator implements MemberSource
 {
@@ -34,9 +34,6 @@ final class ConstantEvaluator implements MemberSource
 
     /** The parsed files kept, least recently used first: a parse takes about 70 times the size of the file. */
     private const FILE_CAPACITY = 128;
-
-    /** @var array<string, array{bool, mixed, array<string, string>, int, Dependencies}> memo key => [accepted, value or refusal, touched classes, height, what it read] */
-    private array $members = [];
 
     /** @var array<string, array{string, string}> the members being evaluated, outermost first: key => [scope class, name] */
     private array $stack = [];
@@ -47,14 +44,8 @@ final class ConstantEvaluator implements MemberSource
     /** @var array<int, int> the largest height of the members fetched by each evaluation in progress */
     private array $heights = [];
 
-    /** @var array<string, array{bool, mixed, array<string, string>, Dependencies}> lower-case enum => [accepted, case values or refusal, touched classes, what it read] */
-    private array $loads = [];
-
     /** @var array<string, array{string|null, CompiledFile|string}> path key => [contents key, the file or why it cannot be had] */
     private array $files = [];
-
-    /** @var array<string, array{?ConstantRefusal, Dependencies}> */
-    private array $overlaps = [];
 
     private readonly InitializerInterpreter $interpreter;
 
@@ -491,16 +482,30 @@ final class ConstantEvaluator implements MemberSource
     public function member(string $scopeClass, string $kind, string $name, callable $compute): mixed
     {
         $key = strtolower($scopeClass) . "\0" . $kind . "\0" . $name . ($this->phpDoc ? "\0phpdoc" : '');
-        if (isset($this->members[$key])) {
-            [$accepted, $result, $touched, $height, $dependencies] = $this->members[$key];
-            $this->lookups->replay($dependencies);
-            $this->merge($touched, $height);
-            if (!$accepted) {
-                throw $result;
-            }
-
-            return $result;
+        /** @var array{bool, mixed, array<string, string>, int} $entry */
+        $entry = $this->lookups->remember(
+            'ConstantEvaluator::members',
+            $key,
+            fn (): array => $this->evaluateMember($key, $scopeClass, $name, $compute),
+            // A refusal that depends on where the evaluation started (the stack guard, a cycle) is not kept.
+            keep: static fn (array $entry): bool => $entry[0] || $entry[1]->memoizable,
+        );
+        [$accepted, $result, $touched, $height] = $entry;
+        $this->merge($touched, $height);
+        if (!$accepted) {
+            throw $result;
         }
+
+        return $result;
+    }
+
+    /**
+     * @param callable(): mixed $compute
+     * @return array{true, mixed, array<string, string>, int}|array{false, ConstantRefusal, array<string, string>, int} [accepted, value or refusal, touched classes, height]
+     * @throws ConstantRefusal for a cycle and for the stack guard, which are never kept
+     */
+    private function evaluateMember(string $key, string $scopeClass, string $name, callable $compute): array
+    {
         if (isset($this->stack[$key])) {
             // The member evaluated last is the one whose initializer reads $key again: PHP names it.
             [$closingClass, $closingName] = end($this->stack);
@@ -518,31 +523,21 @@ final class ConstantEvaluator implements MemberSource
         $this->touched[] = [];
         $this->heights[] = 0;
         try {
-            [$outcome, $dependencies] = $this->lookups->capture(static function () use ($compute): array {
-                try {
-                    return [true, $compute()];
-                } catch (ConstantRefusal $refusal) {
-                    return [false, $refusal];
-                }
-            });
+            try {
+                $outcome = [true, $compute()];
+            } catch (ConstantRefusal $refusal) {
+                $outcome = [false, $refusal];
+            }
         } finally {
             unset($this->stack[$key]);
             $touched = array_pop($this->touched);
             $height = array_pop($this->heights) + 1;
         }
-        [$accepted, $result] = $outcome;
-        if ($accepted && $height > self::MAX_HEIGHT) {
-            [$accepted, $result] = [false, new ConstantRefusal(RefusalRule::Budget, sprintf('The initializer of %s::%s builds a value larger than the extension evaluates (a chain of constants over %d). Split the table.', $scopeClass, $name, self::MAX_HEIGHT))];
-        }
-        if ($accepted || $result->memoizable) {
-            $this->members[$key] = [$accepted, $result, $touched, $height, $dependencies];
-        }
-        $this->merge($touched, $height);
-        if (!$accepted) {
-            throw $result;
+        if ($outcome[0] && $height > self::MAX_HEIGHT) {
+            $outcome = [false, new ConstantRefusal(RefusalRule::Budget, sprintf('The initializer of %s::%s builds a value larger than the extension evaluates (a chain of constants over %d). Split the table.', $scopeClass, $name, self::MAX_HEIGHT))];
         }
 
-        return $result;
+        return [$outcome[0], $outcome[1], $touched, $height];
     }
 
     /**
@@ -550,7 +545,8 @@ final class ConstantEvaluator implements MemberSource
      */
     public function memoized(string $scopeClass, string $kind, string $name): mixed
     {
-        $entry = $this->members[strtolower($scopeClass) . "\0" . $kind . "\0" . $name] ?? null;
+        /** @var array{bool, mixed, array<string, string>, int}|null $entry */
+        $entry = $this->lookups->memoized('ConstantEvaluator::members', strtolower($scopeClass) . "\0" . $kind . "\0" . $name)?->value;
 
         return $entry !== null && $entry[0] ? $entry[1] : null;
     }
@@ -677,13 +673,7 @@ final class ConstantEvaluator implements MemberSource
      */
     private function load(ClassReflection $enum, bool $overApproximated): array
     {
-        $key = strtolower($enum->getName());
-        if (!isset($this->loads[$key])) {
-            $this->loads[$key] = $this->computeLoad($enum);
-        } else {
-            $this->lookups->replay($this->loads[$key][3]);
-        }
-        [$accepted, $result, $touched] = $this->loads[$key];
+        [$accepted, $result, $touched] = $this->lookups->remember('ConstantEvaluator::loads', strtolower($enum->getName()), fn (): array => $this->computeLoad($enum));
         if (!$accepted) {
             throw $overApproximated ? $result->wrap('', false, true) : $result;
         }
@@ -692,12 +682,12 @@ final class ConstantEvaluator implements MemberSource
     }
 
     /**
-     * @return array{bool, mixed, array<string, string>, Dependencies}
+     * @return array{bool, mixed, array<string, string>} [accepted, case values or refusal, touched classes]
      */
     private function computeLoad(ClassReflection $enum): array
     {
         $touched = [];
-        [$outcome, $dependencies] = $this->lookups->capture(function () use ($enum, &$touched): array {
+        $outcome = (function () use ($enum, &$touched): array {
             $backing = $this->backingType($enum);
             $values = [];
             $seen = [];
@@ -752,10 +742,10 @@ final class ConstantEvaluator implements MemberSource
             }
 
             return [true, $values];
-        });
+        })();
         $touched[strtolower($enum->getName())] = $enum->getName();
 
-        return [$outcome[0], $outcome[1], $touched, $dependencies];
+        return [$outcome[0], $outcome[1], $touched];
     }
 
     /**
@@ -878,12 +868,8 @@ final class ConstantEvaluator implements MemberSource
     public function overlap(ClassReflection $class, string $kind, string $name): ?ConstantRefusal
     {
         $key = strtolower($class->getName()) . "\0" . $kind . "\0" . $name;
-        if (isset($this->overlaps[$key])) {
-            $this->lookups->replay($this->overlaps[$key][1]);
 
-            return $this->overlaps[$key][0];
-        }
-        [$refusal, $dependencies] = $this->lookups->capture(function () use ($class, $kind, $name): ?ConstantRefusal {
+        return $this->lookups->remember('ConstantEvaluator::overlaps', $key, function () use ($class, $kind, $name): ?ConstantRefusal {
             for ($current = $class; $current !== null; $current = $current->getParentClass()) {
                 foreach ($this->compositionNodes($current) as $part) {
                     $refusal = $this->overlapIn($part, $kind, $name);
@@ -895,9 +881,6 @@ final class ConstantEvaluator implements MemberSource
 
             return null;
         });
-        $this->overlaps[$key] = [$refusal, $dependencies];
-
-        return $refusal;
     }
 
     /**

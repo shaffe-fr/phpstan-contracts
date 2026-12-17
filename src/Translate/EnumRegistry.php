@@ -16,9 +16,6 @@ use PhpstanContracts\Smt\SmtName;
  */
 final class EnumRegistry
 {
-    /** @var array<string, array{array{EnumSort|null, string|null}, Dependencies}> class name => [its enum, or null with why an enum is refused], and what finding it read */
-    private array $cache = [];
-
     public function __construct(
         private readonly Lookups $lookups,
         private readonly ConstantEvaluator $evaluator,
@@ -51,16 +48,7 @@ final class EnumRegistry
      */
     private function entry(string $className): array
     {
-        if (array_key_exists($className, $this->cache)) {
-            [$entry, $dependencies] = $this->cache[$className];
-            $this->lookups->replay($dependencies);
-
-            return $entry;
-        }
-
-        $this->cache[$className] = $this->lookups->capture(fn (): array => $this->load($className));
-
-        return $this->cache[$className][0];
+        return $this->lookups->remember('EnumRegistry::cache', $className, fn (): array => $this->load($className));
     }
 
     /**

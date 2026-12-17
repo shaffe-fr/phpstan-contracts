@@ -39,15 +39,6 @@ final class FileCheck
     /** The magic methods PHP forbids in an enum. */
     private const ENUM_FORBIDDEN_MAGIC = ['__construct', '__destruct', '__clone', '__get', '__set', '__unset', '__isset', '__tostring', '__debuginfo', '__serialize', '__unserialize', '__sleep', '__wakeup', '__set_state'];
 
-    /** @var array<string, array{string|null, ?ConstantRefusal, Dependencies}> */
-    private array $compile = [];
-
-    /** @var array<string, array{string|null, ?ConstantRefusal, list<string>, Dependencies}> path key => [contents, failure, needs] */
-    private array $include = [];
-
-    /** @var array<string, array{string|null, ?ConstantRefusal, array<string, string>, Dependencies}> global constants of a file: failure, touched */
-    private array $globals = [];
-
     /** @var array<string, int> check => times run */
     public static array $coverage = [];
 
@@ -141,21 +132,11 @@ final class FileCheck
 
     public function compilePart(CompiledFile $file): ?ConstantRefusal
     {
-        $key = LoadedFiles::key($file->path);
-        $contents = sha1($file->code);
-        if (isset($this->compile[$key]) && $this->compile[$key][0] === $contents) {
-            $this->lookups->replay($this->compile[$key][2]);
-
-            return $this->compile[$key][1];
-        }
-        [$failure, $dependencies] = $this->lookups->capture(fn (): ?ConstantRefusal => $this->escapes($file)
+        return $this->lookups->remember('FileCheck::compile', LoadedFiles::key($file->path), fn (): ?ConstantRefusal => $this->escapes($file)
             ?? $this->imports($file)
             ?? $this->syntax($file)
             ?? $this->arrayFolds($file)
-            ?? $this->typedValues($file));
-        $this->compile[$key] = [$contents, $failure, $dependencies];
-
-        return $failure;
+            ?? $this->typedValues($file), sha1($file->code));
     }
 
     /**
@@ -712,14 +693,7 @@ final class FileCheck
      */
     public function includePart(CompiledFile $file): array
     {
-        $key = LoadedFiles::key($file->path);
-        $contents = sha1($file->code);
-        if (isset($this->include[$key]) && $this->include[$key][0] === $contents) {
-            $this->lookups->replay($this->include[$key][3]);
-
-            return [$this->include[$key][1], $this->include[$key][2]];
-        }
-        [[$failure, $needs], $dependencies] = $this->lookups->capture(function () use ($file): array {
+        return $this->lookups->remember('FileCheck::include', LoadedFiles::key($file->path), function () use ($file): array {
             $needs = $this->needs($file);
             $failure = $this->topLevelCode($file)
                 ?? $this->declaredNames($file)
@@ -730,10 +704,7 @@ final class FileCheck
                 ?? $this->declarationOrder($file);
 
             return [$failure, array_values($needs)];
-        });
-        $this->include[$key] = [$contents, $failure, $needs, $dependencies];
-
-        return [$failure, $needs];
+        }, sha1($file->code));
     }
 
     /**
@@ -936,15 +907,8 @@ final class FileCheck
     private function globalConstants(CompiledFile $file): array
     {
         self::$coverage['check4'] = (self::$coverage['check4'] ?? 0) + 1;
-        $key = LoadedFiles::key($file->path);
-        $contents = sha1($file->code);
-        if (isset($this->globals[$key]) && $this->globals[$key][0] === $contents) {
-            $this->lookups->replay($this->globals[$key][3]);
-
-            return [$this->globals[$key][1], $this->globals[$key][2]];
-        }
-        $touched = [];
-        [$failure, $dependencies] = $this->lookups->capture(function () use ($file, &$touched): ?ConstantRefusal {
+        return $this->lookups->remember('FileCheck::globals', LoadedFiles::key($file->path), function () use ($file): array {
+            $touched = [];
             foreach ($file->topLevel as [$statement, $namespace]) {
                 if (!$statement instanceof Stmt\Const_) {
                     continue;
@@ -960,16 +924,13 @@ final class FileCheck
                             }
                         }
                     } catch (ConstantRefusal $refusal) {
-                        return $refusal->wrap(sprintf('%s runs when PHP includes the file, and is refused: ', $subject), true, true);
+                        return [$refusal->wrap(sprintf('%s runs when PHP includes the file, and is refused: ', $subject), true, true), $touched];
                     }
                 }
             }
 
-            return null;
-        });
-        $this->globals[$key] = [$contents, $failure, $touched, $dependencies];
-
-        return [$failure, $touched];
+            return [null, $touched];
+        }, sha1($file->code));
     }
 
     /**
@@ -1626,8 +1587,8 @@ final class FileCheck
         ));
     }
 
-    /** @var array<string, array{list<string>, Dependencies}> path key => [the files its declarations need, what computing them read] */
-    private array $edges = [];
+    /** @var array<string, true> path keys of the files whose edges are being computed */
+    private array $edgesInProgress = [];
 
     /**
      * The other files the top-level declarations of a file need: the edges of the need graph.
@@ -1638,15 +1599,13 @@ final class FileCheck
      */
     private function edges(string $key): array
     {
-        if (isset($this->edges[$key])) {
-            $this->lookups->replay($this->edges[$key][1]);
-
-            return $this->edges[$key][0];
+        // A file reached again while its own edges are computed has none yet.
+        if (isset($this->edgesInProgress[$key])) {
+            return [];
         }
-        // The in-progress entry: a file reached again while its own edges are computed has none yet.
-        $this->edges[$key] = [[], new Dependencies()];
+        $this->edgesInProgress[$key] = true;
         try {
-            [$edges, $dependencies] = $this->lookups->capture(function () use ($key): array {
+            return $this->lookups->remember('FileCheck::edges', $key, function () use ($key): array {
                 $file = $this->evaluator->file($key);
                 if (is_string($file)) {
                     return [];
@@ -1661,14 +1620,9 @@ final class FileCheck
 
                 return array_keys($edges);
             });
-        } catch (Throwable $error) {
-            unset($this->edges[$key]);
-
-            throw $error;
+        } finally {
+            unset($this->edgesInProgress[$key]);
         }
-        $this->edges[$key] = [$edges, $dependencies];
-
-        return $edges;
     }
 
     /**

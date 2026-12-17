@@ -63,6 +63,21 @@ final class InvariantViolationTest extends PHPStanTestCase
         self::assertSame(RefusalRule::HostUnexpected, $refusal->rule);
     }
 
+    public function testAViolationInAMemoizedEvaluationIsNotKept(): void
+    {
+        $violation = new InvariantViolation('a bug check');
+        $runs = 0;
+        $compute = static function () use ($violation, &$runs): never {
+            ++$runs;
+            throw $violation;
+        };
+
+        foreach ([1, 2] as $attempt) {
+            self::assertSame($violation, self::thrown(fn (): mixed => $this->evaluator->member('Some\Holder', 'const', 'A', $compute)));
+            self::assertSame($attempt, $runs, 'nothing was stored, so each read evaluates again');
+        }
+    }
+
     public function testAPlatformValueAskedOfTheEvaluatorOutsideAnEncodingIsAViolation(): void
     {
         self::assertInstanceOf(InvariantViolation::class, self::thrown(fn (): string => $this->evaluator->platformConstant('PHP_EOL')));

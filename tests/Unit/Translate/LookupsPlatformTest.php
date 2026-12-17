@@ -6,15 +6,20 @@ namespace PhpstanContracts\Tests\Unit\Translate;
 
 use PhpstanContracts\Exception\InvariantViolation;
 use PhpstanContracts\Tests\Fixtures\Lookups\LookupBase;
+use PhpstanContracts\Translate\ConstantEvaluator;
+use PhpstanContracts\Translate\ConstantRefusal;
 use PhpstanContracts\Translate\Dependencies;
 use PhpstanContracts\Translate\Lookups;
 use PhpstanContracts\Translate\Platform;
+use PhpstanContracts\Translate\RefusalRule;
+use PhpstanContracts\Translate\SourceFiles;
 use PHPStan\Testing\PHPStanTestCase;
 use RuntimeException;
 
 /**
  * The platform of the encoding in progress lives in Lookups, and every platform value read through it
- * is recorded, so that a result kept across methods tells which platform it holds on.
+ * is recorded, so that a result kept across methods tells which platform it holds on. Lookups also
+ * stores every memo, and keeps a result that read a platform value for that platform only.
  */
 final class LookupsPlatformTest extends PHPStanTestCase
 {
@@ -174,6 +179,198 @@ final class LookupsPlatformTest extends PHPStanTestCase
         $this->lookups->replay(new Dependencies([], [], [], ['windows:PHP_EOL', 'linux:PHP_EOL']));
 
         self::assertSame(['windows:PHP_EOL', 'linux:PHP_EOL'], $this->lookups->drain()->platformReads);
+    }
+
+    public function testAResultThatReadNoPlatformValueIsKeptForEveryPlatform(): void
+    {
+        $runs = 0;
+        $compute = function () use (&$runs): bool {
+            ++$runs;
+
+            return $this->lookups->hasClass(LookupBase::class);
+        };
+
+        $values = [$this->lookups->onPlatform(Platform::Windows, fn (): bool => $this->lookups->remember('Test::memo', 'k', $compute))];
+        $this->lookups->drain();
+        $values[] = $this->lookups->onPlatform(Platform::Linux, fn (): bool => $this->lookups->remember('Test::memo', 'k', $compute));
+        $values[] = $this->lookups->remember('Test::memo', 'k', $compute);
+
+        self::assertSame([true, true, true], $values);
+        self::assertSame(1, $runs);
+        self::assertNotSame([], $this->lookups->drain()->files, 'each hit records what the result read');
+    }
+
+    public function testAResultThatReadAPlatformValueIsKeptForThatPlatformOnly(): void
+    {
+        $runs = 0;
+        $compute = function () use (&$runs): string {
+            ++$runs;
+
+            return $this->lookups->platformConstant('PHP_EOL');
+        };
+        $remember = fn (Platform $platform): string => $this->lookups->onPlatform($platform, fn (): string => $this->lookups->remember('Test::memo', 'k', $compute));
+
+        self::assertSame("\r\n", $remember(Platform::Windows));
+        $this->lookups->drain();
+        self::assertSame("\n", $remember(Platform::Linux), 'the entry of Windows is not found under Linux');
+        self::assertSame(2, $runs);
+        self::assertSame(['linux:PHP_EOL'], $this->lookups->drain()->platformReads);
+
+        self::assertSame("\r\n", $remember(Platform::Windows));
+        self::assertSame(2, $runs, 'the entry of Windows is found under Windows');
+        self::assertSame(['windows:PHP_EOL'], $this->lookups->drain()->platformReads, 'the hit records the read of its platform');
+        self::assertNull($this->lookups->memoized('Test::memo', 'k'), 'with no current platform, only an entry that read no platform value is found');
+    }
+
+    public function testAnEntryIsFoundOnlyForItsVersion(): void
+    {
+        $runs = 0;
+        $compute = static function () use (&$runs): int {
+            return ++$runs;
+        };
+
+        $values = [];
+        foreach ([['Test::memo', 'v1'], ['Test::memo', 'v1'], ['Test::memo', 'v2'], ['Test::memo', 'v1'], ['Test::other', 'v1']] as [$memo, $version]) {
+            $values[] = $this->lookups->remember($memo, 'k', $compute, $version);
+        }
+
+        // The entry of v2 replaced the one of v1, and each memo has its own entries.
+        self::assertSame([1, 1, 2, 3, 4], $values);
+    }
+
+    public function testAComputationThatThrowsIsNotKeptAndWhatItReadIsRecorded(): void
+    {
+        $runs = 0;
+        $rejected = new RuntimeException('rejected');
+        $compute = function () use (&$runs, $rejected): never {
+            ++$runs;
+            $this->lookups->hasClass(LookupBase::class);
+
+            throw $rejected;
+        };
+
+        foreach ([1, 2] as $attempt) {
+            $thrown = null;
+            try {
+                $this->lookups->remember('Test::memo', 'k', $compute);
+            } catch (RuntimeException $exception) {
+                $thrown = $exception;
+            }
+            self::assertSame($rejected, $thrown, 'the exception of the computation goes through');
+            self::assertSame($attempt, $runs, 'nothing was stored');
+        }
+        self::assertNotSame([], $this->lookups->drain()->files);
+    }
+
+    public function testAResultThatKeepRefusesIsNotStored(): void
+    {
+        $runs = 0;
+        $compute = static function () use (&$runs): int {
+            return ++$runs;
+        };
+        $keepEven = static fn (int $value): bool => $value % 2 === 0;
+
+        $values = [];
+        foreach ([1, 2, 3] as $call) {
+            $values[] = $this->lookups->remember('Test::memo', 'k', $compute, keep: $keepEven);
+        }
+
+        self::assertSame([1, 2, 2], $values, 'the odd result is not stored, the even one is');
+    }
+
+    public function testTheMembersMemoKeepsARefusalOnlyWhenItIsMemoizable(): void
+    {
+        $evaluator = new ConstantEvaluator($this->lookups, new SourceFiles($this->lookups));
+        $runs = ['kept' => 0, 'not kept' => 0];
+        $refuse = static function (string $which, bool $memoizable) use (&$runs): \Closure {
+            return static function () use ($which, $memoizable, &$runs): never {
+                ++$runs[$which];
+
+                throw new ConstantRefusal(RefusalRule::Budget, 'refused', memoizable: $memoizable);
+            };
+        };
+
+        foreach ([1, 2] as $attempt) {
+            foreach (['kept' => true, 'not kept' => false] as $which => $memoizable) {
+                try {
+                    $evaluator->member('Some\Holder', 'const', $which, $refuse($which, $memoizable));
+                    self::fail('The member is refused.');
+                } catch (ConstantRefusal) {
+                }
+            }
+        }
+
+        self::assertSame(['kept' => 1, 'not kept' => 2], $runs);
+    }
+
+    public function testTheMembersMemoDoesNotKeepACycleRefusal(): void
+    {
+        $evaluator = new ConstantEvaluator($this->lookups, new SourceFiles($this->lookups));
+        $runs = 0;
+        $read = static function () use ($evaluator, &$runs, &$read): mixed {
+            ++$runs;
+
+            return $evaluator->member('Some\Holder', 'const', 'A', $read);
+        };
+
+        foreach ([1, 2] as $attempt) {
+            try {
+                $evaluator->member('Some\Holder', 'const', 'A', $read);
+                self::fail('A member that reads itself is refused.');
+            } catch (ConstantRefusal $refusal) {
+                self::assertSame(RefusalRule::Cycle, $refusal->rule);
+                self::assertFalse($refusal->memoizable);
+            }
+            self::assertSame($attempt, $runs, 'the cycle refusal was not stored, so the next read evaluates again');
+        }
+    }
+
+    public function testFreshMemosDoNotSeeTheEntriesMadeBefore(): void
+    {
+        $runs = 0;
+        $compute = static function () use (&$runs): int {
+            return ++$runs;
+        };
+        $this->lookups->remember('Test::memo', 'k', $compute);
+
+        $inside = $this->lookups->withFreshMemos(fn (): array => [
+            $this->lookups->remember('Test::memo', 'k', $compute),
+            $this->lookups->remember('Test::memo', 'k', $compute),
+        ]);
+
+        self::assertSame([2, 2], $inside, 'an entry made before is not found, one made inside is');
+        self::assertSame(1, $this->lookups->remember('Test::memo', 'k', $compute), 'the previous store is back, without the entry made inside');
+    }
+
+    public function testFreshMemosGiveThePreviousStoreBackWhenTheRunThrows(): void
+    {
+        $runs = 0;
+        $compute = static function () use (&$runs): int {
+            return ++$runs;
+        };
+        $this->lookups->remember('Test::memo', 'k', $compute);
+        $rejected = new RuntimeException('rejected');
+
+        try {
+            $this->lookups->withFreshMemos(function () use ($compute, $rejected): never {
+                $this->lookups->remember('Test::memo', 'other', $compute);
+
+                throw $rejected;
+            });
+        } catch (RuntimeException $exception) {
+            self::assertSame($rejected, $exception);
+        }
+
+        self::assertSame(1, $this->lookups->remember('Test::memo', 'k', $compute));
+        self::assertSame(3, $this->lookups->remember('Test::memo', 'other', $compute), 'the entry made inside is gone');
+    }
+
+    public function testFreshMemosAreABugInsideAComputation(): void
+    {
+        $this->expectException(InvariantViolation::class);
+        $this->expectExceptionMessage('Lookups::withFreshMemos() was called while a result is being computed: its entry would mix two memo stores.');
+
+        $this->lookups->remember('Test::memo', 'k', fn (): mixed => $this->lookups->withFreshMemos(static fn (): null => null));
     }
 
     /**

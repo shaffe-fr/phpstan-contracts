@@ -100,12 +100,6 @@ final class PhpDocReads
      */
     private const RESERVED = ['array', 'bool', 'callable', 'false', 'float', 'int', 'iterable', 'list', 'mixed', 'never', 'null', 'object', 'parent', 'self', 'static', 'string', 'true', 'void'];
 
-    /** @var array<string, array<string, array{string, list<string>, Refusals, Dependencies}>> path => scope ('*' for all, '' for class-level, or lower-case method) => [content key, imports, refusals, dependencies] */
-    private array $files = [];
-
-    /** @var array{Refusals, Dependencies}|null why the configured aliases and stubs are rejected, and what they name */
-    private ?array $configured = null;
-
     /**
      * @param array<string, string> $typeAliases the `typeAliases` parameter: alias => definition
      * @param list<string> $stubFiles the `stubFiles` parameter, whose PHPDoc replaces that of the classes they declare
@@ -177,12 +171,7 @@ final class PhpDocReads
      */
     private function recordConfiguration(): array
     {
-        if ($this->configured !== null) {
-            $this->lookups->replay($this->configured[1]);
-
-            return $this->configured[0];
-        }
-        $this->configured = $this->lookups->capture(function (): array {
+        return $this->lookups->remember('PhpDocReads::configured', '', function (): array {
             // PHPStan resolves them in a global name scope.
             $global = new NameContext(null);
             $names = self::noNames('');
@@ -200,8 +189,6 @@ final class PhpDocReads
 
             return $refusals;
         });
-
-        return $this->configured[0];
     }
 
     /**
@@ -210,24 +197,14 @@ final class PhpDocReads
      */
     private function readFile(string $file, ?string $targetMethod = null): array
     {
-        $scopeKey = $targetMethod ?? '*';
-        $key = $this->sources->contentsKey($file);
-        $known = $this->files[$file][$scopeKey] ?? null;
-        if ($key !== null && $known !== null && $known[0] === $key) {
-            [, $imports, $refusals, $dependencies] = $known;
-            $this->lookups->replay($dependencies);
-            return [$imports, $refusals];
+        $compute = fn (): array => $this->recordNames($file, $targetMethod);
+        $contents = $this->sources->contentsKey($file);
+        // A file whose contents cannot be read has nothing to be valid for: it is read each time.
+        if ($contents === null) {
+            return $compute();
         }
-        [[$imports, $refusals], $dependencies] = $this->lookups->capture(fn (): array => $this->recordNames($file, $targetMethod));
-        if ($key !== null) {
-            $existing = $this->files[$file] ?? [];
-            $first = $existing === [] ? null : $existing[array_key_first($existing)][0];
-            if ($first !== null && $first !== $key) {
-                $this->files[$file] = [];
-            }
-            $this->files[$file][$scopeKey] = [$key, $imports, $refusals, $dependencies];
-        }
-        return [$imports, $refusals];
+
+        return $this->lookups->remember('PhpDocReads::files', $file . "\0" . ($targetMethod ?? '*'), $compute, $contents);
     }
 
     /**
