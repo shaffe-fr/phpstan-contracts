@@ -307,7 +307,7 @@ final class TypeMapper
     {
         return new VerificationRejected(
             sprintf(
-                'Type %s is not supported in verified methods (supported: int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, and nullable versions of these).',
+                'Type %s is not supported in verified methods (supported: int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, and nullable versions of these).',
                 $description,
             ),
             $line,

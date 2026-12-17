@@ -107,7 +107,7 @@ The messages in the tables below are real, with one abbreviation: most messages 
 
 `int`, `bool`, `float`, `string`, enums, readonly data classes, `list<T>`, array shapes with string keys, `array<string, V>` and `array<int, V>`, unions of these types (`int|float`, `float|string`, `int|false`), and a nullable version of each. See [Supported types](types.md) for what each can do.
 
-An unsupported type reports `Type object is not supported in verified methods (supported: int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, and nullable versions of these).` on the parameter, or on the return type.
+An unsupported type reports `Type object is not supported in verified methods (supported: int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, and nullable versions of these).` on the parameter, or on the return type.
 
 Variadic and by-reference parameters are rejected. A parameter named `$result` is rejected because the name is reserved for `#[Ensures]`.
 
