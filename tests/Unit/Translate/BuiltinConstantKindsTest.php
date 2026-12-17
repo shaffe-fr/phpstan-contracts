@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhpstanContracts\Tests\Unit\Translate;
 
+use PhpstanContracts\Tests\Support\BuiltinConstantKinds\Declarations;
 use PhpstanContracts\Translate\BuiltinConstantKinds;
 use PhpstanContracts\Translate\PlatformConstants;
 use PhpstanContracts\Translate\ValueKinds;
@@ -96,18 +97,33 @@ final class BuiltinConstantKindsTest extends TestCase
         }
     }
 
-    public function testConstantsRefusedByFamilyHaveNoKind(): void
+    public function testConstantsWhoseValueDependsOnThePlatformOrTheBuildHaveNoKind(): void
     {
-        $checked = 0;
-        foreach ([...array_keys(BuiltinConstantKinds::GLOBALS), ...array_keys(get_defined_constants())] as $name) {
-            if (PlatformConstants::family((string) $name) !== null) {
-                self::assertSame(ValueKinds::ANY, BuiltinConstantKinds::ofGlobal((string) $name), (string) $name);
-                $checked++;
-            }
-        }
-        self::assertGreaterThan(20, $checked, 'This PHP defines the constants of the refused families.');
-        foreach (['PHP_OS', 'PHP_SAPI', 'PHP_VERSION', 'E_ALL', 'PHP_BINDIR', 'ZEND_THREAD_SAFE'] as $name) {
+        foreach (Declarations::KINDLESS_GLOBALS as $name) {
+            self::assertNotNull(PlatformConstants::family($name), $name . ' is refused by family.');
             self::assertSame(ValueKinds::ANY, BuiltinConstantKinds::ofGlobal($name), $name);
+        }
+        self::assertContains('E_STRICT', Declarations::KINDLESS_GLOBALS, 'PHP 8.4 deprecates E_STRICT, so reading it differs.');
+    }
+
+    /**
+     * The extension refuses the value of these constants, but their kind is the same in every supported
+     * version and on every system, which is all a file check needs.
+     */
+    public function testOtherConstantsRefusedByFamilyKeepTheirOneKind(): void
+    {
+        $kinds = [
+            'E_ALL' => ValueKinds::INT,
+            'ZEND_DEBUG_BUILD' => ValueKinds::BOOL,
+            'ZEND_THREAD_SAFE' => ValueKinds::BOOL,
+            'PHP_BINDIR' => ValueKinds::STRING,
+            'PHP_EXTENSION_DIR' => ValueKinds::STRING,
+            'DEFAULT_INCLUDE_PATH' => ValueKinds::STRING,
+            'PEAR_INSTALL_DIR' => ValueKinds::STRING,
+        ];
+        foreach ($kinds as $name => $kind) {
+            self::assertNotNull(PlatformConstants::family($name), $name . ' is refused by family.');
+            self::assertSame($kind, BuiltinConstantKinds::ofGlobal($name), $name);
         }
     }
 

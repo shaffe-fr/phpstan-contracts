@@ -12,6 +12,19 @@ use RuntimeException;
  */
 final class Declarations
 {
+    /**
+     * The global constants that keep no kind even with one kind in every release: those whose value
+     * depends on the system PHP was compiled on, how it is started, its version or its build, and E_STRICT,
+     * which PHP 8.4 deprecates, so that reading it there also raises a deprecation. The other names of the
+     * refused families (PlatformConstants::family()), such as E_ALL or PHP_BINDIR, keep their one kind: a
+     * file check only needs the kind, and the extension still refuses to evaluate their value.
+     */
+    public const KINDLESS_GLOBALS = [
+        'PHP_OS', 'PHP_VERSION', 'PHP_MAJOR_VERSION', 'PHP_MINOR_VERSION', 'PHP_RELEASE_VERSION', 'PHP_VERSION_ID',
+        'PHP_EXTRA_VERSION', 'PHP_SAPI', 'PHP_BINARY', 'PHP_MAXPATHLEN', 'PHP_DEBUG', 'PHP_ZTS', 'PHP_FD_SETSIZE',
+        'E_STRICT',
+    ];
+
     /** @var array<string, list<array{?int, string}>> global key => [kind, file] from stubs */
     private array $stubGlobals = [];
 

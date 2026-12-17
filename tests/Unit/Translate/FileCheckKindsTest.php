@@ -50,6 +50,7 @@ final class FileCheckKindsTest extends PHPStanTestCase
         self::assertSame(ValueKinds::INT, $this->classConstant('PDO', 'ATTR_ERRMODE'));
         self::assertSame(ValueKinds::STRING, $this->classConstant('DateTime', 'ATOM'));
         self::assertSame(ValueKinds::STRING, $this->global(new Name('PHP_EOL'), null), 'A constant modelled per platform is a string on every platform.');
+        self::assertSame(ValueKinds::INT, $this->global(new Name('E_ALL'), null), 'Its value depends on the PHP version, its kind does not.');
         self::assertSame(ValueKinds::BOOL | ValueKinds::INT, $this->fileCheck->kinds(
             new Expr\Ternary(new Expr\ConstFetch(new Name('true')), new Expr\ConstFetch(new Name('PCRE_JIT_SUPPORT')), new Expr\ConstFetch(new Name('E_ERROR'))),
             null,
@@ -61,7 +62,7 @@ final class FileCheckKindsTest extends PHPStanTestCase
         self::assertSame(ValueKinds::ANY, $this->global(new Name('Nope\JSON_THROW_ON_ERROR'), 'App'));
         self::assertSame(ValueKinds::ANY, $this->global(new Name\FullyQualified('Nope\JSON_THROW_ON_ERROR'), 'App'));
         self::assertSame(ValueKinds::ANY, $this->global(new Name('PHP_OS'), null), 'A constant refused by family has no kind.');
-        self::assertSame(ValueKinds::ANY, $this->global(new Name('E_ALL'), null), 'A constant refused by family has no kind.');
+        self::assertSame(ValueKinds::ANY, $this->global(new Name('E_STRICT'), null), 'PHP 8.4 deprecates it, so reading it differs.');
         self::assertSame(ValueKinds::ANY, $this->global(new Name('NOT_A_BUILT_IN_CONSTANT'), null));
     }
 
