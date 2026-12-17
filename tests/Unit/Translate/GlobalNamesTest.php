@@ -165,6 +165,13 @@ final class GlobalNamesTest extends PHPStanTestCase
         yield 'a relative keyword' => [self::written('namespace\TRUE'), 'N', 'true'];
         yield 'a qualified keyword' => [self::written('Sub\null'), 'N', 'null'];
         yield 'a resolved relative keyword' => [self::resolved('N', '', 'namespace\false'), 'N', 'false'];
+        yield 'a constant modelled per platform' => [self::resolved('N', '', '\Nope\PHP_EOL'), 'N', 'PHP_EOL'];
+        yield 'a qualified name ending in a constant modelled per platform' => [self::resolved('N', '', 'Nope\PHP_OS_FAMILY'), 'N', 'PHP_OS_FAMILY'];
+        yield 'a relative name ending in a constant modelled per platform' => [self::written('namespace\DIRECTORY_SEPARATOR'), 'N', 'DIRECTORY_SEPARATOR'];
+        yield 'a name imported from another namespace' => [self::resolved('N', 'use const Other\PHP_EOL;', 'PHP_EOL'), 'N', 'PHP_EOL'];
+        yield 'a constant refused by family' => [self::resolved('N', '', '\Nope\PHP_OS'), 'N', 'PHP_OS'];
+        yield 'a constant refused by its prefix' => [self::resolved('N', '', '\Nope\PHP_WINDOWS_VERSION_MAJOR'), 'N', 'PHP_WINDOWS_VERSION_MAJOR'];
+        yield 'a constant modelled per platform, read globally' => [self::resolved('N', 'use const PHP_EOL as EOL;', 'EOL'), 'N', null];
         yield 'a name that ends in none of these' => [self::resolved('N', '', '\Nope\FOO'), 'N', null];
         yield 'the built-in constant itself' => [self::resolved('N', '', '\PHP_INT_MAX'), 'N', null];
         yield 'an unqualified built-in constant' => [self::written('PHP_INT_MAX'), 'N', null];

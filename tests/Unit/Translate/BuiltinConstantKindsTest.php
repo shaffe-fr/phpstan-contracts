@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace PhpstanContracts\Tests\Unit\Translate;
 
 use PhpstanContracts\Translate\BuiltinConstantKinds;
-use PhpstanContracts\Translate\InitializerInterpreter;
+use PhpstanContracts\Translate\PlatformConstants;
 use PhpstanContracts\Translate\ValueKinds;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
@@ -66,7 +66,7 @@ final class BuiltinConstantKindsTest extends TestCase
     public function testKindsOfOrdinaryConstants(): void
     {
         self::assertSame(ValueKinds::INT, BuiltinConstantKinds::ofGlobal('JSON_THROW_ON_ERROR'));
-        self::assertSame(ValueKinds::INT, BuiltinConstantKinds::ofGlobal('E_ALL'));
+        self::assertSame(ValueKinds::INT, BuiltinConstantKinds::ofGlobal('E_ERROR'));
         self::assertSame(ValueKinds::FLOAT, BuiltinConstantKinds::ofGlobal('M_PI'));
         self::assertSame(ValueKinds::INT, BuiltinConstantKinds::ofClassConstant('PDO', 'ATTR_ERRMODE'));
         self::assertSame(ValueKinds::INT, BuiltinConstantKinds::ofClassConstant('\pdo', 'ERRMODE_EXCEPTION'));
@@ -96,19 +96,36 @@ final class BuiltinConstantKindsTest extends TestCase
         }
     }
 
-    public function testConstantsWhoseValueDependsOnThePlatformOrTheBuildHaveNoKind(): void
+    public function testConstantsRefusedByFamilyHaveNoKind(): void
     {
-        /** @var list<string> $refused */
-        $refused = (new ReflectionClassConstant(InitializerInterpreter::class, 'PLATFORM_CONSTANTS'))->getValue();
-        foreach ($refused as $name) {
+        $checked = 0;
+        foreach ([...array_keys(BuiltinConstantKinds::GLOBALS), ...array_keys(get_defined_constants())] as $name) {
+            if (PlatformConstants::family((string) $name) !== null) {
+                self::assertSame(ValueKinds::ANY, BuiltinConstantKinds::ofGlobal((string) $name), (string) $name);
+                $checked++;
+            }
+        }
+        self::assertGreaterThan(20, $checked, 'This PHP defines the constants of the refused families.');
+        foreach (['PHP_OS', 'PHP_SAPI', 'PHP_VERSION', 'E_ALL', 'PHP_BINDIR', 'ZEND_THREAD_SAFE'] as $name) {
             self::assertSame(ValueKinds::ANY, BuiltinConstantKinds::ofGlobal($name), $name);
+        }
+    }
+
+    /**
+     * The constants modelled per platform are strings on every platform and every supported version: three
+     * from the stubs, and DIRECTORY_SEPARATOR and PATH_SEPARATOR from the C registrations of 8.3.
+     */
+    public function testConstantsModelledPerPlatformAreStrings(): void
+    {
+        foreach (PlatformConstants::names() as $name) {
+            self::assertSame(ValueKinds::STRING, BuiltinConstantKinds::ofGlobal($name), $name);
         }
     }
 
     public function testNamesAreReadAsPhpReadsThem(): void
     {
-        self::assertSame(ValueKinds::ANY, BuiltinConstantKinds::ofGlobal('e_all'), 'A constant name has its case.');
-        self::assertSame(ValueKinds::ANY, BuiltinConstantKinds::ofGlobal('Nope\E_ALL'), 'A namespaced name is another constant.');
+        self::assertSame(ValueKinds::ANY, BuiltinConstantKinds::ofGlobal('e_error'), 'A constant name has its case.');
+        self::assertSame(ValueKinds::ANY, BuiltinConstantKinds::ofGlobal('Nope\E_ERROR'), 'A namespaced name is another constant.');
         self::assertSame(ValueKinds::ANY, BuiltinConstantKinds::ofClassConstant('PDO', 'attr_errmode'), 'A class constant name has its case.');
         self::assertSame(ValueKinds::ANY, BuiltinConstantKinds::ofClassConstant('Nope', 'ATOM'));
     }

@@ -40,6 +40,7 @@
         "classmap": [
             "tests/Fixtures/GlobalConstants.php",
             "tests/Fixtures/Shadowing",
+            "tests/Fixtures/PlatformShadowing",
             "tests/Fixtures/RelativeNames/Lim.php",
             "tests/Fixtures/RelativeNames/RelativeNamesInTheGlobalNamespace.php"
         ]

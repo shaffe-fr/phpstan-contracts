@@ -218,7 +218,7 @@ final class StatementFixture
     #[Pure]
     public static function unknownConstant(): int
     {
-        return PHP_EOL === "\n" ? 1 : 0;
+        return PHP_OS === 'Linux' ? 1 : 0;
     }
 
     #[Pure]

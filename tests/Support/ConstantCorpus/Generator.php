@@ -243,11 +243,23 @@ final class Generator
             '\\Nope\\PHP_INT_MAX', '\\Nope\\M_PI', 'Sub\\PHP_INT_MAX', 'Sub\\INF', 'Sub\\NAN', 'namespace\\NAN', 'namespace\\Sub\\M_E',
             '\\Dc\\Sub\\PHP_INT_MAX', '\\Dc\\PHP_FLOAT_EPSILON', '\\Nope\\PHP_EOL', '-Sub\\INF', '\\INF',
             // A keyword written relative or qualified is a constant of that namespace, which PHP throws for here.
-            'namespace\\true', 'Sub\\null'] as $constant) {
+            'namespace\\true', 'Sub\\null',
+            // The constants modelled per platform, alone and in the productions of the grammar, and one entry
+            // that reads another constant on each platform.
+            'DIRECTORY_SEPARATOR', 'PATH_SEPARATOR', 'PHP_OS_FAMILY', 'PHP_SHLIB_SUFFIX', '\\PHP_EOL', "DIRECTORY_SEPARATOR . 'tmp'",
+            'PHP_EOL . PHP_EOL', 'PHP_EOL === "\\r\\n"',
+            "PHP_OS_FAMILY === 'Windows' ? DIRECTORY_SEPARATOR : PATH_SEPARATOR", "['so' => 1, 'dll' => 2][PHP_SHLIB_SUFFIX]",
+            // One constant of each refused family, and a name no constant has.
+            'PHP_SAPI', 'PHP_VERSION', 'PHP_ZTS', '\\php_eol',
+            // Names that end in a modelled constant but that PHP reads in a namespace only.
+            'Nope\\PHP_EOL', 'namespace\\PHP_EOL', '\\Nope\\PHP_OS_FAMILY', '\\Nope\\DIRECTORY_SEPARATOR', '\\Nope\\PHP_OS'] as $constant) {
             $this->constant('p1c', $constant);
         }
         // An array key the file check cannot evaluate refuses the whole file, so this one has a class of its own.
         $this->own('p1c', 'Qk', "final class Qk\n{\n    public const A = 1;\n    public const B = [\\Nope\\PHP_INT_MAX => 1];\n    public const C = [Sub\\INF => 1];\n}\n", ['A', 'B', 'C']);
+        // The file check computes the keys of a file's arrays, so keys read per platform make every read of
+        // that file one per platform: they have a class of their own.
+        $this->own('p1c', 'Qpk', "final class Qpk\n{\n    public const A = 1;\n    public const B = [PHP_OS_FAMILY => 1, 'Linux' => 2];\n    public const C = [PHP_EOL => 'eol', \"\\n\" => 'lf'];\n}\n", ['A', 'B', 'C']);
         mt_srand($this->seed);
         for ($n = 0; $n < 400; $n++) {
             $digits = match ($n % 4) {
@@ -440,6 +452,12 @@ final class Generator
         }
         // A declared type that names a class PHPStan cannot find.
         $this->program('p4', 'TyMissing', ['TyMissing' => "final class TyMissing\n{\n    public const MissingClass C = E::A;\n}\n"], [['const', 'TyMissing', 'C']]);
+        // Typed members of a constant modelled per platform: one fits everywhere, one nowhere, one on Windows only.
+        $this->program('p4', 'TyPlatform', ['TyPlatform' => "final class TyPlatform\n{\n    public const string S = DIRECTORY_SEPARATOR;\n    public const ?string N = PHP_EOL;\n}\n"], [['const', 'TyPlatform', 'S'], ['const', 'TyPlatform', 'N']]);
+        $this->program('p4', 'TyPlatformInt', ['TyPlatformInt' => "final class TyPlatformInt\n{\n    public const int I = PHP_EOL;\n}\n"], [['const', 'TyPlatformInt', 'I']]);
+        $this->program('p4', 'TyPlatformWindows', ['TyPlatformWindows' => "final class TyPlatformWindows\n{\n    public const int W = PHP_OS_FAMILY === 'Windows' ? 'a' : 1;\n}\n"], [['const', 'TyPlatformWindows', 'W']]);
+        $this->program('p4', 'TyPlatformProperty', ['TyPlatformProperty' => "final class TyPlatformProperty\n{\n    public string \$p = PATH_SEPARATOR;\n}\n"], [['new', 'TyPlatformProperty', '', ['props' => ['p']]]]);
+        $this->program('p4', 'TyPlatformParameter', ['TyPlatformParameter' => "final class TyPlatformParameter\n{\n    public static function m(string \$x = PHP_SHLIB_SUFFIX): mixed\n    {\n        return \$x;\n    }\n}\n"], [['call', 'TyPlatformParameter', 'm']]);
     }
 
     // ----- P5 -----
@@ -526,6 +544,16 @@ final class Generator
             'Ect' => "trait Ect\n{\n    public const A = 1;\n}\n",
             'Ecu' => "enum Ecu: int\n{\n    use Ect;\n\n    case A = 1;\n}\n",
         ], [['from', 'Ecu', 'tryFrom', ['arg' => 1]], ['const', 'Ecu', 'A']]);
+        // Backing values modelled per platform; the second enum has two equal cases on Linux and macOS only.
+        $this->program('p5', 'Eplat', ['Eplat' => "enum Eplat: string\n{\n    case Dir = DIRECTORY_SEPARATOR;\n    case Path = PATH_SEPARATOR;\n}\n"], [
+            ['from', 'Eplat', 'tryFrom', ['arg' => '/']],
+            ['value', 'Eplat', 'Dir'],
+            ['value', 'Eplat', 'Path'],
+        ]);
+        $this->program('p5', 'Eplatd', ['Eplatd' => "enum Eplatd: string\n{\n    case Eol = PHP_EOL;\n    case Lf = \"\\n\";\n}\n"], [
+            ['from', 'Eplatd', 'tryFrom', ['arg' => "\n"]],
+            ['value', 'Eplatd', 'Lf'],
+        ]);
         $this->program('p5', 'Inner', ['Inner' => "final class Inner\n{\n    public const C = [Eb::A->value => 'one'];\n    public const D = Eb::A;\n    public const F = Eb::A->name;\n}\n"], [['const', 'Inner', 'C'], ['const', 'Inner', 'D'], ['const', 'Inner', 'F']]);
     }
 
@@ -919,6 +947,12 @@ final class Generator
     {
         $this->layout('p6', 'Qg', ['Qg' => ["const QG = \\Nope\\PHP_INT_MAX;\n\nfinal class Qg\n{\n    public const A = 1;\n}\n", ['Qg']]], [['const', 'Qg', 'A']]);
         $this->layout('p6', 'Qh', ['Qh' => ["use const Dc\\Sub\\INF;\n\nconst QH = INF;\n\nfinal class Qh\n{\n    public const A = 1;\n}\n", ['Qh']]], [['const', 'Qh', 'A']]);
+        // The same for a constant modelled per platform: an import of another namespace's constant is that
+        // constant, and an import of the global one under another name is the global one.
+        $this->layout('p6', 'Qo', ['Qo' => ["use const Dc\\Other\\PHP_EOL;\n\nconst QO = PHP_EOL;\n\nfinal class Qo\n{\n    public const A = 1;\n}\n", ['Qo']]], [['const', 'Qo', 'A']]);
+        $this->layout('p6', 'Qeol', ['Qeol' => ["use const PHP_EOL as EOL;\n\nfinal class Qeol\n{\n    public const A = 1;\n    public const B = EOL;\n}\n", ['Qeol']]], [['const', 'Qeol', 'A'], ['const', 'Qeol', 'B']]);
+        // A global constant modelled per platform, which PHP evaluates when it includes the file.
+        $this->layout('p6', 'Qpg', ['Qpg' => ["const QPG = DIRECTORY_SEPARATOR . 'tmp';\n\nfinal class Qpg\n{\n    public const A = 1;\n    public const B = QPG;\n}\n", ['Qpg']]], [['const', 'Qpg', 'A'], ['const', 'Qpg', 'B']]);
         $this->program('p6', 'Qe', ['Qe' => "enum Qe: int\n{\n    case A = \\Nope\\PHP_INT_MAX;\n    case B = 1;\n}\n"], [['from', 'Qe', 'tryFrom', ['arg' => 1]], ['value', 'Qe', 'B'], ['const', 'Qe', 'B']]);
         $this->program('p6', 'Qf', ['Qf' => "enum Qf: int\n{\n    case A = 1;\n    case B = Sub\\PHP_INT_MAX;\n}\n"], [['from', 'Qf', 'tryFrom', ['arg' => 5]], ['value', 'Qf', 'A']]);
         $this->layout('p6', 'Qd', ['Qd' => [

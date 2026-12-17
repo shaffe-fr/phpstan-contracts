@@ -101,10 +101,8 @@ final class InitializerInterpreter
         'duplicate-named', 'by-reference', 'from-8-5', 'other', 'dropped-branch',
     ];
 
-    public const SUPPORTED_CONSTANTS = 'true, false, null, PHP_INT_MAX, PHP_INT_MIN, PHP_INT_SIZE, PHP_FLOAT_EPSILON, PHP_FLOAT_MAX, PHP_FLOAT_MIN, PHP_FLOAT_DIG, NAN, INF and the M_* math constants of PHP';
-
-    /** Built-in constants whose value depends on the platform or the PHP build that runs the code. */
-    private const PLATFORM_CONSTANTS = ['PHP_EOL', 'DIRECTORY_SEPARATOR', 'PATH_SEPARATOR', 'PHP_OS', 'PHP_OS_FAMILY', 'PHP_VERSION', 'PHP_MAJOR_VERSION', 'PHP_MINOR_VERSION', 'PHP_RELEASE_VERSION', 'PHP_VERSION_ID', 'PHP_EXTRA_VERSION', 'PHP_SAPI', 'PHP_BINARY', 'PHP_MAXPATHLEN', 'PHP_DEBUG', 'PHP_ZTS', 'PHP_SHLIB_SUFFIX', 'PHP_FD_SETSIZE'];
+    /** The global constants an initializer reads, as the refusals list them. */
+    public const SUPPORTED_CONSTANTS = 'true, false, null, PHP_INT_MAX, PHP_INT_MIN, PHP_INT_SIZE, PHP_FLOAT_EPSILON, PHP_FLOAT_MAX, PHP_FLOAT_MIN, PHP_FLOAT_DIG, NAN, INF, the M_* math constants, and PHP_EOL, DIRECTORY_SEPARATOR, PATH_SEPARATOR, PHP_OS_FAMILY and PHP_SHLIB_SUFFIX, which are proven for each system of contracts.platforms';
 
     private int $nodes = 0;
 
@@ -213,7 +211,7 @@ final class InitializerInterpreter
         $global = GlobalNames::globalName($expr->name, $namespace);
         $candidate = GlobalNames::shadowCandidate($expr->name, $namespace);
         if ($global !== null && $candidate !== null && $this->source->hasNamespacedConstant($candidate)) {
-            if (array_key_exists($global, self::BUILTIN_CONSTANTS) || array_key_exists($global, self::MATH_CONSTANTS)) {
+            if (self::isReadable($global)) {
                 throw new ConstantRefusal(RefusalRule::ShadowedConstant, sprintf('%s reads %s, which PHP reads instead of the built-in constant. Write \%s.', $subject, $candidate, $global));
             }
             throw self::globalConstant($subject, $candidate);
@@ -227,12 +225,34 @@ final class InitializerInterpreter
         if ($global !== null && array_key_exists($global, self::MATH_CONSTANTS)) {
             return self::mathConstant($global);
         }
+        if ($global !== null && PlatformConstants::isModelled($global)) {
+            // The value of the platform being proven: the result is kept for that platform only.
+            self::$coverage['platform-constant'] = (self::$coverage['platform-constant'] ?? 0) + 1;
+
+            return $this->source->platformConstant($global);
+        }
+        $family = $global === null ? null : PlatformConstants::family($global);
+        if ($global !== null && $family !== null) {
+            $instruction = $family === 'os'
+                ? "Compare PHP_OS_FAMILY instead: it is 'Linux', 'Darwin' or 'Windows' on the systems the proofs cover."
+                : 'Read the value where the code runs and pass it in as a parameter, instead of writing it in the verified code.';
+            throw new ConstantRefusal(RefusalRule::BuiltinConstant, $family === 'os'
+                ? sprintf('%s reads %s, the name of the system PHP was compiled on, which is not always the system the code runs on. %s', $subject, $global, $instruction)
+                : sprintf('%s reads %s, which %s %s', $subject, $global, PlatformConstants::reason($family), $instruction));
+        }
         $last = GlobalNames::builtinLast($expr->name, $namespace);
         if ($last !== null) {
-            // PHP reads the unqualified keyword as the value in every namespace, so it needs no backslash.
-            $advice = in_array($last, ['true', 'false', 'null'], true)
-                ? sprintf('Write %s to read the built-in constant.', $last)
-                : sprintf('Write \%s to read the built-in constant.', $last);
+            $lastFamily = PlatformConstants::family($last);
+            $instruction = $lastFamily === 'os'
+                ? "Compare PHP_OS_FAMILY instead: it is 'Linux', 'Darwin' or 'Windows' on the systems the proofs cover."
+                : 'Read the value where the code runs and pass it in as a parameter, instead of writing it in the verified code.';
+            $advice = match (true) {
+                // PHP reads the unqualified keyword as the value in every namespace, so it needs no backslash.
+                in_array($last, ['true', 'false', 'null'], true) => sprintf('Write %s to read the built-in constant.', $last),
+                self::isReadable($last) => sprintf('Write \%s to read the built-in constant.', $last),
+                // The built-in constant itself is refused too, for the reason of its family.
+                default => sprintf('Writing \%s would read the built-in constant, which is refused too: it %s %s', $last, PlatformConstants::reason((string) $lastFamily), $instruction),
+            };
             throw new ConstantRefusal(RefusalRule::BuiltinConstant, sprintf(
                 '%s reads the constant %s, which is not the built-in constant %s: PHP reads a qualified, relative or imported name in its own namespace only, with no fallback to the global constant, and throws an Error when that namespace does not declare it. %s',
                 $subject,
@@ -241,22 +261,29 @@ final class InitializerInterpreter
                 $advice,
             ));
         }
-
-        if ($global !== null && in_array($global, self::PLATFORM_CONSTANTS, true)) {
+        if (!$this->source->hasNamespacedConstant($resolved)) {
             throw new ConstantRefusal(RefusalRule::BuiltinConstant, sprintf(
-                '%s reads the constant %s, whose value depends on the platform or the PHP build that runs the code; how the extension models such values is still being designed (supported now: %s). Write its value as a literal.',
+                '%s reads the constant %s, but no constant of that name is known. Fix the name: constant names are case-sensitive, except true, false and null.',
                 $subject,
                 $resolved,
-                self::SUPPORTED_CONSTANTS,
             ));
         }
 
         throw new ConstantRefusal(RefusalRule::BuiltinConstant, sprintf(
-            '%s reads the constant %s, which is not part of the verified subset (supported: %s). Write its value as a literal.',
+            '%s reads the constant %s, which is not part of the verified subset (supported: %s). Its value can differ between PHP versions, systems or installations. Read it where the code runs and pass it in as a parameter, or compare with the constant outside the verified method.',
             $subject,
             $resolved,
             self::SUPPORTED_CONSTANTS,
         ));
+    }
+
+    /**
+     * Whether an initializer reads the global constant of that name: a fixed built-in constant, a math
+     * constant, or a constant modelled per platform.
+     */
+    private static function isReadable(string $global): bool
+    {
+        return array_key_exists($global, self::BUILTIN_CONSTANTS) || array_key_exists($global, self::MATH_CONSTANTS) || PlatformConstants::isModelled($global);
     }
 
     public static function mathConstant(string $name): float

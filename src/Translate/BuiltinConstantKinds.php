@@ -12,15 +12,16 @@ namespace PhpstanContracts\Translate;
  * A name has a kind only when every build of PHP 8.3, 8.4 and 8.5 defines it with that one kind once its
  * extension is loaded: declared in each of the three releases, by a stub or by a persistent hand-written C
  * registration, outside every preprocessor block and every file under win32/ or sapi/, with one single kind,
- * the same in the three, and not among the constants whose value depends on the platform or the build
- * (InitializerInterpreter::PLATFORM_CONSTANTS). A class constant also has the kind of the constant its class
- * inherits. Every other name, a constant of an extension outside php-src included, has the kind ANY.
+ * the same in the three, and not among the constants refused by family (PlatformConstants::family(): the
+ * system PHP was compiled on, how PHP is started, the PHP version, the build and installation). A class
+ * constant also has the kind of the constant its class inherits. Every other name, a constant of an extension
+ * outside php-src included, has the kind ANY.
  *
  * Names per source:
  * - php-8.3.37: the stubs declare 2333 global constants and 1238 constants of class-likes, and the C registrations 10 names.
  * - php-8.4.28: the stubs declare 2370 global constants and 1331 constants of class-likes, and the C registrations 0 names.
  * - php-8.5.13: the stubs declare 2401 global constants and 1461 constants of class-likes, and the C registrations 0 names.
- * - Table: 2180 global constants and 1425 class constants.
+ * - Table: 2169 global constants and 1425 class constants.
  */
 final class BuiltinConstantKinds
 {
@@ -558,7 +559,7 @@ final class BuiltinConstantKinds
         'DATE_W3C' => ValueKinds::STRING,
         'DEBUG_BACKTRACE_IGNORE_ARGS' => ValueKinds::INT,
         'DEBUG_BACKTRACE_PROVIDE_OBJECT' => ValueKinds::INT,
-        'DEFAULT_INCLUDE_PATH' => ValueKinds::STRING,
+        'DIRECTORY_SEPARATOR' => ValueKinds::STRING,
         'DISP_E_BADINDEX' => ValueKinds::INT,
         'DISP_E_DIVBYZERO' => ValueKinds::INT,
         'DISP_E_OVERFLOW' => ValueKinds::INT,
@@ -601,7 +602,6 @@ final class BuiltinConstantKinds
         'EXTR_PREFIX_SAME' => ValueKinds::INT,
         'EXTR_REFS' => ValueKinds::INT,
         'EXTR_SKIP' => ValueKinds::INT,
-        'E_ALL' => ValueKinds::INT,
         'E_COMPILE_ERROR' => ValueKinds::INT,
         'E_COMPILE_WARNING' => ValueKinds::INT,
         'E_CORE_ERROR' => ValueKinds::INT,
@@ -611,7 +611,6 @@ final class BuiltinConstantKinds
         'E_NOTICE' => ValueKinds::INT,
         'E_PARSE' => ValueKinds::INT,
         'E_RECOVERABLE_ERROR' => ValueKinds::INT,
-        'E_STRICT' => ValueKinds::INT,
         'E_USER_DEPRECATED' => ValueKinds::INT,
         'E_USER_ERROR' => ValueKinds::INT,
         'E_USER_NOTICE' => ValueKinds::INT,
@@ -1149,13 +1148,12 @@ final class BuiltinConstantKinds
         'PATHINFO_DIRNAME' => ValueKinds::INT,
         'PATHINFO_EXTENSION' => ValueKinds::INT,
         'PATHINFO_FILENAME' => ValueKinds::INT,
+        'PATH_SEPARATOR' => ValueKinds::STRING,
         'PCRE_JIT_SUPPORT' => ValueKinds::BOOL,
         'PCRE_VERSION' => ValueKinds::STRING,
         'PCRE_VERSION_MAJOR' => ValueKinds::INT,
         'PCRE_VERSION_MINOR' => ValueKinds::INT,
         'PDO_ODBC_TYPE' => ValueKinds::STRING,
-        'PEAR_EXTENSION_DIR' => ValueKinds::STRING,
-        'PEAR_INSTALL_DIR' => ValueKinds::STRING,
         'PGSQL_ASSOC' => ValueKinds::INT,
         'PGSQL_BAD_RESPONSE' => ValueKinds::INT,
         'PGSQL_BOTH' => ValueKinds::INT,
@@ -1218,11 +1216,7 @@ final class BuiltinConstantKinds
         'PGSQL_TRANSACTION_UNKNOWN' => ValueKinds::INT,
         'PGSQL_TUPLES_OK' => ValueKinds::INT,
         'PHP_BINARY_READ' => ValueKinds::INT,
-        'PHP_BINDIR' => ValueKinds::STRING,
-        'PHP_CONFIG_FILE_PATH' => ValueKinds::STRING,
-        'PHP_CONFIG_FILE_SCAN_DIR' => ValueKinds::STRING,
-        'PHP_DATADIR' => ValueKinds::STRING,
-        'PHP_EXTENSION_DIR' => ValueKinds::STRING,
+        'PHP_EOL' => ValueKinds::STRING,
         'PHP_FLOAT_DIG' => ValueKinds::INT,
         'PHP_FLOAT_EPSILON' => ValueKinds::FLOAT,
         'PHP_FLOAT_MAX' => ValueKinds::FLOAT,
@@ -1230,9 +1224,8 @@ final class BuiltinConstantKinds
         'PHP_INT_MAX' => ValueKinds::INT,
         'PHP_INT_MIN' => ValueKinds::INT,
         'PHP_INT_SIZE' => ValueKinds::INT,
-        'PHP_LIBDIR' => ValueKinds::STRING,
-        'PHP_LOCALSTATEDIR' => ValueKinds::STRING,
         'PHP_NORMAL_READ' => ValueKinds::INT,
+        'PHP_OS_FAMILY' => ValueKinds::STRING,
         'PHP_OUTPUT_HANDLER_CLEAN' => ValueKinds::INT,
         'PHP_OUTPUT_HANDLER_CLEANABLE' => ValueKinds::INT,
         'PHP_OUTPUT_HANDLER_CONT' => ValueKinds::INT,
@@ -1246,7 +1239,6 @@ final class BuiltinConstantKinds
         'PHP_OUTPUT_HANDLER_STARTED' => ValueKinds::INT,
         'PHP_OUTPUT_HANDLER_STDFLAGS' => ValueKinds::INT,
         'PHP_OUTPUT_HANDLER_WRITE' => ValueKinds::INT,
-        'PHP_PREFIX' => ValueKinds::STRING,
         'PHP_QUERY_RFC1738' => ValueKinds::INT,
         'PHP_QUERY_RFC3986' => ValueKinds::INT,
         'PHP_ROUND_HALF_DOWN' => ValueKinds::INT,
@@ -1256,7 +1248,7 @@ final class BuiltinConstantKinds
         'PHP_SESSION_ACTIVE' => ValueKinds::INT,
         'PHP_SESSION_DISABLED' => ValueKinds::INT,
         'PHP_SESSION_NONE' => ValueKinds::INT,
-        'PHP_SYSCONFDIR' => ValueKinds::STRING,
+        'PHP_SHLIB_SUFFIX' => ValueKinds::STRING,
         'PHP_URL_FRAGMENT' => ValueKinds::INT,
         'PHP_URL_HOST' => ValueKinds::INT,
         'PHP_URL_PASS' => ValueKinds::INT,
@@ -2176,9 +2168,7 @@ final class BuiltinConstantKinds
         'XSL_SECPREF_WRITE_FILE' => ValueKinds::INT,
         'XSL_SECPREF_WRITE_NETWORK' => ValueKinds::INT,
         'ZEND_CONSTANT_A' => ValueKinds::STRING,
-        'ZEND_DEBUG_BUILD' => ValueKinds::BOOL,
         'ZEND_TEST_DEPRECATED' => ValueKinds::INT,
-        'ZEND_THREAD_SAFE' => ValueKinds::BOOL,
         'ZLIB_BLOCK' => ValueKinds::INT,
         'ZLIB_BUF_ERROR' => ValueKinds::INT,
         'ZLIB_DATA_ERROR' => ValueKinds::INT,

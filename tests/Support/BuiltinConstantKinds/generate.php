@@ -13,7 +13,7 @@ declare(strict_types=1);
 
 use PhpstanContracts\Tests\Support\BuiltinConstantKinds\Declarations;
 use PhpstanContracts\Tests\Support\BuiltinConstantKinds\SourceScanner;
-use PhpstanContracts\Translate\InitializerInterpreter;
+use PhpstanContracts\Translate\PlatformConstants;
 use PhpstanContracts\Translate\ValueKinds;
 
 require dirname(__DIR__, 3) . '/vendor/autoload.php';
@@ -35,8 +35,16 @@ foreach ($roots as $index => $root) {
     $scanned[] = $declarations;
 }
 
-/** @var list<string> $refused the families slice 11 refuses: their kind stays unknown */
-$refused = (new ReflectionClassConstant(InitializerInterpreter::class, 'PLATFORM_CONSTANTS'))->getValue();
+// The constants refused by family (PlatformConstants::family()) keep no kind; the modelled ones keep theirs.
+$refused = [];
+foreach ($scanned as $declarations) {
+    foreach (array_keys($declarations->kinds()['globals']) as $name) {
+        if (PlatformConstants::family((string) $name) !== null) {
+            $refused[(string) $name] = (string) $name;
+        }
+    }
+}
+$refused = array_values($refused);
 $table = Declarations::table(array_map(static fn (Declarations $declarations): array => $declarations->kinds(), $scanned), $refused);
 
 $names = [ValueKinds::INT => 'INT', ValueKinds::FLOAT => 'FLOAT', ValueKinds::STRING => 'STRING', ValueKinds::BOOL => 'BOOL', ValueKinds::NULL => 'NULL', ValueKinds::ARRAY => 'ARRAY', ValueKinds::OBJECT => 'OBJECT'];
@@ -78,9 +86,10 @@ namespace PhpstanContracts\Translate;
  * A name has a kind only when every build of PHP 8.3, 8.4 and 8.5 defines it with that one kind once its
  * extension is loaded: declared in each of the three releases, by a stub or by a persistent hand-written C
  * registration, outside every preprocessor block and every file under win32/ or sapi/, with one single kind,
- * the same in the three, and not among the constants whose value depends on the platform or the build
- * (InitializerInterpreter::PLATFORM_CONSTANTS). A class constant also has the kind of the constant its class
- * inherits. Every other name, a constant of an extension outside php-src included, has the kind ANY.
+ * the same in the three, and not among the constants refused by family (PlatformConstants::family(): the
+ * system PHP was compiled on, how PHP is started, the PHP version, the build and installation). A class
+ * constant also has the kind of the constant its class inherits. Every other name, a constant of an extension
+ * outside php-src included, has the kind ANY.
  *
  * Names per source:
 {$sources} * - Table: {$globalCount} global constants and {$classCount} class constants.

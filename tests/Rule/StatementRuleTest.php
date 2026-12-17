@@ -42,7 +42,7 @@ final class StatementRuleTest extends RuleFixtureTestCase
                 'truthiness' => ['contracts.unsupported: implicit truthiness is not supported'],
                 'variableVariable' => ['contracts.unsupported: Variable variables ($$name) are forbidden'],
                 'instanceOfCheck' => ['contracts.unsupported: Segment is not a member of the type Point, so $point instanceof Segment is always false; remove the check.'],
-                'unknownConstant' => ['contracts.unsupported: Constant PHP_EOL is not part of the verified subset'],
+                'unknownConstant' => ['contracts.unsupported: Constant PHP_OS is not part of the verified subset'],
             ],
         ]);
     }

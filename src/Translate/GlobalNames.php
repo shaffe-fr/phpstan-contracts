@@ -126,8 +126,9 @@ final class GlobalNames
 
     /**
      * For a name PHP does not read as a global constant, its last segment when that is the name of a
-     * built-in constant the extension knows, or a keyword (in lower case): such a name is a constant of a
-     * namespace that only looks like the built-in one. Null otherwise.
+     * built-in constant the extension knows (one it evaluates, one it models per platform, or one it
+     * refuses by family), or a keyword (in lower case): such a name is a constant of a namespace that only
+     * looks like the built-in one. Null otherwise.
      */
     public static function builtinLast(Name $name, ?string $namespace): ?string
     {
@@ -138,8 +139,12 @@ final class GlobalNames
         if (in_array(strtolower($last), self::KEYWORDS, true)) {
             return strtolower($last);
         }
+        $known = array_key_exists($last, InitializerInterpreter::BUILTIN_CONSTANTS)
+            || array_key_exists($last, InitializerInterpreter::MATH_CONSTANTS)
+            || PlatformConstants::isModelled($last)
+            || PlatformConstants::family($last) !== null;
 
-        return array_key_exists($last, InitializerInterpreter::BUILTIN_CONSTANTS) || array_key_exists($last, InitializerInterpreter::MATH_CONSTANTS) ? $last : null;
+        return $known ? $last : null;
     }
 
     /**

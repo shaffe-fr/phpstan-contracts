@@ -397,7 +397,7 @@ Pure enums and backed enums, with `int` or `string` backing values.
 |---|---|
 | `Status::Paid` | |
 | `===`, `!==`, `match ($status)` | A `match` without a `default` must cover every case, or it is reported as `contracts.unhandledMatch`. |
-| `$status->value` | Backed enums only. The value has the type of the backing. Every case and constant of the enum must be evaluated by the extension (see [Class constants](writing-contracts.md#class-constants-self-and-this)): `case Eol = PHP_EOL;` is not, so `->value`, `from()` and `tryFrom()` of that enum are rejected, and its cases can still be used with `->name` and `match`. |
+| `$status->value` | Backed enums only. The value has the type of the backing. Every case and constant of the enum must be evaluated by the extension (see [Class constants](writing-contracts.md#class-constants-self-and-this)): `case Os = PHP_OS;` is not, so `->value`, `from()` and `tryFrom()` of that enum are rejected, and its cases can still be used with `->name` and `match`. |
 | `$status->name` | A `string`. |
 | `Status::from($value)` | Carries a `contracts.invalidEnumValue` check: it throws `ValueError` for a value that is not a backing value. |
 | `Status::tryFrom($value)` | Returns `?Status`. The argument must be of the backing type. |

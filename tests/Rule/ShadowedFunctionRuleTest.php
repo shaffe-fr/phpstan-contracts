@@ -41,7 +41,7 @@ final class ShadowedFunctionRuleTest extends RuleFixtureTestCase
                 'phpIntMaxOfTheNamespaceInAContract' => ['contracts.unsupported: Constant PhpstanContracts\Tests\Fixtures\Shadowing\PHP_INT_MAX is not part of the verified subset: PHP reads it instead of the built-in constant.'],
                 'theBuiltInPhpIntMax' => [],
                 'aBuiltInThatTheNamespaceDoesNotDeclare' => [],
-                'aBuiltInWithTheWrongCase' => ['contracts.unsupported: Constant php_int_max is not part of the verified subset.'],
+                'aBuiltInWithTheWrongCase' => ['contracts.unsupported: Constant php_int_max is not part of the verified subset: no constant of that name is known. Fix the name: constant names are case-sensitive, except true, false and null.'],
             ],
         ]);
     }

@@ -8,6 +8,7 @@ use PhpParser\Node\Expr;
 use PhpParser\Node\Scalar;
 use PhpParser\Node\Stmt;
 use PhpstanContracts\Tests\Support\ConstantCorpus\Generator;
+use PhpstanContracts\Tests\Support\HostPlatform;
 use PhpstanContracts\Translate\ConstantEvaluator;
 use PhpstanContracts\Translate\ConstantRefusal;
 use PhpstanContracts\Translate\DeclaredType;
@@ -16,7 +17,9 @@ use PhpstanContracts\Translate\EvaluationScope;
 use PhpstanContracts\Translate\FileCheck;
 use PhpstanContracts\Translate\InitializerInterpreter;
 use PhpstanContracts\Translate\LoadedFiles;
+use PhpstanContracts\Translate\Lookups;
 use PhpstanContracts\Translate\PhpValues;
+use PhpstanContracts\Translate\Platform;
 use PhpstanContracts\Translate\RefusalRule;
 use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Testing\PHPStanTestCase;
@@ -28,6 +31,11 @@ use Symfony\Component\Process\Process;
  * Compares {@see ConstantEvaluator} with the PHP binary that runs the tests, on a corpus generated from
  * the grammar of the evaluator ({@see Generator}), in several configurations of PHP:
  *
+ * An entry is evaluated as the encoding of the job's platform evaluates it (the platform whose PHP_OS_FAMILY is the
+ * job's), and, when that reads a constant modelled per platform, as the encodings of the two other platforms do.
+ * A1 to A3 and A8 meet the PHP binary of the job, so they compare the outcome of the job's platform only, and
+ * skip the entries that read a platform value on a system that is not modelled.
+ *
  * - A1: an accepted value is the value PHP gives in every configuration, with no diagnostic;
  * - A2: a refusal whose rule says PHP fails (and that is not marked as an over-approximation) is a
  *   failure of PHP in at least one configuration; so is a `link-error` refusal of a class-like the
@@ -38,7 +46,9 @@ use Symfony\Component\Process\Process;
  *   contexts and the reasons of check 10, and every form of the declaration order is reached;
  * - A5: no evaluation ends in `host-unexpected`, a failure of the operand rules;
  * - A6: the evaluator's outcomes on P1 to P6 are those of `tests/Fixtures/ConstantCorpus/golden.txt`,
- *   regenerated with `CONTRACTS_UPDATE_CONSTANT_GOLDEN=1` on one PHP version and checked on the others;
+ *   regenerated with `CONTRACTS_UPDATE_CONSTANT_GOLDEN=1` on one PHP version and checked on the others; an entry
+ *   that reads a platform value has one line per platform (`<id>@linux`, `<id>@macos`, `<id>@windows`), so the
+ *   file is the same on every system;
  * - A7: every node class the syntax pass of the file check accepts in a constant expression has, in every
  *   context of {@see Generator::SYNTAX_TEMPLATES}, an entry the evaluator accepts, so A1 compared that
  *   acceptance with PHP's compiler in every configuration; and every condition under which the syntax
@@ -65,7 +75,7 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
     private const INTERPRETED = [
         Scalar\Int_::class, Scalar\Float_::class, Scalar\String_::class, Expr\ConstFetch::class, Expr\ClassConstFetch::class,
         Expr\PropertyFetch::class, Expr\Array_::class, Expr\ArrayDimFetch::class, Expr\UnaryMinus::class, Expr\UnaryPlus::class,
-        Expr\BitwiseNot::class, Expr\BooleanNot::class, Expr\Ternary::class, 'short-ternary', 'isset-dim',
+        Expr\BitwiseNot::class, Expr\BooleanNot::class, Expr\Ternary::class, 'short-ternary', 'isset-dim', 'platform-constant',
         ...InitializerInterpreter::BINARY_OPERATORS,
     ];
 
@@ -117,6 +127,12 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         'include wrapper' => 'runs when PHP includes the file, and is refused',
         'file check wrapper' => 'PHP compiles the whole file that declares',
         'enum load wrapper' => 'evaluates all its cases and constants when one is read',
+        'qualified name of a built-in constant' => 'which is not the built-in constant',
+        'family: the system PHP was compiled on' => 'the name of the system PHP was compiled on',
+        'family: how PHP is started' => 'depends on how PHP is started',
+        'family: the PHP version' => 'depends on the PHP version',
+        'family: the build' => 'depends on how PHP was built',
+        'a name no constant has' => 'but no constant of that name is known',
     ];
 
     private static ?string $corpus = null;
@@ -230,17 +246,35 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         $messages = [];
         $golden = [];
         $validated = [];
+        $lookups = self::getContainer()->getByType(Lookups::class);
+        // The PHP binary of the job runs on the job's system, so only that platform's outcome meets it.
+        $host = HostPlatform::current();
+        $readsPlatform = 0;
         foreach ($entries as $index => $entry) {
-            [$expected, $refusal] = $this->evaluate($evaluator, $reflection, $entry);
+            $label = sprintf('%s (%s::%s, seed %d, size %d)', $entry['id'], $entry['class'], $entry['member'], $seed, $size);
+            [$perPlatform, $platformDependent] = $this->evaluateOnPlatforms($lookups, $evaluator, $reflection, $entry, $host ?? Platform::Linux);
+            [$expected, $refusal] = $perPlatform[($host ?? Platform::Linux)->value];
+            if (in_array($entry['family'], Generator::GOLDEN_FAMILIES, true)) {
+                foreach ($perPlatform as $platform => [$platformExpected, $platformRefusal]) {
+                    $golden[] = $entry['id'] . ($platformDependent ? '@' . $platform : '') . ' ' . ($platformRefusal === null ? $platformExpected : 'refused ' . $platformRefusal->rule->value);
+                }
+            }
+            foreach ($perPlatform as [, $platformRefusal]) {
+                if ($platformRefusal?->rule === RefusalRule::HostUnexpected) {
+                    $failures[] = sprintf('A5 %s: %s', $label, $platformRefusal->getMessage());
+                }
+            }
+            if ($platformDependent) {
+                $readsPlatform++;
+                if ($host === null) {
+                    continue;
+                }
+            }
             $php = [];
             foreach ($outcomes as $configuration => $outcome) {
                 $php[$configuration] = $outcome[$index] ?? throw new RuntimeException(sprintf('Harness failure: the oracle printed no line for entry %s in %s.', $entry['id'], $configuration));
             }
             $allOk = array_filter($php, static fn (string $outcome): bool => !str_starts_with($outcome, 'ok ')) === [];
-            $label = sprintf('%s (%s::%s, seed %d, size %d)', $entry['id'], $entry['class'], $entry['member'], $seed, $size);
-            if (in_array($entry['family'], Generator::GOLDEN_FAMILIES, true)) {
-                $golden[] = $entry['id'] . ' ' . ($refusal === null ? $expected : 'refused ' . $refusal->rule->value);
-            }
             if ($refusal === null) {
                 $accepted++;
                 $agrees = true;
@@ -258,7 +292,7 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
             $rules[$refusal->rule->value] = ($rules[$refusal->rule->value] ?? 0) + 1;
             $messages[] = $refusal->getMessage();
             if ($refusal->rule === RefusalRule::HostUnexpected) {
-                $failures[] = sprintf('A5 %s: %s', $label, $refusal->getMessage());
+                // Reported by A5 above, for every platform.
                 continue;
             }
             $flagged = $refusal->escalated || $refusal->overApproximated;
@@ -277,9 +311,11 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
 
         $failures = [...$failures, ...self::coverageGaps($rules, $messages), ...self::syntaxGaps($validated), ...self::goldenDifferences($golden)];
         $summary = sprintf(
-            "%d entries, %d accepted, configurations %s; PHP %.1fs (%d processes, %d after a fatal error), evaluator %.1fs; refusals: %s",
+            "%d entries, %d accepted, %d evaluated on each platform (compared with PHP on %s), configurations %s; PHP %.1fs (%d processes, %d after a fatal error), evaluator %.1fs; refusals: %s",
             count($entries),
             $accepted,
+            $readsPlatform,
+            $host?->label() ?? 'no platform of this system',
             implode(', ', array_keys($configurations)),
             $phpTime,
             $this->processes[0],
@@ -422,6 +458,36 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         }
 
         return $differences;
+    }
+
+    /**
+     * The entry's outcome on the platform of the job, as the encoding of that platform computes it, and,
+     * when that read a platform value, on the two other platforms: whether an evaluation reads one does not
+     * depend on the platform, so the same entries are evaluated three times on every job.
+     *
+     * @param array{id: string, family: string, kind: string, class: string, member: string, arg?: int|string, props?: list<string>, fixture?: bool} $entry
+     * @return array{non-empty-array<string, array{string, ?ConstantRefusal}>, bool} platform id => outcome, in canonical order when there are three; whether a platform value was read
+     */
+    private function evaluateOnPlatforms(Lookups $lookups, ConstantEvaluator $evaluator, ReflectionProvider $reflection, array $entry, Platform $first): array
+    {
+        $on = fn (Platform $platform): array => $lookups->capture(fn (): array => $lookups->onPlatform($platform, fn (): array => $this->evaluate($evaluator, $reflection, $entry)));
+        [$outcome, $read] = $on($first);
+        if (!$read->readsPlatform()) {
+            return [[$first->value => $outcome], false];
+        }
+        $outcomes = [];
+        foreach (Platform::cases() as $platform) {
+            if ($platform === $first) {
+                $outcomes[$platform->value] = $outcome;
+                continue;
+            }
+            [$outcomes[$platform->value], $other] = $on($platform);
+            if (!$other->readsPlatform()) {
+                throw new RuntimeException(sprintf('Harness failure: entry %s reads a platform value on %s and none on %s.', $entry['id'], $first->label(), $platform->label()));
+            }
+        }
+
+        return [$outcomes, true];
     }
 
     /**

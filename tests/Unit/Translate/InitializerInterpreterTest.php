@@ -11,11 +11,16 @@ use PhpstanContracts\Translate\EvaluationScope;
 use PhpstanContracts\Translate\InitializerInterpreter;
 use PhpstanContracts\Translate\MemberSource;
 use PhpstanContracts\Translate\PhpValues;
+use PhpstanContracts\Translate\Platform;
+use PhpstanContracts\Translate\PlatformConstants;
 use PhpstanContracts\Translate\RefusalRule;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ClassConstFetch;
 use PhpParser\Node\Stmt\Expression;
 use PhpParser\Node\Stmt\Function_;
+use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -69,7 +74,7 @@ final class InitializerInterpreterTest extends TestCase
         yield 'case key' => ["[E::A => 'a']", RefusalRule::IllegalKeyCase];
         yield 'array key' => ["[[1] => 'a']", RefusalRule::IllegalKeyArray];
         yield 'spread of an int' => ['[...K::X]', RefusalRule::SpreadOperand];
-        yield 'platform constant' => ['PHP_EOL', RefusalRule::BuiltinConstant];
+        yield 'the name of the system PHP was compiled on' => ['PHP_OS', RefusalRule::BuiltinConstant];
         yield 'nan to bool' => ['NAN ? 1 : 2', RefusalRule::NanToBool];
         yield 'invalid escape' => ['"\u{zz}"', RefusalRule::InvalidEscape];
         yield 'octal escape over 377' => ['"\400"', RefusalRule::OctalEscapeOverflow];
@@ -208,9 +213,204 @@ final class InitializerInterpreterTest extends TestCase
         self::assertSame($accepted, $refusal === null, $refusal?->getMessage() ?? '');
     }
 
+    /**
+     * @return iterable<string, array{string, Platform}>
+     */
+    public static function modelled(): iterable
+    {
+        foreach (PlatformConstants::names() as $name) {
+            foreach (Platform::cases() as $platform) {
+                yield $name . ' on ' . $platform->label() => [$name, $platform];
+            }
+        }
+    }
+
+    #[DataProvider('modelled')]
+    public function testAConstantModelledPerPlatformHasTheValueOfThePlatformBeingProven(string $name, Platform $platform): void
+    {
+        $source = self::source($platform);
+        self::assertSame(PlatformConstants::valueOn($name, $platform), self::evaluateWith($source, self::parse($name)));
+        self::assertSame(1, count($source), 'The value is read through MemberSource::platformConstant(), which records it.');
+        self::assertSame(PlatformConstants::valueOn($name, $platform), self::evaluateWith(self::source($platform), self::parse('\\' . $name)));
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, mixed>}>
+     */
+    public static function platformValues(): iterable
+    {
+        yield 'concatenation' => ["DIRECTORY_SEPARATOR . 'tmp'", ['linux' => '/tmp', 'macos' => '/tmp', 'windows' => '\\tmp']];
+        // PHP keeps the position of the first occurrence of a key and the last value.
+        yield 'a key' => ["[PHP_OS_FAMILY => 1, 'Linux' => 2]", ['linux' => ['Linux' => 2], 'macos' => ['Darwin' => 1, 'Linux' => 2], 'windows' => ['Windows' => 1, 'Linux' => 2]]];
+        yield 'a comparison' => ['PHP_EOL === "\r\n"', ['linux' => false, 'macos' => false, 'windows' => true]];
+        yield 'a different constant on each platform' => ["PHP_OS_FAMILY === 'Windows' ? DIRECTORY_SEPARATOR : PATH_SEPARATOR", ['linux' => ':', 'macos' => ':', 'windows' => '\\']];
+        yield 'the length of a line break' => ["[\"\\n\" => 1, \"\\r\\n\" => 2][PHP_EOL]", ['linux' => 1, 'macos' => 1, 'windows' => 2]];
+        yield 'the library suffix' => ["'ext.' . PHP_SHLIB_SUFFIX", ['linux' => 'ext.so', 'macos' => 'ext.so', 'windows' => 'ext.dll']];
+    }
+
+    /**
+     * @param array<string, mixed> $expected platform id => value
+     */
+    #[DataProvider('platformValues')]
+    public function testEveryProductionAppliesToAPlatformValue(string $code, array $expected): void
+    {
+        foreach (Platform::cases() as $platform) {
+            self::assertSame(PhpValues::canonical($expected[$platform->value]), PhpValues::canonical(self::evaluateWith(self::source($platform), self::parse($code))), $platform->label());
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function familyRefusals(): iterable
+    {
+        yield 'the system PHP was compiled on' => ['PHP_OS', "The initializer of K::C reads PHP_OS, the name of the system PHP was compiled on, which is not always the system the code runs on. Compare PHP_OS_FAMILY instead: it is 'Linux', 'Darwin' or 'Windows' on the systems the proofs cover."];
+        yield 'how PHP is started' => ['PHP_SAPI', 'The initializer of K::C reads PHP_SAPI, which depends on how PHP is started (from the command line, by PHP-FPM, by a web server module), not on the system. Read the value where the code runs and pass it in as a parameter, instead of writing it in the verified code.'];
+        yield 'the PHP version' => ['E_ALL', 'The initializer of K::C reads E_ALL, which depends on the PHP version that runs the code, and the extension does not tell PHP versions apart. Read the value where the code runs and pass it in as a parameter, instead of writing it in the verified code.'];
+        yield 'the build' => ['\PHP_ZTS', 'The initializer of K::C reads PHP_ZTS, which depends on how PHP was built and installed on the machine that runs the code. Read the value where the code runs and pass it in as a parameter, instead of writing it in the verified code.'];
+        yield 'a Windows build, by prefix' => ['PHP_WINDOWS_VERSION_MAJOR', 'The initializer of K::C reads PHP_WINDOWS_VERSION_MAJOR, which depends on how PHP was built and installed on the machine that runs the code. Read the value where the code runs and pass it in as a parameter, instead of writing it in the verified code.'];
+        yield 'another known constant' => ['LC_CTYPE', 'The initializer of K::C reads the constant LC_CTYPE, which is not part of the verified subset (supported: true, false, null, PHP_INT_MAX, PHP_INT_MIN, PHP_INT_SIZE, PHP_FLOAT_EPSILON, PHP_FLOAT_MAX, PHP_FLOAT_MIN, PHP_FLOAT_DIG, NAN, INF, the M_* math constants, and PHP_EOL, DIRECTORY_SEPARATOR, PATH_SEPARATOR, PHP_OS_FAMILY and PHP_SHLIB_SUFFIX, which are proven for each system of contracts.platforms). Its value can differ between PHP versions, systems or installations. Read it where the code runs and pass it in as a parameter, or compare with the constant outside the verified method.'];
+        yield 'a name no constant has' => ['\php_eol', 'The initializer of K::C reads the constant php_eol, but no constant of that name is known. Fix the name: constant names are case-sensitive, except true, false and null.'];
+    }
+
+    #[DataProvider('familyRefusals')]
+    public function testABuiltInConstantThatIsNotModelledIsRefusedWithTheReasonOfItsFamily(string $code, string $message): void
+    {
+        foreach (Platform::cases() as $platform) {
+            $source = self::source($platform, known: ['LC_CTYPE']);
+            $refusal = self::refusal($source, self::parse($code));
+            self::assertSame(RefusalRule::BuiltinConstant, $refusal->rule);
+            self::assertSame($message, $refusal->getMessage());
+            self::assertSame(0, count($source), 'No platform value is read.');
+        }
+    }
+
+    /**
+     * Names PHP does not read as the global constant, on trees resolved as SourceFiles resolves them: PHP
+     * throws an Error for each, so no platform's value is given to them.
+     *
+     * @return iterable<string, array{string, string, string, string}>
+     */
+    public static function namesOfAnotherNamespace(): iterable
+    {
+        $advice = 'Write \PHP_EOL to read the built-in constant.';
+        yield 'fully qualified in another namespace' => ['', '\Nope\PHP_EOL', 'Nope\PHP_EOL', $advice];
+        yield 'qualified' => ['', 'Nope\PHP_EOL', 'N\Nope\PHP_EOL', $advice];
+        yield 'relative' => ['', 'namespace\PHP_EOL', 'N\PHP_EOL', $advice];
+        yield 'imported from another namespace' => ['use const Other\PHP_EOL;', 'PHP_EOL', 'Other\PHP_EOL', $advice];
+        yield 'another modelled constant' => ['', '\Nope\PHP_OS_FAMILY', 'Nope\PHP_OS_FAMILY', 'Write \PHP_OS_FAMILY to read the built-in constant.'];
+        yield 'a constant refused by family' => ['', '\Nope\PHP_OS', 'Nope\PHP_OS', "Writing \PHP_OS would read the built-in constant, which is refused too: it is the name of the system PHP was compiled on, which is not always the system the code runs on. Compare PHP_OS_FAMILY instead: it is 'Linux', 'Darwin' or 'Windows' on the systems the proofs cover."];
+        yield 'a constant refused by family, started' => ['', 'Sub\PHP_SAPI', 'N\Sub\PHP_SAPI', 'Writing \PHP_SAPI would read the built-in constant, which is refused too: it depends on how PHP is started (from the command line, by PHP-FPM, by a web server module), not on the system. Read the value where the code runs and pass it in as a parameter, instead of writing it in the verified code.'];
+    }
+
+    #[DataProvider('namesOfAnotherNamespace')]
+    public function testANameOfAnotherNamespaceIsNeverGivenAPlatformValue(string $imports, string $code, string $read, string $advice): void
+    {
+        $last = substr($read, (int) strrpos($read, '\\') + 1);
+        foreach (Platform::cases() as $platform) {
+            $source = self::source($platform);
+            $refusal = self::refusal($source, self::parseIn('N', $imports, $code), 'N');
+            self::assertSame(RefusalRule::BuiltinConstant, $refusal->rule);
+            self::assertSame(sprintf(
+                'The initializer of K::C reads the constant %s, which is not the built-in constant %s: PHP reads a qualified, relative or imported name in its own namespace only, with no fallback to the global constant, and throws an Error when that namespace does not declare it. %s',
+                $read,
+                $last,
+                $advice,
+            ), $refusal->getMessage());
+            self::assertSame(0, count($source), 'No platform value is read.');
+        }
+    }
+
+    /**
+     * @return iterable<string, array{?string, string, string}>
+     */
+    public static function namesOfTheGlobalConstant(): iterable
+    {
+        yield 'imported under another name' => ['N', 'use const PHP_EOL as EOL;', 'EOL'];
+        yield 'imported' => ['N', 'use const PHP_EOL;', 'PHP_EOL'];
+        yield 'fully qualified' => ['N', '', '\PHP_EOL'];
+        yield 'unqualified' => ['N', '', 'PHP_EOL'];
+        yield 'relative, in the global namespace' => [null, '', 'namespace\PHP_EOL'];
+    }
+
+    #[DataProvider('namesOfTheGlobalConstant')]
+    public function testANameOfTheGlobalConstantHasThePlatformValue(?string $namespace, string $imports, string $code): void
+    {
+        foreach (Platform::cases() as $platform) {
+            $source = self::source($platform);
+            self::assertSame(PlatformConstants::valueOn('PHP_EOL', $platform), self::evaluateWith($source, self::parseIn($namespace, $imports, $code), $namespace));
+            self::assertSame(1, count($source));
+        }
+    }
+
+    public function testAnUnqualifiedNameThatTheNamespaceDeclaresIsNotTheModelledConstant(): void
+    {
+        foreach (Platform::cases() as $platform) {
+            $source = self::source($platform, known: ['N\PHP_EOL']);
+            $refusal = self::refusal($source, self::parseIn('N', '', 'PHP_EOL'), 'N');
+            self::assertSame(RefusalRule::ShadowedConstant, $refusal->rule);
+            self::assertSame('The initializer of K::C reads N\PHP_EOL, which PHP reads instead of the built-in constant. Write \PHP_EOL.', $refusal->getMessage());
+            self::assertSame(0, count($source));
+            self::assertSame(PlatformConstants::valueOn('PHP_EOL', $platform), self::evaluateWith($source, self::parseIn('N', '', '\PHP_EOL'), 'N'));
+        }
+    }
+
+    public function testAUserConstantOfAQualifiedNameKeepsTheTextOfAGlobalConstant(): void
+    {
+        $source = self::source(Platform::Linux, users: ['N\Nope\PHP_EOL']);
+        $refusal = self::refusal($source, self::parseIn('N', '', 'Nope\PHP_EOL'), 'N');
+        self::assertSame(RefusalRule::GlobalConstant, $refusal->rule);
+        self::assertStringStartsWith('The initializer of K::C reads the global constant N\Nope\PHP_EOL, which is not part of the verified subset', $refusal->getMessage());
+        self::assertSame(0, count($source));
+    }
+
     private static function evaluate(string $code): mixed
     {
-        $source = new class implements MemberSource {
+        return self::evaluateWith(self::source(), self::parse($code));
+    }
+
+    private static function evaluateWith(MemberSource $source, Expr $expr, ?string $namespace = null): mixed
+    {
+        return (new InitializerInterpreter($source))->evaluate($expr, new EvaluationScope('K', null, $namespace), 'The initializer of K::C');
+    }
+
+    private static function refusal(MemberSource $source, Expr $expr, ?string $namespace = null): ConstantRefusal
+    {
+        try {
+            self::evaluateWith($source, $expr, $namespace);
+        } catch (ConstantRefusal $refusal) {
+            return $refusal;
+        }
+        self::fail('The initializer is refused.');
+    }
+
+    /**
+     * The program of the test: `K::X` is 5, `K::A` is [1, 2], `E::A` is a case; the constants of $known
+     * exist (a fully qualified name), those of $users are user constants, and a platform constant has the
+     * value of $platform, each read counted.
+     *
+     * @param list<string> $known
+     * @param list<string> $users
+     */
+    private static function source(?Platform $platform = null, array $known = [], array $users = []): MemberSource&\Countable
+    {
+        return new class ($platform, $known, $users) implements MemberSource, \Countable {
+            /** @var int<0, max> the platform values read */
+            private int $reads = 0;
+
+            /**
+             * @param list<string> $known
+             * @param list<string> $users
+             */
+            public function __construct(private readonly ?Platform $platform, private readonly array $known, private readonly array $users)
+            {
+            }
+
+            public function count(): int
+            {
+                return $this->reads;
+            }
+
             public function fetch(EvaluationScope $scope, ClassConstFetch $fetch, string $subject): mixed
             {
                 $name = $fetch->name instanceof \PhpParser\Node\Identifier ? $fetch->name->toString() : '';
@@ -229,21 +429,37 @@ final class InitializerInterpreterTest extends TestCase
 
             public function hasNamespacedConstant(string $name): bool
             {
-                return false;
+                return in_array($name, $this->known, true);
             }
 
             public function hasUserConstant(string $name, ?string $namespace): bool
             {
-                return false;
+                return in_array($name, $this->users, true);
             }
 
             public function platformConstant(string $name): string
             {
-                throw new RuntimeException('the platform constant ' . $name . ' is read');
+                if ($this->platform === null) {
+                    throw new RuntimeException('the platform constant ' . $name . ' is read outside a platform');
+                }
+                $this->reads++;
+
+                return PlatformConstants::valueOn($name, $this->platform);
             }
         };
+    }
 
-        return (new InitializerInterpreter($source))->evaluate(self::parse($code), new EvaluationScope('K', null, null), 'The initializer of K::C');
+    /**
+     * An expression of a file in $namespace with $imports, resolved as SourceFiles resolves the files.
+     */
+    private static function parseIn(?string $namespace, string $imports, string $code): Expr
+    {
+        $source = sprintf('<?php %s %s %s;', $namespace === null ? '' : 'namespace ' . $namespace . ';', $imports, $code);
+        $statements = (new NodeTraverser(new NameResolver(null, ['preserveOriginalNames' => true])))->traverse((new ParserFactory())->createForNewestSupportedVersion()->parse($source) ?? []);
+        $expression = (new NodeFinder())->findFirstInstanceOf($statements, Expression::class);
+        self::assertInstanceOf(Expression::class, $expression);
+
+        return $expression->expr;
     }
 
     private static function parse(string $code): Expr

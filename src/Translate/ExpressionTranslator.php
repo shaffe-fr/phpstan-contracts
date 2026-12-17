@@ -537,6 +537,13 @@ final class ExpressionTranslator
             ));
         }
 
+        if (!$this->lookups->hasConstant(new Name\FullyQualified($resolved), null)) {
+            throw $this->reject($expr, sprintf(
+                'Constant %s is not part of the verified subset: no constant of that name is known. Fix the name: constant names are case-sensitive, except true, false and null.',
+                $resolved,
+            ));
+        }
+
         throw $this->reject($expr, sprintf('Constant %s is not part of the verified subset.', $resolved));
     }
 
@@ -569,6 +576,15 @@ final class ExpressionTranslator
         if (self::bodyConstant($last) !== null) {
             return sprintf('Write \%s to read the built-in constant.', $last);
         }
+        $family = PlatformConstants::family($last);
+        if ($family !== null) {
+            $instruction = $family === 'os'
+                ? "Compare PHP_OS_FAMILY instead: it is 'Linux', 'Darwin' or 'Windows' on the systems the proofs cover."
+                : 'Read the value where the code runs and pass it in as a parameter, instead of writing it in the verified code.';
+
+            return sprintf('Writing \%s would read the built-in constant, which is refused too: it %s %s', $last, PlatformConstants::reason($family), $instruction);
+        }
+        // A fixed constant, or one modelled per platform, that a verified method reads through a class constant.
         $short = self::shortName($last);
 
         return sprintf(

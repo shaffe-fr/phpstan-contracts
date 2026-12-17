@@ -29,7 +29,7 @@ interface MemberSource
 
     /**
      * Whether a namespaced constant of that fully qualified name exists, which an unqualified name reads
-     * instead of the built-in one.
+     * instead of the built-in one, or any fully qualified constant name.
      */
     public function hasNamespacedConstant(string $name): bool;
 

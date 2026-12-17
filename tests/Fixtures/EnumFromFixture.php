@@ -31,10 +31,10 @@ enum Limit: int
     case Huge = PHP_INT_MAX;
 }
 
-/** PHP_EOL depends on the platform, so the extension does not evaluate it. */
-enum Newline: string
+/** PHP_OS is the name of the system PHP was compiled on, so the extension does not evaluate it. */
+enum SystemName: string
 {
-    case Eol = PHP_EOL;
+    case Os = PHP_OS;
     case None = '';
 }
 
@@ -71,20 +71,20 @@ final class EnumFromFixture
     }
 
     #[Pure]
-    public static function tryFromOfAnEnumWithAnUnevaluatedValue(string $value): ?Newline
+    public static function tryFromOfAnEnumWithAnUnevaluatedValue(string $value): ?SystemName
     {
-        return Newline::tryFrom($value);
+        return SystemName::tryFrom($value);
     }
 
     #[Pure]
-    public static function valueOfAnEnumWithAnUnevaluatedValue(Newline $newline): string
+    public static function valueOfAnEnumWithAnUnevaluatedValue(SystemName $name): string
     {
-        return $newline->value;
+        return $name->value;
     }
 
-    #[Ensures('$result === "None" || $result === "Eol"')]
-    public static function nameOfAnEnumWithAnUnevaluatedValue(Newline $newline): string
+    #[Ensures('$result === "None" || $result === "Os"')]
+    public static function nameOfAnEnumWithAnUnevaluatedValue(SystemName $name): string
     {
-        return $newline->name;
+        return $name->name;
     }
 }

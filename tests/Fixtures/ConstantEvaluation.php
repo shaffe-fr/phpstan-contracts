@@ -367,7 +367,7 @@ final class ConstantEvaluation
     #[Pure]
     public static function platformConstantIsRefused(): string
     {
-        return CeBuiltins::EOL;
+        return CeBuiltins::OS;
     }
 
     #[Ensures('$result !== null')]
