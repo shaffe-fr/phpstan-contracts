@@ -169,6 +169,16 @@ An array shape is a record, like a data class: one constructor, one accessor per
 
 A list can be long, and Z3 picks lengths freely: a goal on `count()` alone came back with a counterexample of 28224 elements. A counterexample is meant to be read and replayed, so every check asks for **probe terms**, the length of each list that is reachable from the inputs and the result and its first ten elements, and Z3 echoes each probe in the model. When a refuted check has a list longer than ten elements, the extension runs that single check once more with every length bounded by ten, which is sound because that model satisfies everything the first one did. The shorter model is printed when it exists, and the long form `a list of 28224 elements starting with [...]` only otherwise.
 
+## Unions and maps
+
+A union is a datatype with one constructor per member, each holding the value of that member: `int|false` is `(U_3a9f04c1d2_0 (U_3a9f04c1d2_0_v Int)) (U_3a9f04c1d2_1)`, where the name is a hash of the members. `is_int($x)` is the tester of the constructor, and a value is read through its accessor only under that tester, so the translation never reads a member that the value does not hold. Narrowing is a view: inside `if (is_int($rate))` the variable is the payload of the int constructor, and in the other branch it is the union of the other members. `$int + $float` on a union is an `ite` over the pairs of members, with PHP's promotion: two ints add as ints behind the overflow check, any float turns the sum into a float.
+
+A map is a datatype with a length and three arrays: the keys in insertion order (`Int` to key), the position of each key (key to `Int`, a negative number when the key is absent) and the value of each key. `$m[$k]` is the `select` on the values, behind a `contracts.undefinedKey` check that the position is not negative. A write to a new key stores the key at the old length and bumps it, a write to an existing key keeps its place, and `===` is the same length and the same key and value at each position, which is why the order matters, as in PHP. Strings are keys as they are, and an int key is read as its decimal string, so that one array of strings serves both kinds.
+
+The two arrays that go from a key to a position cannot be quantified over all strings: Z3 answers `unknown` on that. The encoding asserts the other half of the bijection, that a present key sits at a position below the length where the key is stored, for each pair of a map and a key that the method mentions, plus the value's domain for an input map. Each instance is true of every real PHP array, so adding it cannot exclude a real execution, and a model can always be repaired outside the keys that the formula names. This is why the translation keeps a registry of the map and key terms it creates.
+
+PHP converts a string key that looks like a decimal integer to the int, so a write with a key that can look like one would break the claim that the array has string keys. `php_int_like` is a regular expression of the prelude, generated for the exact PHP rule (`0`, `[1-9][0-9]*` up to `9223372036854775807`, the same with a `-` down to `-9223372036854775808`, nothing else), and a write whose key can satisfy it is the `contracts.intKey` obligation. `php_numeric` is the same for `is_numeric()`. Both are compared with PHP on a corpus of strings by `SemanticsTest`.
+
 ## Loops
 
 A `foreach` over a list is **unrolled**. The list is translated once, under the path condition at the loop, into a constant that every iteration reads, so that writing the iterated variable in the body does not change what is iterated, as in PHP. Iteration `k` runs under `k < count($list)` and the paths before it, binds the key to `k` and the value to the element at `k`, and executes the body with the usual rules. The read of that element has no `contracts.undefinedKey` obligation, since the path condition already says that it exists.
@@ -270,6 +280,15 @@ After the body and the postconditions, one more check asks whether the returned 
 | `foreach ($l as $i => $x)` | the body once per iteration, under `k < len`, with `$i := k` and `$x := (select items k)`, and a `contracts.loopBound` obligation `len <= N` |
 | `array_sum($l)` on a `list<int>` | `sum_List_Int items len`, with an overflow obligation on every partial sum in the body |
 | `array{net: int, vat: int}`, `$s['net']` | a datatype with one accessor per key, and the accessor |
+| `int\|float`, `float\|string`, `int\|false` | a datatype with one constructor per member, see [Unions and maps](#unions-and-maps) |
+| `is_int($x)`, `$x === false`, `$x instanceof Kg` | the tester of the constructor of that member |
+| `$a + $b` on `int\|float` | an `ite` over the members: ints add as ints behind the overflow check, a float on either side makes a float |
+| `array<string, V>`, `array<int, V>` | a datatype with a length, the keys in insertion order, the position of each key and the value of each key |
+| `count($m)` | the length field |
+| `$m[$k]` | `select` on the values, behind a `contracts.undefinedKey` check that the position of `$k` is not negative |
+| `$m[$k] = $v` | a new key is stored at the old length with `len + 1`, an existing key keeps its position and gets the new value |
+| `in_array($x, $m, true)`, `$a === $b` on two maps | an `exists` over the positions, and the same length with the same key and value at each position |
+| `php_int_like($k)` | a regular expression for the strings that PHP stores as an int key, behind `contracts.intKey` |
 | `$enum->value`, `$enum->name` | functions defined by `ite` over the constructors |
 | `Enum::from($v)`, `Enum::tryFrom($v)` | an `ite` over the backing values, with a `contracts.invalidEnumValue` check for `from()`, and a nullable result for `tryFrom()` |
 | `?T` | a datatype `(none \| some T)` |

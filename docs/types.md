@@ -13,8 +13,10 @@ A verified method can take and return the types below. Anything else is rejected
 | [data classes](#readonly-data-classes) | concrete classes with public readonly properties, which may extend a framework base class | a record of the public readonly properties |
 | [lists](#lists) | `list<T>`, `non-empty-list<T>`, with `T` any type of this table except a list | a length and an SMT array of elements |
 | [array shapes](#array-shapes) | `array{net: int, vat: int}`, with string keys | a record of the fields |
+| [unions](#union-types) | `int\|float`, `float\|string`, `int\|false`, `'kg'\|'g'`, `Kg\|Lb`, and these with `null` | one constructor per member, with the member's value |
+| [associative arrays](#associative-arrays) | `array<string, V>`, `array<int, V>`, `non-empty-array<K, V>`, with `V` any type of this table except an array | the keys in insertion order, and a value for each key |
 
-Not supported: arrays with arbitrary keys (`array`, `array<K, V>`), lists of lists, `mixed`, `object`, `callable`, closures, unions of different types (`int|string`, `int|float`), `iterable`, `void`, `never`, interfaces and abstract classes, and classes without any `public readonly` property that can be modelled. A class can have mutable properties as long as the proof does not read them.
+Not supported: arrays with mixed or untyped keys (`array`, `array<int|string, V>`), lists of lists, maps of arrays, unions with an array, `mixed`, `object`, `callable`, closures, `iterable`, `void`, `never`, interfaces and abstract classes, and classes without any `public readonly` property that can be modelled. A class can have mutable properties as long as the proof does not read them.
 
 A class constant whose value is a single `int`, `float`, `string`, `bool` or enum case, such as `self::OFFSET` or `ErpCode::RANGE_END`, is inlined as that value, in the body and in contracts. A constant array of such values, such as `self::FACTORS`, is read as the array PHP builds, a lookup table. The value is computed by the extension from the initializer, as PHP computes it, and an initializer it cannot evaluate exactly is rejected. `static::` needs a final class or a final constant. See [Class constants, `self` and `$this`](writing-contracts.md#class-constants-self-and-this).
 
@@ -885,8 +887,8 @@ Not supported, each with a message that says what to write instead:
 | `while`, `for`, `do`, `foreach` by reference, `foreach` over a shape, a nullable list or anything that is not a list | A `foreach` over a list ends, since the list is finite. Any other loop needs a termination argument, which is not supported yet, and the other forms change the list in place or iterate values that are not modelled. Each message says what to write instead. |
 | `$list[$i] = $x`, `unset($list[$i])`, `[$a, $b] = $list` | A write at an index can create a key out of order, `unset()` leaves a gap, and destructuring is not modelled. Only `$list[] = $x` is. |
 | `$items[] = $x` on a parameter | PHP appends at the next free key, which can be past `count($items)` after an `unset()` by the caller. Write `$items = [...$items, $x]`, which always builds a list. |
-| `list<list<int>>`, `list<float\|string>`, `array<string, int>` | A list of lists, a union element type and arbitrary keys are not modelled. |
-| `list<float>` as an input | PHPStan accepts an `int` where the list declares a `float`, and PHP does not convert it. A list of floats can be built in the method and returned. |
+| `list<list<int>>`, `list<array<string, int>>` | An array of arrays is not modelled: `An array of arrays is not supported yet`. Use an array of data classes or of array shapes. |
+| `list<float>`, `list<float\|string>` as an input | PHPStan accepts an `int` where the list declares a `float`, and PHP does not convert it. A list of floats can be built in the method and returned. |
 | `$a == $b`, `$a < $b` on arrays | Loose equality juggles every element (`[1] == [true]`), and ordering compares by count, then key by key. |
 | `$a === $b` on lists of floats, of data classes or of shapes | PHP compares identical arrays by reference first, so `[NAN] === [NAN]` is false, and it compares objects by identity. |
 | `array_map()`, `array_sum()` of anything but a `list<int>`, `sort()` and the other array functions | Only `count()`, `in_array()` and `array_sum()` over a `list<int>` are supported. `array_sum()` of floats returns the int `0` for an empty list and a float otherwise, and PHP converts `null`, booleans and numeric strings to numbers. |
@@ -1076,3 +1078,195 @@ public static function vatShare(array $split): int
 ```
 
 A counterexample prints a shape as the PHP literal, with its keys in the order of the declared type: `['net' => 1, 'vat' => 0]`.
+## Union types
+
+A union is a value that is exactly one of several types, and the prover knows which one only after the code has told it. The members can be `int`, `float`, `string`, `bool`, `true`, `false`, enums and readonly data classes, with `null` on top: `int|float`, `float|string`, `int|false`, `Kg|Lb`, `int|string|null`. A union of one type is not a union: `'kg'|'g'|'lb'` is a `string` that must be one of three, `int<0, 10>|int<20, 30>` is an `int` that must be in one of two ranges, and `int|non-empty-string` keeps the fact on its string member. These facts are assumed on an input and checked on a result (`contracts.returnType`).
+
+A union is accepted as a parameter, a return value, a property of a data class, an element of a list and a value of an [associative array](#associative-arrays), and it can be passed to and returned from a called method. A union that PHP converts by its native type needs the native type: `float|string` written only in PHPDoc is rejected, because PHP would not turn an `int` into a `float` there.
+
+| Supported | Notes |
+|---|---|
+| `$a === $b`, `!==`, `match ($union)` | Identical members with identical values. `1 === 1.0` is false, as in PHP, and an `int|float` compared with `===` against a `string` is rejected as always false. |
+| `is_int($x)`, `is_float($x)`, `is_string($x)`, `is_bool($x)` | The condition narrows the variable to that member in the branch where it holds, and to the other members in the other branch. |
+| `$x === false`, `$x === true`, `$x !== false`, `$x === null` | The same narrowing, for `int|false`, `Kg\|Lb\|null` and the like. |
+| `$x instanceof Kg` | On a union of data classes: narrows to that class. The members must be final, or the question must not depend on a subclass. |
+| the places where a condition is read | `if`, an early `return`, `&&`, `\|\|`, `?:`, `match (true)` and, in a contract, `implies()` and `#[Requires]`, which narrows the body too. |
+| `+`, `-`, `*`, unary `-`, `<`, `<=`, `>`, `>=` on `int\|float` | Member by member, with PHP's promotion: an `int` and an `int` stay an `int` and can overflow (`contracts.overflow`), anything with a `float` is a `float`. |
+| `/` with a `float` operand, `sqrt()`, `floor()`, `abs()`, `is_nan()`, `is_finite()`, `is_infinite()`, `(string)`, `.` on `int\|string` | Member by member. `(int) $x` is checked for a value that cannot be converted, as on a plain float. |
+| `is_numeric($x)` on an int, a float, a string, a bool or a union of them | An exact predicate: whitespace, signs, exponents and the other forms are those of PHP, compared with `is_numeric()` on a large corpus of strings. It tells nothing else about the value. |
+| `in_array($x, $list, true)` with a union needle | One `===` per element, as for any value. |
+
+Rejected, each with a message that says what to write instead:
+
+| Rejected | Message |
+|---|---|
+| `(float) $rate`, `$rate * 2`, `$rate < 1` when `$rate` can be a string | `Expected a number (int or float) but got float\|string: its string member would be converted to a number, which is not supported: PHP's conversion of numeric strings (leading and trailing whitespace, exponents, '12abc' read as 12, rounding of the decimal digits) is not modelled. Convert the string where it enters the application, and give the verified method an int\|float parameter, such as normalizeRate(int\|float $rate).` |
+| `$a == $b` on a union | `A value of type int\|string compared with == is compared with type juggling (1 == 1.0, "1e1" == "10"); use ===, which compares the type too.` |
+| `min($a, $b)` of a union | `min() and max() are only supported on ints: PHP orders NaN and mixed int/float arguments in a way that is not modelled. Here check its type first with is_int($a); a union is otherwise supported as a parameter, a return value or a property, with === and match, and in operations that every one of its members supports.` |
+| `'x' . $value` with a `float\|string` | `A value of type float\|string cannot be concatenated or interpolated: check its type first with is_string($a); a union is otherwise supported as a parameter, a return value or a property, with === and match, and in operations that every one of its members supports.` |
+| `$cond ? $intOrFloat : 'x'` | `Branches have different types (int\|float and string).` A union always comes from a declaration, never from the branches. |
+| `$mass->value` on a `Kg\|Lb` | `Property access ->value is not supported on a Kg\|Lb: check its class first, such as with $mass instanceof Kg.` |
+| `$x instanceof Oz` when `Oz` is not a member | `Oz is not a member of the type Kg\|Lb, so $mass instanceof Oz is always false; remove the check.` |
+| `$x = ...` of another member in a narrowed branch | `Variable $rate changes type from int\|float to float. Assign the narrowed value to a new variable, or return early.` |
+| `int\|list<int>`, `int\|object`, `1.5`, `0.0\|1.0`, `literal-string` | `a union can hold int, float, string, bool, true, false, enums and readonly data classes, not list<int>.` A float literal type is not modelled either, and `literal-string` states where a string comes from, not what it holds. |
+
+### Why a string is never converted to a number
+
+`normalizeRate(float|string $rate)` that turns a string into a number is the natural way to write a rate that comes from a form. PHP's conversion has no exact counterpart in the prover: it accepts leading and trailing whitespace, exponents, and `'12abc'` with a warning, and it rounds the decimal digits to binary64 with the C library's `strtod`. A subset that was modelled exactly could not be established by any code that uses it, so the conversion is rejected, and the message says where the work belongs: convert at the boundary and give the verified method an `int|float`, as [`ExchangeRate.php`](../examples/RealWorld/ExchangeRate.php) does. The rejection is the `normalizeRate` row of [`Rejected.php`](../examples/Rejected.php). `is_numeric()` is accepted because it is only a question about the bytes, which is exact.
+
+### Real union bugs
+
+A rate that is given as an `int` or a `float` is turned into a `float` by narrowing the `int` member. Each member takes its own path, and the proof covers both:
+
+```php
+/**
+ * A rate given as an int or a float. The member decides how it is converted, and both are exact.
+ */
+#[Requires('$rate > 0')]
+#[Ensures('$result > 0.0')]
+#[Ensures('implies(is_float($rate), $result === $rate)')]
+public static function normalizeRate(int|float $rate): float
+{
+    if (is_int($rate)) {
+        return (float) $rate;
+    }
+    return $rate;
+}
+```
+
+Adding a margin of 0.5 to a rate looks like it always raises it. For a large float it does not: the spacing between two floats is wider than 0.5, so the sum is the same number. The prover finds one:
+
+```php
+#[Requires('is_float($rate) && is_finite($rate) && $rate > 0')]
+#[Ensures('$result > $rate')]
+public static function withMarginBroken(int|float $rate): float
+{
+    return $rate + 0.5;
+}
+```
+
+```text
+Postcondition #[Ensures('$result > $rate')] can be violated. Counterexample: $rate = 6.477610262505868E+224 => $result = 6.477610262505868E+224 (return at line 38).
+```
+
+The version with `>=` is proven for both members. A counterexample prints the member that the value has: `$rate = 1.5`, `$rate = 1`, `$rate = '1.5'`, `false`, so that `1` and `1.0` are told apart.
+
+## Associative arrays
+
+`array<string, V>` and `array<int, V>` are PHP arrays whose keys all have one type. The prover sees the keys **in insertion order**, a count, and one value for each key. The order is part of the value: `['a' => 1, 'b' => 2] === ['b' => 2, 'a' => 1]` is false in PHP, and it is false here. The order is also what a later support for `foreach` will iterate. The value type `V` is any single supported type, a union included, so `array<string, float|string>` works. Declare the arrays in the PHPDoc of a parameter, a return type or a property, next to the native `array`.
+
+PHP converts keys, and the prover follows it exactly or rejects the key. A string key that looks like a decimal integer (`'1'`, `'-5'`, `'9223372036854775807'`) is stored as the int. `'01'`, `'-0'`, `'1.5'` and `'9223372036854775808'` stay strings. A bool, a float or `null` key is converted too. So an `array<string, V>` is exact when its keys cannot be int-like, which `non-decimal-int-string`, a literal such as `'kg'` or `!is_numeric($key)` states.
+
+| Supported | Notes |
+|---|---|
+| a parameter, a return type or a property of type `array<string, V>`, `array<int, V>` | A range on the values is an assumption on an input and something the method must honour on a result. The keys may be `string`, `non-empty-string`, `non-decimal-int-string`, a union of string literals such as `'kg'\|'g'`, `int` or an `int` range. Values of `float` are not accepted as an input, as for lists. |
+| `count($map)` | The number of keys. |
+| `$map[$key]` | The value, with the proof obligation that the key exists: PHP warns and yields `null`, so a read that can miss is reported as [`contracts.undefinedKey`](writing-contracts.md#what-is-checked-automatically). `array_key_exists($key, $map)`, `isset($map[$key])`, an early `return` or a `#[Requires]` discharges it. |
+| `isset($map[$key])`, `$map[$key] ?? $default`, `array_key_exists($key, $map)` | No warning and no obligation. A key that holds `null` behaves like a missing key for `isset` and `??`, as in PHP. |
+| `in_array($x, $map, true)` | One `===` per value. |
+| a literal `['kg' => 1.0, 'g' => 0.001]`, `[5 => 'a', 6 => 'b']` | The keys in the order written. A literal with string keys is converted to the map that the declared type asks for. |
+| `$map[$key] = $value` on an array built in the method | A new key goes last, an existing key keeps its place, as in PHP. A string key that can be int-like is `contracts.intKey`. |
+| `$a === $b` on two maps of ints, bools, strings, enum cases, unions of these and their nullable versions | The same count, the same keys in the same order, identical values. Between two inputs the proof can end `contracts.unknown`, which is never taken as a pass. |
+| a class constant that holds an array, `self::FACTORS[$unit]` | A lookup table, read as the array PHP builds. See [Class constants](writing-contracts.md#class-constants-self-and-this). |
+
+Rejected, each with a message that says what to write instead:
+
+| Rejected | Message |
+|---|---|
+| `$map[] = $x` | `Appending ($rates[] = $value) to an array<string, int> is not supported: PHP appends at the next free int key, which depends on the history of the array. Write the key, $rates[$key] = $value.` |
+| an `int` key on an `array<string, V>` | `The key of an array<string, int> must be a string, not an int: PHP converts '1' to the key 1, so mixing int and string keys is not modelled.` |
+| a `string` key on an `array<int, V>` | `The key of an array<int, int> must be an int, not a string: PHP converts '1' to 1 but keeps '01', which is not modelled.` |
+| a float, a bool or a `null` key | `A float key is not supported: PHP truncates it to an int, with a deprecation for a fractional part.`, `A bool key is not supported: PHP converts true to 1 and false to 0; write 1 or 0.` and `A null key is not supported: PHP uses '' for it, and PHP 8.5 deprecates it; write ''.` |
+| `$map['5'] = $x` | `The key '5' is converted by PHP to the int key 5, so the array would not have only string keys: write a key that is not a decimal number.` |
+| a literal with `'1'` as a key, with int and string keys together, or with a key twice | `The key '1' is converted by PHP to the int key 1: write the int 1, or a key that is not a decimal number.`, `An array literal with both int and string keys is not supported: declare array<string, V> or array<int, V>, and use keys of one type.` and `Key 1 appears twice in this array literal; PHP keeps the last value. Write it once.` |
+| `array<int\|string, V>`, `array`, `array<mixed>` | `Type array<int\|string, int> is not supported in verified methods: declare the type of the keys, array<string, V> or array<int, V>.` |
+| `array<string, list<int>>`, `list<array<string, int>>` | `Type array<string, list<int>> is not supported yet: an array of arrays is not modelled. Use an array of data classes or of array shapes.` |
+| a write to a parameter, a property or a copy of one | `Writing to $rates, an array received from outside the method, is not supported: an element of it can be a PHP reference shared with the caller, and the write would change the caller's variable too. Build a new array in the method.` |
+| `unset($map[$key])` | `unset() is not supported: removing a key is not modelled. Build the array without that key.` |
+| `[...$map]` | `Only a list<T> can be spread in a list literal, not `$rates` (array<string, int>): PHP keeps the keys of other arrays, which are not 0..n-1. Spread a list, or build the array with its keys.` |
+| `$a == $b`, `$a < $b` on maps | `Arrays compared with == are compared loosely, with type juggling on every element ([1] == [true], ['1e1'] == ['10']); use === on lists and maps, or compare the elements.` |
+| a map `===` a list, or two maps of different types | `array<string, int> === list<int> is not supported: a list and an array with keys are identical only when both are empty. Compare a list with a list, or compare count() and the values you need.` |
+| `foreach` over a map | `foreach is only supported over a list<T>, not over an array<string, int>.` A loop over a map is left to the loop support, and the encoding keeps the order for it. |
+
+### Real map bugs
+
+A lookup by string key in a table of rates is proven when the `??` supplies the rate of an unknown country:
+
+```php
+/**
+ * The ?? supplies the rate of a country the table does not list.
+ *
+ * @param array<string, int<0, 100000>> $rates Rate in cents by country code.
+ */
+#[Ensures('$result >= 0 && $result <= 100000')]
+public static function rateFor(array $rates, string $country): int
+{
+    return $rates[$country] ?? self::DEFAULT_CENTS;
+}
+```
+
+Without it, the first country that is missing breaks the rule, and the counterexample is the empty table:
+
+```php
+/**
+ * Nothing guarantees that the country is in the table.
+ *
+ * @param array<string, int<0, 100000>> $rates Rate in cents by country code.
+ */
+#[Ensures('$result >= 0')]
+public static function rateForBroken(array $rates, string $country): int
+{
+    return $rates[$country];
+}
+```
+
+```text
+`$rates[$country]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists($country, $rates)` or `isset($rates[$country])`, or state the range with #[Requires]. Counterexample: $rates = [], $country = '~'.
+```
+
+A unit conversion table is a constant array. The PHPDoc lists the units, and a unit that the table does not know is found:
+
+```php
+private const array FACTORS = ['g' => 0.001, 'kg' => 1.0, 'lb' => 0.45359237];
+```
+
+```php
+/**
+ * The PHPDoc lists a unit the table does not know, so the read can miss.
+ *
+ * @param 'g'|'kg'|'lb'|'oz' $unit
+ */
+#[Requires('is_finite($amount)')]
+#[Ensures('implies($unit === "kg", $result === $amount)')]
+public static function toKilogramsBroken(float $amount, string $unit): float
+{
+    return $amount * self::FACTORS[$unit];
+}
+```
+
+```text
+`self::FACTORS[$unit]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists($unit, self::FACTORS)` or `isset(self::FACTORS[$unit])`, or state the range with #[Requires]. Counterexample: $amount = 5.0E-324, $unit = 'oz'.
+```
+
+The result of a conversion is an `array<string, float|string>`. Building it with literal keys is proven, with `count($result) === 3`, `is_float($result["kg"])` and `$result["unit"] === "kg"`. Writing a key that comes from a parameter is not, because the label can be `'0'`, which PHP stores as the int `0`:
+
+```php
+/**
+ * The label may be "0": PHP stores the key "0" as the int 0, so the result is no longer an array<string, ...>.
+ *
+ * @return array<string, float|string>
+ */
+#[Pure]
+public static function summaryBroken(float $kilograms, string $label): array
+{
+    $result = ['kg' => $kilograms, 'unit' => 'kg'];
+    $result[$label] = $kilograms / 0.45359237;
+    return $result;
+}
+```
+
+```text
+`$result[$label] = $kilograms / 0.45359237` can use a key that PHP converts to an int, such as '0': the array would then have an int key, not only string keys. Declare the key non-decimal-int-string, check it with `!is_numeric()`, or use literal keys. Counterexample: $kilograms = NAN, $label = '1'.
+```
+
+A counterexample prints a map as the PHP literal in its order, `['kg' => 1.0, 'g' => 0.001]` or `[5 => 'a', -1 => 'b']`, and a string key that is int-like as the int that PHP holds, `[1 => 'x']`, which is what `var_export()` shows. A map of more than ten entries is printed as `an array of 28224 entries starting with [...]`, after a bounded re-run that looks for a shorter one.

@@ -33,7 +33,7 @@ A unit test checks a handful of examples. A proof covers every input in the decl
 
 ## What it does not do (yet)
 
-The verified subset is deliberately small. The only loop is a `foreach` over a list, proven up to a bound that you state; there is no `while`, `for` or `do`, no recursion, no arrays other than lists and array shapes with string keys, and no mutable objects, and the extension only checks that callers respect a method's `#[Requires]` for calls from verified methods, not from ordinary code. Floating-point multiplication of two variables is often too slow to decide. See [Limits and roadmap](limits-and-roadmap.md) for the full list and for which limits come from mathematics and which are simply not built yet.
+The verified subset is deliberately small. The only loop is a `foreach` over a list, proven up to a bound that you state; there is no `while`, `for` or `do`, no recursion, no arrays other than lists, array shapes with string keys and arrays with one key type (`array<string, V>`, `array<int, V>`), and no mutable objects, and the extension only checks that callers respect a method's `#[Requires]` for calls from verified methods, not from ordinary code. Floating-point multiplication of two variables is often too slow to decide. See [Limits and roadmap](limits-and-roadmap.md) for the full list and for which limits come from mathematics and which are simply not built yet.
 
 ## Documentation
 
@@ -41,8 +41,8 @@ The verified subset is deliberately small. The only loop is a `foreach` over a l
 |---|---|
 | [Getting started](getting-started.md) | install Z3 and the extension, run your first proof, configure the timeout |
 | [Writing contracts](writing-contracts.md) | learn the attributes, the contract language, the supported PHP subset and every diagnostic |
-| [Supported types](types.md) | see what each type can do (`float`, `string`, nullables, enums, data classes, lists, array shapes), with real bugs |
-| [Real-world examples](real-world-examples.md) | see thirty-two business rules proved or refuted, with the bugs the prover found |
+| [Supported types](types.md) | see what each type can do (`float`, `string`, nullables, enums, data classes, lists, array shapes, unions, associative arrays), with real bugs |
+| [Real-world examples](real-world-examples.md) | see thirty-five business rules proved or refuted, with the bugs the prover found |
 | [How it works](how-it-works.md) | understand the SSA translation, the safety obligations and the Z3 protocol |
 | [Limits and roadmap](limits-and-roadmap.md) | know what a green run guarantees, and what is next |
 | [Testing](testing.md) | run the test suite, add a case, and see what each suite guarantees |
@@ -56,7 +56,7 @@ composer install
 vendor/bin/phpstan analyse
 ```
 
-The repository's `phpstan.neon.dist` sets `contracts.timeoutMs` to 30000 so that the float examples have a wide margin on a slow machine. The run takes about two minutes with a cold cache, because the two methods of `SolverLimits.php` wait for the full 30 seconds and the float methods take several seconds each. It reports the diagnostics of the methods that are meant to fail: the `*Broken`, `*Naive` and `*Unbounded` methods and `SolverLimits` in [`examples/RealWorld`](../examples/RealWorld), the cases in `examples/Rejected.php` that show each kind of rejection, the late-bound `static::` constant in `examples/CartLimits.php`, and one method in `examples/Pricing.php`. Every other annotated method in those files is proven. A few diagnostics come from PHPStan's own rules and not from this extension (`argument.type` twice, `return.missing`, `return.type` and `match.unhandled`: 5 of the 79 errors of the run), on the deliberately broken methods.
+The repository's `phpstan.neon.dist` sets `contracts.timeoutMs` to 30000 so that the float examples have a wide margin on a slow machine. The run takes about two minutes with a cold cache, because the two methods of `SolverLimits.php` wait for the full 30 seconds and the float methods take several seconds each. It reports the diagnostics of the methods that are meant to fail: the `*Broken`, `*Naive` and `*Unbounded` methods and `SolverLimits` in [`examples/RealWorld`](../examples/RealWorld), the cases in `examples/Rejected.php` that show each kind of rejection, the late-bound `static::` constant in `examples/CartLimits.php`, and one method in `examples/Pricing.php`. Every other annotated method in those files is proven. A few diagnostics come from PHPStan's own rules and not from this extension (`argument.type` twice, `offsetAccess.notFound`, `return.missing`, `return.type` and `match.unhandled`: 6 of the 86 errors of the run), on the deliberately broken methods.
 
 Of the 116 methods of `examples/RealWorld` that reach the solver, 67 are proven, 47 are refuted with a counterexample and 2 are not decided.
 

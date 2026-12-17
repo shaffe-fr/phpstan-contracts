@@ -74,6 +74,10 @@ Available in contracts:
 | `array_sum($list)` over a `list<int>` | `array_sum($result) === $discountCents` |
 | `$list[$i]` with an `int` index; the read must be proven to exist | `count($amounts) > 0 && $amounts[0] >= 0`, `$result[0] >= 0` |
 | `isset($list[$i])`, `$list[$i] ?? $default` | `implies(isset($items[$i]), $result)` |
+| `$map[$key]` on an `array<string, V>` or an `array<int, V>`; the read must be proven to exist | `array_key_exists("kg", $result) && $result["kg"] > 0.0` |
+| `array_key_exists($key, $map)`, `isset($map[$key])`, `$map[$key] ?? $default`, `count($map)`, `in_array($x, $map, true)` | `$result === array_key_exists($country, $rates)`, `count($result) === 3` |
+| `is_int()`, `is_float()`, `is_string()`, `is_bool()`, `=== false`, `=== true`, `instanceof` on a value of a union type | `implies(is_int($rate), $result === (float) $rate)`, `$result instanceof Kg` |
+| `is_numeric($x)` on an int, a float, a string, a bool or a union of them | `!is_numeric($label)` |
 | `$shape['key']` with a string literal key of the shape; write the key with double quotes inside the attribute | `$result["net"] + $result["vat"] === $grossCents` |
 | list literals `[]`, `[$a, $b]`, `[...$list, $x]`, and shape literals `['net' => $n, 'vat' => $v]` | `$result === [1, 2]` |
 | `===` and `!==` on two lists of ints, bools, strings or enum cases (or their nullable versions) | `$result === $items` |
@@ -101,7 +105,7 @@ The messages in the tables below are real, with one abbreviation: most messages 
 
 ### Types
 
-`int`, `bool`, `float`, `string`, enums, readonly data classes, `list<T>`, array shapes with string keys, and a nullable version of each. See [Supported types](types.md) for what each can do.
+`int`, `bool`, `float`, `string`, enums, readonly data classes, `list<T>`, array shapes with string keys, `array<string, V>` and `array<int, V>`, unions of these types (`int|float`, `float|string`, `int|false`), and a nullable version of each. See [Supported types](types.md) for what each can do.
 
 An unsupported type reports `Type object is not supported in verified methods (supported: int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, and nullable versions of these).` on the parameter, or on the return type.
 
@@ -194,6 +198,8 @@ Everything in the table in [the contract language](#the-contract-language) works
 | `$x == null`, `$a == 'x'` on strings | `Comparing with null using == is true for 0, "" and false; use === null.` and `Strings compared with == are compared numerically when both look like numbers; use ===.` |
 | `$int === 1.0` | `int === float is always false in PHP; the operands have different types.` |
 | `$a === $b` on two objects | `Objects are compared by identity with ===; compare their fields instead.` |
+| `$rate * 2`, `(float) $rate`, `$rate < 1` on a union that has a string member | `Expected a number (int or float) but got float\|string: its string member would be converted to a number, which is not supported: ...` Convert the string where it enters the application and take an `int\|float`. See [Union types](types.md#why-a-string-is-never-converted-to-a-number). |
+| `$a == $b` on a union | `A value of type int\|string compared with == is compared with type juggling (1 == 1.0, "1e1" == "10"); use ===, which compares the type too.` |
 | `(bool)`, `(array)` casts | `Only (int), (float) and (string) casts are supported.` |
 | a float or a bool in `.` or in an interpolation | `Converting a float to a string is not supported: only strings and ints can be concatenated or interpolated.` |
 | `(string)` of a float, a bool or a nullable value | `(string) of a float is not supported: only ints and strings are converted.` |
@@ -1056,7 +1062,7 @@ Besides your contracts, every checked method must satisfy a set of safety condit
 | Every path returns | some path reaches the end of the method without `return` | `contracts.missingReturn` |
 | Valid enum value | `Status::from($v)` can receive a value that is not a backing value | `contracts.invalidEnumValue` |
 | Representable cast | `(int) $float` can receive `NAN`, an infinity, or a value outside the `int` range | `contracts.invalidCast` |
-| Existing list key | `$list[$i]` can read a key that does not exist: PHP warns and yields `null` | `contracts.undefinedKey` |
+| Existing key | `$list[$i]` or `$map[$key]` can read a key that does not exist: PHP warns and yields `null` | `contracts.undefinedKey` |
 | Loop bound | a `foreach` over a list that can have more elements than the proof unrolls: a limit of the proof, not a bug in the code | `contracts.loopBound` |
 | String keys only | `$map[$key] = $value` on an `array<string, V>` built in the method can use a key that PHP converts to an int, such as `'0'` | `contracts.intKey` |
 | Return type respected | the returned value can leave the domain of its declared type, such as a PHPDoc range or a field range of a data class | `contracts.returnType` |
@@ -1078,7 +1084,7 @@ Each condition is checked **under the path that reaches it**. In `$parts > 0 && 
 | `contracts.missingReturn` | A path ends without returning. | Return on every path. |
 | `contracts.invalidEnumValue` | `from()` can throw `ValueError`. | Use `tryFrom()` for untrusted input. |
 | `contracts.invalidCast` | `(int)` of a float that can be `NAN`, infinite or out of range: PHP 8.3 and 8.4 wrap the value or return 0, PHP 8.5 also raises a warning. | Bound the float, or exclude `NAN` and infinities with `#[Requires]`. |
-| `contracts.undefinedKey` | A list read `$list[$i]` whose key may not exist. | Guard the read with `$i >= 0 && $i < count($list)` or `isset($list[$i])`, or state the range with `#[Requires]`. |
+| `contracts.undefinedKey` | A list read `$list[$i]` or a map read `$map[$key]` whose key may not exist. | Guard the read with `$i >= 0 && $i < count($list)`, `array_key_exists($key, $map)` or `isset(...)`, or state the range with `#[Requires]`. |
 | `contracts.loopBound` | A `foreach` over a list that can have more elements than the proof unrolls. This is a limit of the proof, not a bug in the code. | Bound the list with `#[Requires('count($list) <= 50')]`, or raise `contracts.loopUnroll`. |
 | `contracts.intKey` | A write `$map[$key] = $value` to an array built in the method whose key can be a decimal number such as `'0'`: PHP stores it under the int key, so the array no longer has only string keys. | Declare the key `non-decimal-int-string`, check it with `!is_numeric($key)`, or use literal keys. |
 | `contracts.returnType` | The method can return a value that its declared type excludes. | Fix the computation, or widen the declared type. |
