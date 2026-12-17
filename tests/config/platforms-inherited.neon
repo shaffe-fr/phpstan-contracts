@@ -1,0 +1,7 @@
+includes:
+	- platforms-shared.neon
+parameters:
+	contracts:
+		# The project file sets the key again: what it sets wins over every file it includes.
+		platforms:
+			windows: true

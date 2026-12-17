@@ -1,0 +1,7 @@
+includes:
+	- default.neon
+parameters:
+	contracts:
+		# A file a team shares between its projects: the code of these projects never runs on Windows.
+		platforms:
+			windows: false

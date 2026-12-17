@@ -1,0 +1,8 @@
+includes:
+	- default.neon
+parameters:
+	contracts:
+		# Only Linux is left: every method is proven for one system.
+		platforms:
+			macos: false
+			windows: false

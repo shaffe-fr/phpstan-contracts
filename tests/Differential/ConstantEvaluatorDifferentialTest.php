@@ -212,11 +212,18 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         ];
     }
 
+    protected function setUp(): void
+    {
+        // The evaluator keeps every member it evaluated, some twenty thousand here. The limit is raised before
+        // the parent builds the container of this class: the containers of the test classes that ran before
+        // are still in memory, and the build alone can pass the default limit.
+        ini_set('memory_limit', '3G');
+        parent::setUp();
+    }
+
     public function testTheEvaluatorAgreesWithPhp(): void
     {
         $started = microtime(true);
-        // The evaluator keeps every member it evaluated, some twenty thousand here.
-        ini_set('memory_limit', '3G');
         $directory = self::corpus();
         [$seed, $size] = self::sampling();
         /** @var list<array{id: string, family: string, kind: string, class: string, member: string, arg?: int|string, props?: list<string>, fixture?: bool, preload?: list<string>, link?: bool, syntax?: array{string, string}}> $entries */

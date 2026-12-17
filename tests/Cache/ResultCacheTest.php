@@ -769,6 +769,101 @@ final class ResultCacheTest extends TestCase
         }
     }
 
+    /**
+     * `append()` holds on Linux and macOS and fails on Windows, where PHP_EOL is two bytes. Turning Windows off
+     * in the configuration removes the error, and the result cache follows the setting in both directions. A run
+     * with no change then restores the result cache and re-analyses no file.
+     *
+     * The proof cache is keyed by the script, which holds the value of the system: Linux and macOS share one
+     * entry, Windows has its own, and a change of the set of systems asks for no script it has not seen.
+     */
+    public function testChangingThePlatformsRemovesAnErrorThatOnlyOneSystemHad(): void
+    {
+        $z3 = $this->requireZ3();
+        $this->project = $this->platformProject($z3, true);
+
+        $cold = $this->analyse(false);
+        $this->assertWindowsOnlyError($cold['errors'], 'cold run');
+        $proofs = $this->proofEntries();
+        self::assertCount(2, $proofs, 'One entry for the script of Linux and macOS, one for the script of Windows.');
+
+        file_put_contents($this->project . '/phpstan.neon', $this->platformConfiguration($z3, false));
+        $withoutWindows = $this->analyse(true);
+        self::assertSame([], $withoutWindows['errors'], 'The error of the system that is turned off is gone.');
+        self::assertSame($proofs, $this->proofEntries(), 'The script of Linux and macOS is the same, so its entry is found, and no other is asked.');
+
+        $unchanged = $this->analyse(true);
+        self::assertSame([], $unchanged['errors'], 'A rerun with no change reports nothing.');
+        self::assertStringContainsString('Result cache restored. 0 files will be reanalysed.', $unchanged['stderr'], 'A rerun with no change restores the result cache.');
+
+        file_put_contents($this->project . '/phpstan.neon', $this->platformConfiguration($z3, true));
+        $withWindows = $this->analyse(true);
+        $this->assertWindowsOnlyError($withWindows['errors'], 'Windows turned on again');
+        self::assertSame($proofs, $this->proofEntries(), 'The entry of Windows was kept.');
+    }
+
+    /**
+     * @param array<string, list<array{message: string, identifier: string}>> $errors
+     */
+    private function assertWindowsOnlyError(array $errors, string $run): void
+    {
+        self::assertSame(['src/WindowsOnly.php'], array_keys($errors), $run);
+        self::assertCount(1, $errors['src/WindowsOnly.php'], $run);
+        self::assertSame('contracts.ensuresViolated', $errors['src/WindowsOnly.php'][0]['identifier'], $run);
+        self::assertStringContainsString('Counterexample on Windows: ', $errors['src/WindowsOnly.php'][0]['message'], $run);
+        self::assertStringContainsString('It is proven on Linux and macOS. If the code never runs on Windows, set contracts.platforms.windows to false.', $errors['src/WindowsOnly.php'][0]['message'], $run);
+    }
+
+    /**
+     * @return list<string> the names of the entries of the proof cache, sorted
+     */
+    private function proofEntries(): array
+    {
+        $names = array_map('basename', glob($this->project . '/proofs/*.json') ?: []);
+        sort($names);
+
+        return $names;
+    }
+
+    private function platformProject(string $z3, bool $windows): string
+    {
+        $temp = realpath(sys_get_temp_dir());
+        self::assertIsString($temp);
+        $project = $temp . DIRECTORY_SEPARATOR . 'phpstan-contracts-platforms-' . bin2hex(random_bytes(6));
+        mkdir($project);
+        mkdir($project . '/src');
+        file_put_contents($project . '/src/WindowsOnly.php', "<?php\n\ndeclare(strict_types=1);\n\nnamespace CachePlatforms;\n\nuse PhpstanContracts\\Attribute\\Ensures;\n\nfinal class WindowsOnly\n{\n    #[Ensures('strlen(\$result) === strlen(\$line) + 1')]\n    public static function append(string \$line): string\n    {\n        return \$line . PHP_EOL;\n    }\n}\n");
+        file_put_contents($project . '/phpstan.neon', $this->platformConfiguration($z3, $windows, $project));
+
+        return $project;
+    }
+
+    private function platformConfiguration(string $z3, bool $windows, ?string $project = null): string
+    {
+        $root = dirname(__DIR__, 2);
+        $quote = static fn (string $value): string => "'" . str_replace("'", "''", str_replace('\\', '/', $value)) . "'";
+
+        return implode("\n", [
+            'includes:',
+            "\t- " . $quote($root . '/extension.neon'),
+            'parameters:',
+            "\tlevel: 0",
+            "\tpaths:",
+            "\t\t- src",
+            "\ttmpDir: tmp",
+            "\tparallel:",
+            "\t\tmaximumNumberOfProcesses: 1",
+            "\tbootstrapFiles:",
+            "\t\t- " . $quote($root . '/vendor/autoload.php'),
+            "\tcontracts:",
+            "\t\tz3Binary: " . $quote($z3),
+            "\t\tcacheDirectory: " . $quote(($project ?? $this->project) . '/proofs'),
+            "\t\tplatforms:",
+            "\t\t\twindows: " . ($windows ? 'true' : 'false'),
+            '',
+        ]);
+    }
+
     private static function edgesFile(string $declarations, string $imports = ''): string
     {
         return "<?php\n\ndeclare(strict_types=1);\n\nnamespace CacheEdges;\n\n" . $imports . $declarations . "\n";
