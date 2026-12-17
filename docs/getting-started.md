@@ -129,6 +129,10 @@ parameters:
 		costWarnings: false
 		timingReport: null
 		persistentSolver: true
+		platforms:
+			linux: true
+			macos: true
+			windows: true
 ```
 
 | Parameter | Default | Meaning |
@@ -145,6 +149,7 @@ parameters:
 | `costWarnings` | `false` | Reports `contracts.costly` on a method whose structure makes `contracts.unknown` likely: a loop unrolled over several divisions or modulos by a variable. It reads the code only, never a clock, so it is the same on every run. PHPStan has no warning level, so it is an error like the others: ignore it by identifier with `ignoreErrors`. It predicts an order of magnitude and a risk, not seconds, and never stops a method from being verified. |
 | `timingReport` | `null` | A file path. When set, each verified method appends one JSON line with its predicted structure, the measured milliseconds of the main run, the retry and the split, its verdicts and the state of its budget. This is the only place where measured time appears. The file is appended to under a lock, so parallel workers can share it: delete it before a run to start a new report. |
 | `persistentSolver` | `true` | Keeps one Z3 process alive per PHPStan worker and asks it every check of the run, instead of starting a new one per check. The answers and the messages are unchanged: only `sat` and `unsat` are proofs, and an `unknown` is still reported as `contracts.unknown`. Keeping it on avoids Z3 startup overhead, which on Windows is most of the cost of a run. Set it to `false` to fall back to one disposable Z3 process per script. |
+| `platforms` | `linux`, `macos` and `windows`, all `true` | The systems that the proofs cover, one key for each. A system set to `false` is left out. When all three are `false`, every method that has a contract is reported as `contracts.unsupported`, because there is no system left to prove it on. Keys other than these three, and values other than `true` and `false`, are rejected when PHPStan starts. |
 
 If the executable cannot be found, every checked method reports `contracts.solver` with the name that was looked up.
 

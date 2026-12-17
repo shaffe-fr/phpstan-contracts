@@ -27,6 +27,7 @@ use PhpstanContracts\Translate\LoopBounds;
 use PhpstanContracts\Translate\MethodEncoder;
 use PhpstanContracts\Translate\Obligation;
 use PhpstanContracts\Translate\ObligationKind;
+use PhpstanContracts\Translate\Platforms;
 use PhpstanContracts\Translate\ProbePlanner;
 use LogicException;
 use PhpParser\Node;
@@ -49,7 +50,19 @@ final class VerifyContractRule implements Rule
 
     private const BODILESS = 'Contracts on abstract and interface methods are not verified, and the methods that implement them do not inherit them: put the contract on each concrete method.';
 
+    private const NO_PLATFORM = 'contracts.platforms sets linux, macos and windows to false, so there is no system to prove this method on. Set to true the systems the code runs on.';
+
+    /**
+     * The key of {@see SymbolValueExtension} for the set of systems the proofs cover.
+     */
+    private const PLATFORMS_KEY = 'platforms:targets';
+
     private readonly UnknownExplainer $explainer;
+
+    /**
+     * The problem with the numbers of the PHP that runs PHPStan, if any (see {@see HostNumbers}).
+     */
+    private readonly ?string $hostProblem;
 
     public function __construct(
         private readonly ContractReader $contracts,
@@ -61,6 +74,7 @@ final class VerifyContractRule implements Rule
         private readonly TimingReport $timingReport,
         private readonly int $timeoutMs,
         private readonly Lookups $lookups,
+        private readonly Platforms $platforms,
         private readonly int $methodBudgetMs,
         int $loopUnroll = 10,
         int $maxLoopUnroll = 100,
@@ -70,6 +84,7 @@ final class VerifyContractRule implements Rule
         // The translation uses these two numbers; they are checked here, where the other settings of the rule are.
         LoopBounds::validateLimits($loopUnroll, $maxLoopUnroll);
         $this->explainer = new UnknownExplainer();
+        $this->hostProblem = HostNumbers::problem(PHP_INT_SIZE, PHP_FLOAT_DIG, PHP_FLOAT_EPSILON, PHP_FLOAT_MAX, PHP_FLOAT_MIN);
     }
 
     public function getNodeType(): string
@@ -143,6 +158,14 @@ final class VerifyContractRule implements Rule
             $contract = $this->contracts->read($method);
             if ($contract->isEmpty()) {
                 return [];
+            }
+            // On every path from here: the result of a method with a contract depends on the systems the proofs cover.
+            self::tracker($scope)?->trackValueDependency(SymbolValueExtension::class, self::PLATFORMS_KEY);
+            if ($this->hostProblem !== null) {
+                return [$this->error(HostNumbers::message($this->hostProblem, PHP_INT_SIZE), 'contracts.unsupported', $method->getStartLine())];
+            }
+            if ($this->platforms->targets() === []) {
+                return [$this->error(self::NO_PLATFORM, 'contracts.unsupported', $method->getStartLine())];
             }
             if ($method->stmts === null) {
                 return [$this->error(self::BODILESS, 'contracts.unsupported', $method->getStartLine())];

@@ -12,6 +12,11 @@ parameters:
 		costWarnings: false
 		timingReport: null
 		persistentSolver: true
+		platforms:
+			linux: true
+			macos: true
+			windows: true
+		checkPlatformIndependence: false
 
 parametersSchema:
 	contracts: structure([
@@ -27,11 +32,21 @@ parametersSchema:
 		costWarnings: bool()
 		timingReport: schema(string(), nullable())
 		persistentSolver: bool()
+		platforms: structure([
+			linux: bool()
+			macos: bool()
+			windows: bool()
+		])
+		checkPlatformIndependence: bool()
 	])
 
 services:
 	- PhpstanContracts\Contract\ContractReader
 	- PhpstanContracts\Translate\Lookups
+	-
+		class: PhpstanContracts\Translate\Platforms
+		arguments:
+			platforms: %contracts.platforms%
 	- PhpstanContracts\Translate\SourceFiles
 	-
 		class: PhpstanContracts\Translate\PhpDocReads

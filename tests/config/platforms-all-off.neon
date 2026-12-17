@@ -1,0 +1,9 @@
+includes:
+	- default.neon
+parameters:
+	contracts:
+		# Every system turned off: no system is left to prove a method on.
+		platforms:
+			linux: false
+			macos: false
+			windows: false

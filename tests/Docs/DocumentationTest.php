@@ -28,6 +28,12 @@ final class DocumentationTest extends TestCase
     ];
 
     /**
+     * Parameters that only the tests of this repository set: no user document names them, so the table of
+     * docs/getting-started.md does not list them.
+     */
+    private const INTERNAL_PARAMETERS = ['checkPlatformIndependence'];
+
+    /**
      * @return iterable<string, array{string}>
      */
     public static function pages(): iterable
@@ -142,14 +148,15 @@ final class DocumentationTest extends TestCase
         $schema = substr($extension, (int) strpos($extension, 'parametersSchema:'));
         $schema = substr($schema, 0, (int) strpos($schema, 'services:'));
         preg_match_all('/^\t\t(\w+): /m', $schema, $keys);
+        $parameters = array_values(array_diff($keys[1], self::INTERNAL_PARAMETERS));
         $documented = (string) file_get_contents(__DIR__ . '/../../docs/getting-started.md');
 
         $undocumented = array_values(array_filter(
-            $keys[1],
+            $parameters,
             static fn (string $key): bool => !str_contains($documented, '| `' . $key . '` |'),
         ));
 
-        self::assertNotSame([], $keys[1], 'extension.neon should declare parameters.');
+        self::assertNotSame([], $parameters, 'extension.neon should declare parameters.');
         self::assertSame([], $undocumented, 'These parameters of extension.neon are missing from the table in docs/getting-started.md.');
     }
 
