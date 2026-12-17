@@ -274,7 +274,7 @@ Everything in the table in [the contract language](#the-contract-language) works
 | `Foo::class` | `Class name constants (::class) are not part of the verified subset.` |
 | `$$name`, `$f()` | `Variable variables ($$name) are forbidden in verified methods.` and `Dynamic function calls are forbidden in verified methods.` |
 | `$obj->$prop` | `Dynamic property access ($obj->$prop) is forbidden in verified methods.` |
-| `array`, `array<string, int>`, `non-empty-array<int, int>` as a type | `Type array<string, int> is not supported in verified methods: an array with arbitrary keys is not modelled. Use list<T> for a sequence, or an array shape with string keys such as array{net: int, vat: int}.` |
+| `array`, `array<mixed>`, `array<int\|string, V>`, `non-empty-array<int\|string, V>` as a type | `Type array<int\|string, int> is not supported in verified methods: declare the type of the keys, array<string, V> or array<int, V>.` |
 | an input list whose union element takes an int as a float, `list<float\|string>` | `Type list<float\|string> is not supported for an input: PHP does not convert the values of an array and PHPStan accepts an int for a float in a list, so an element may hold an int. Use int (for example cents) or a list of data classes with a native float property.` |
 | a list of lists, `list<list<int>>` | `Type list<list<int>> is not supported yet: a list of lists is not modelled. Use a list of data classes or of array shapes.` |
 | an optional key, `array{net: int, vat?: int}` | `Type array{net: int, vat?: int} is not supported: the optional key vat may be missing, which is not modelled. Make the key required, with a nullable value if it can be absent.` |

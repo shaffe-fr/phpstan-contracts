@@ -78,7 +78,7 @@ Because those laws single out one quotient and one remainder, the proof shows th
 
 ### Why not more
 
-Of all the methods of `src/`, one has only scalar parameters and a scalar result: a private helper that tests for a space in a string. The package is a compiler. Its code builds strings, arrays and objects, which is what the verified subset leaves out: no arrays with arbitrary keys, no loop except a `foreach` over a bounded list, a handful of string functions, no bitwise operators. So most of the tests stay, for a reason that depends on what they check:
+Of all the methods of `src/`, one has only scalar parameters and a scalar result: a private helper that tests for a space in a string. The package is a compiler. Its code builds strings, arrays and objects, which is what the verified subset leaves out: no arrays with mixed keys, no loop except a `foreach` over a bounded list, a handful of string functions, no bitwise operators. So most of the tests stay, for a reason that depends on what they check:
 
 | Tests | Could a contract replace them? |
 |---|---|
