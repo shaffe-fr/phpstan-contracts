@@ -75,6 +75,39 @@ final class CostPredictionTest extends TestCase
         self::assertSame(4 * 1_000 + 10_000 + 4 * (1_000 + 6_000), $prediction->worstCaseMs);
     }
 
+    public function testTheScriptsOfSeveralPlatformsAddUpAndListEachLoopOnce(): void
+    {
+        $linux = CostPrediction::of($this->splitOf(4, 2), 10, 1_000, 0, 4);
+        $windows = CostPrediction::of($this->splitOf(3, 0), 6, 1_000, 0, 4);
+
+        $sum = $linux->plus($windows, 0);
+
+        self::assertSame(16, $sum->checks);
+        self::assertSame([['line' => 7, 'bound' => 4, 'depth' => 0], ['line' => 9, 'bound' => 2, 'depth' => 1]], $sum->loops, 'the loop at line 7 once, with the larger bound');
+        self::assertSame($linux->unrolledIterations + $windows->unrolledIterations, $sum->unrolledIterations);
+        self::assertSame($linux->nonLinear + $windows->nonLinear, $sum->nonLinear);
+        self::assertSame($linux->divisionsInLoops + $windows->divisionsInLoops, $sum->divisionsInLoops);
+        self::assertSame($linux->cases + $windows->cases, $sum->cases);
+        self::assertSame($linux->worstCaseMs + $windows->worstCaseMs, $sum->worstCaseMs);
+        self::assertFalse($sum->capped);
+    }
+
+    public function testTheSumOfTheScriptsOfOneMethodIsCutByItsBudget(): void
+    {
+        $first = CostPrediction::of($this->splitOf(4, 2), 10, 1_000, 100_000, 4);
+        $second = CostPrediction::of($this->splitOf(4, 2), 10, 1_000, 100_000, 4);
+        self::assertFalse($first->capped, '60 s each');
+
+        $sum = $first->plus($second, 100_000);
+        self::assertSame(100_000, $sum->worstCaseMs, 'both share the budget of the method');
+        self::assertTrue($sum->capped);
+
+        $capped = CostPrediction::of($this->splitOf(4, 2), 10, 1_000, 30_000, 4);
+        $withCapped = $capped->plus(CostPrediction::of($this->splitOf(1, 0), 2, 1_000, 30_000, 4), 30_000);
+        self::assertSame(30_000, $withCapped->worstCaseMs);
+        self::assertTrue($withCapped->capped);
+    }
+
     public function testThePredictionDoesNotDependOnTheMachine(): void
     {
         $first = CostPrediction::of($this->splitOf(8, 0), 20, 10_000, 60_000);

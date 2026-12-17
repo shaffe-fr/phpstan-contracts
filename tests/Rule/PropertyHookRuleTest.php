@@ -21,7 +21,7 @@ final class PropertyHookRuleTest extends RuleTestCase
     public static function getAdditionalConfigFiles(): array
     {
         // Property hooks exist from PHP 8.4 on, whatever PHP runs the test.
-        return [__DIR__ . '/../../extension.neon', __DIR__ . '/../config/default.neon', __DIR__ . '/../config/php84.neon'];
+        return [__DIR__ . '/../../extension.neon', __DIR__ . '/../config/default.neon', __DIR__ . '/../config/php84.neon', __DIR__ . '/../config/platform-checks.neon'];
     }
 
     protected function getRule(): Rule

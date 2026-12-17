@@ -94,6 +94,10 @@ services:
 			methodBudgetMs: %contracts.methodBudgetMs%
 			rememberUndecided: %contracts.rememberUndecided%
 	-
+		class: PhpstanContracts\Rule\PlatformProofs
+		arguments:
+			checkIndependence: %contracts.checkPlatformIndependence%
+	-
 		class: PhpstanContracts\Rule\VerifyContractRule
 		arguments:
 			timeoutMs: %contracts.timeoutMs%

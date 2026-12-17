@@ -34,7 +34,7 @@ abstract class RuleFixtureTestCase extends RuleTestCase
         putenv('UNIQUE_TEST_TOKEN');
         unset($_ENV['UNIQUE_TEST_TOKEN'], $_SERVER['UNIQUE_TEST_TOKEN']);
 
-        return [__DIR__ . '/../../extension.neon', __DIR__ . '/../config/' . static::configFile()];
+        return [__DIR__ . '/../../extension.neon', __DIR__ . '/../config/' . static::configFile(), __DIR__ . '/../config/platform-checks.neon'];
     }
 
     protected static function configFile(): string

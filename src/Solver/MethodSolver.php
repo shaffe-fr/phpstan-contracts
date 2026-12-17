@@ -39,12 +39,22 @@ final class MethodSolver
     }
 
     /**
+     * A budget of `contracts.methodBudgetMs` that starts now, for a method whose proof is several scripts:
+     * one for each group of platforms, all of them within the time of the one method.
+     */
+    public function budget(): MethodBudget
+    {
+        return new MethodBudget($this->clock, $this->methodBudgetMs);
+    }
+
+    /**
+     * @param MethodBudget|null $budget the budget of the method, shared by the scripts of its groups of platforms; a new one when null
      * @throws SolverFailure a genuine failure of the solver
      * @throws RunBudgetExhausted when the run budget was spent before the first question
      */
-    public function solve(Encoding $encoding): MethodAnswer
+    public function solve(Encoding $encoding, ?MethodBudget $budget = null): MethodAnswer
     {
-        $budget = new MethodBudget($this->clock, $this->methodBudgetMs);
+        $budget ??= $this->budget();
         $checkCount = $this->renderer->checkCount($encoding);
 
         // A warm proof cache answers the whole method from the script of the main run alone: the

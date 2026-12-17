@@ -86,6 +86,43 @@ final readonly class CostPrediction
     }
 
     /**
+     * The prediction of a method whose proof is several scripts, one for each group of platforms: the sum
+     * of the two. A loop that both scripts unroll is listed once, with the larger bound. The scripts share
+     * the budget of the method, so the sum of the worst cases is cut by that budget.
+     *
+     * @param int $methodBudgetMs the budget of the method, 0 for no limit
+     */
+    public function plus(self $other, int $methodBudgetMs): self
+    {
+        /** @var array<int, array{line: int, bound: int, depth: int}> $loops */
+        $loops = [];
+        foreach ([...$this->loops, ...$other->loops] as $loop) {
+            $known = $loops[$loop['line']] ?? null;
+            $loops[$loop['line']] = $known === null ? $loop : [
+                'line' => $loop['line'],
+                'bound' => max($known['bound'], $loop['bound']),
+                'depth' => min($known['depth'], $loop['depth']),
+            ];
+        }
+        ksort($loops);
+
+        // A capped prediction is already beyond the budget, so the sum is too.
+        $worst = $this->worstCaseMs + $other->worstCaseMs;
+        $capped = $this->capped || $other->capped || ($methodBudgetMs > 0 && $worst > $methodBudgetMs);
+
+        return new self(
+            $this->checks + $other->checks,
+            array_values($loops),
+            $this->unrolledIterations + $other->unrolledIterations,
+            $this->nonLinear + $other->nonLinear,
+            $this->divisionsInLoops + $other->divisionsInLoops,
+            $this->cases + $other->cases,
+            $capped && $methodBudgetMs > 0 ? $methodBudgetMs : $worst,
+            $capped,
+        );
+    }
+
+    /**
      * Whether the structure is one where Z3 is likely to leave checks undecided: an unrolled loop
      * whose body holds many divisions or modulos by a variable, see
      * {@see self::COSTLY_DIVISIONS_IN_LOOPS}. It is a risk, not a measure.

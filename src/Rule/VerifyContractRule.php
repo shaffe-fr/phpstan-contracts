@@ -27,7 +27,6 @@ use PhpstanContracts\Translate\Dependencies;
 use PhpstanContracts\Translate\Encoding;
 use PhpstanContracts\Translate\Lookups;
 use PhpstanContracts\Translate\LoopBounds;
-use PhpstanContracts\Translate\MethodEncoder;
 use PhpstanContracts\Translate\Obligation;
 use PhpstanContracts\Translate\ObligationKind;
 use PhpstanContracts\Translate\Platforms;
@@ -71,7 +70,7 @@ final class VerifyContractRule implements Rule
 
     public function __construct(
         private readonly ContractReader $contracts,
-        private readonly MethodEncoder $encoder,
+        private readonly PlatformProofs $proofs,
         private readonly ScriptRenderer $renderer,
         private readonly CheckRunner $z3,
         private readonly MethodSolver $solver,
@@ -159,7 +158,6 @@ final class VerifyContractRule implements Rule
     private function verify(InClassMethodNode $node, Scope $scope): array
     {
         $method = $node->getOriginalNode();
-        // One group, until the platforms are proved one by one: it covers every system the proofs cover.
         $platforms = $this->platforms->targets();
 
         try {
@@ -179,32 +177,69 @@ final class VerifyContractRule implements Rule
                 return [$this->error(self::BODILESS, 'contracts.unsupported', $method->getStartLine())];
             }
 
-            $encoding = $this->encoder->encode($node, $scope, $contract);
-            $prediction = CostPrediction::of($encoding, $this->renderer->checkCount($encoding), $this->timeoutMs, $this->methodBudgetMs, $this->parallelism);
-            $costly = $this->costWarnings && $prediction->isCostly()
-                ? [$this->error($this->explainer->costly($prediction, $encoding), 'contracts.costly', $method->getStartLine())]
+            // One proof for each group of platforms that share a script; a method that reads no platform value has one.
+            $proofs = $this->proofs->encode($node, $scope, $contract, $platforms);
+            if ($proofs->everyPlatformExcluded !== null) {
+                return [$this->error($proofs->everyPlatformExcluded, 'contracts.contradictoryRequires', $method->getStartLine())];
+            }
+
+            /** @var array<int, CostPrediction> $predictions by group */
+            $predictions = [];
+            $total = null;
+            $firstEncoding = null;
+            foreach ($proofs->groups as $index => $group) {
+                if ($group->encoding === null) {
+                    continue;
+                }
+                $predictions[$index] = CostPrediction::of($group->encoding, $this->renderer->checkCount($group->encoding), $this->timeoutMs, $this->methodBudgetMs, $this->parallelism);
+                $total = $total === null ? $predictions[$index] : $total->plus($predictions[$index], $this->methodBudgetMs);
+                $firstEncoding ??= $group->encoding;
+            }
+            $costly = $this->costWarnings && $total !== null && $firstEncoding !== null && $total->isCostly()
+                ? [$this->error($this->explainer->costly($total, $firstEncoding), 'contracts.costly', $method->getStartLine())]
                 : [];
             $label = ($scope->getClassReflection()?->getName() ?? '') . '::' . $method->name->toString();
-            try {
-                $answer = $this->solver->solve($encoding);
-            } catch (RunBudgetExhausted $exhausted) {
-                $this->timingReport->append($label, $scope->getFile(), $prediction, null, 'runExhausted');
 
-                return [...$costly, ...$this->report->errors([GroupOutcome::runBudget($platforms, $this->runBudgetMessage($exhausted, $prediction), $method->getStartLine())])];
-            } catch (SolverFailure $failure) {
-                return [...$costly, ...$this->report->errors([GroupOutcome::solverFailure($platforms, $failure->getMessage(), $method->getStartLine())])];
+            // contracts.methodBudgetMs is the time of the method: its groups share it, in canonical order.
+            $budget = $this->solver->budget();
+            /** @var array<int, MethodAnswer|GroupOutcome> $answers by group */
+            $answers = [];
+            foreach ($proofs->groups as $index => $group) {
+                if ($group->encoding === null) {
+                    $rejection = $group->rejection ?? throw new LogicException('A group of platforms has an encoding or a refusal.');
+                    $answers[$index] = GroupOutcome::rejected($group->platforms, $rejection->getMessage(), $rejection->identifier, $rejection->errorLine, $rejection->offersPlatformHint);
+                    continue;
+                }
+                try {
+                    $answers[$index] = $this->solver->solve($group->encoding, $budget);
+                } catch (RunBudgetExhausted $exhausted) {
+                    $this->timingReport->append($label, $scope->getFile(), $predictions[$index], null, 'runExhausted', $group->platforms, $platforms);
+                    $answers[$index] = GroupOutcome::runBudget($group->platforms, $this->runBudgetMessage($exhausted, $predictions[$index]), $method->getStartLine());
+                } catch (SolverFailure $failure) {
+                    $answers[$index] = GroupOutcome::solverFailure($group->platforms, $failure->getMessage(), $method->getStartLine());
+                }
             }
         } catch (VerificationRejected $rejected) {
             return $this->report->errors([GroupOutcome::rejected($platforms, $rejected->getMessage(), $rejected->identifier, $rejected->errorLine, $rejected->offersPlatformHint)]);
         }
 
-        $this->timingReport->append($label, $scope->getFile(), $prediction, $answer, match (true) {
-            $this->methodBudgetMs === 0 => 'unlimited',
-            $answer->budgetExhausted || $answer->notTried() > 0 => 'exhausted',
-            default => 'within',
-        });
+        $outcomes = [];
+        foreach ($proofs->groups as $index => $group) {
+            $answer = $answers[$index];
+            if ($answer instanceof GroupOutcome) {
+                $outcomes[] = $answer;
+                continue;
+            }
+            $encoding = $group->encoding ?? throw new LogicException('A solved group of platforms has an encoding.');
+            $this->timingReport->append($label, $scope->getFile(), $predictions[$index], $answer, match (true) {
+                $this->methodBudgetMs === 0 => 'unlimited',
+                $answer->budgetExhausted || $answer->notTried() > 0 => 'exhausted',
+                default => 'within',
+            }, $group->platforms, $platforms);
+            $outcomes[] = GroupOutcome::checked($group->platforms, $this->interpret($encoding, $answer, $predictions[$index], $method->getStartLine()));
+        }
 
-        return [...$costly, ...$this->report->errors([GroupOutcome::checked($platforms, $this->interpret($encoding, $answer, $prediction, $method->getStartLine()))])];
+        return [...$costly, ...$this->report->errors($outcomes)];
     }
 
     /**

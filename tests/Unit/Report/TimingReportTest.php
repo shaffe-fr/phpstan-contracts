@@ -10,6 +10,7 @@ use PhpstanContracts\Solver\MethodAnswer;
 use PhpstanContracts\Solver\SolverResult;
 use PhpstanContracts\Solver\UnknownReason;
 use PhpstanContracts\Solver\Verdict;
+use PhpstanContracts\Translate\Platform;
 use FilesystemIterator;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
@@ -71,6 +72,26 @@ final class TimingReportTest extends TestCase
         $second = json_decode($lines[1], true, 512, JSON_THROW_ON_ERROR);
         self::assertSame(['main' => 0, 'retry' => 0, 'split' => 0], $second['measuredMs']);
         self::assertSame('runExhausted', $second['budget']);
+    }
+
+    public function testEachLineNamesThePlatformsOfItsProofAndTheSystemsTheRunCovers(): void
+    {
+        $path = $this->directory . '/report.jsonl';
+        $report = new TimingReport($path);
+
+        $report->append('App\\Cart::total', '/app/Cart.php', $this->prediction(), null, 'within', [Platform::Linux, Platform::MacOs], [Platform::Linux, Platform::MacOs, Platform::Windows]);
+        $report->append('App\\Cart::total', '/app/Cart.php', $this->prediction(), null, 'within', [Platform::Windows], [Platform::Linux, Platform::MacOs, Platform::Windows]);
+
+        $lines = file($path, FILE_IGNORE_NEW_LINES);
+        self::assertIsArray($lines);
+        self::assertCount(2, $lines, 'one line per proof');
+        $first = json_decode($lines[0], true, 512, JSON_THROW_ON_ERROR);
+        self::assertIsArray($first);
+        self::assertSame(['linux', 'macos'], $first['platforms']);
+        self::assertSame(['linux', 'macos', 'windows'], $first['targets']);
+        $second = json_decode($lines[1], true, 512, JSON_THROW_ON_ERROR);
+        self::assertIsArray($second);
+        self::assertSame(['windows'], $second['platforms']);
     }
 
     public function testWithoutAPathNothingIsWritten(): void

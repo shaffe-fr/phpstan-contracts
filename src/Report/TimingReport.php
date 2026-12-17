@@ -6,11 +6,13 @@ namespace PhpstanContracts\Report;
 
 use PhpstanContracts\Solver\MethodAnswer;
 use PhpstanContracts\Solver\Verdict;
+use PhpstanContracts\Translate\Platform;
 
 /**
- * Appends one JSON line per verified method to a file, with what the encoder predicted and the
- * milliseconds that the solver took. It is the only place where measured time appears: a diagnostic
- * is cached per file by PHPStan and must say the same thing on every run.
+ * Appends one JSON line per proof of a verified method to a file, with what the encoder predicted, the
+ * milliseconds that the solver took, the platforms the proof is for and the systems the run covers. A
+ * method has one proof for each group of platforms that share a script. It is the only place where
+ * measured time appears: a diagnostic is cached per file by PHPStan and must say the same thing on every run.
  *
  * The lines are appended under an exclusive lock, so that the workers of a parallel run can write to
  * the same file. The file is never truncated: delete it before a run to start a new report. A report
@@ -30,8 +32,10 @@ final class TimingReport
 
     /**
      * @param 'unlimited'|'within'|'exhausted'|'runExhausted' $budget
+     * @param list<Platform> $platforms the platforms this proof is for
+     * @param list<Platform> $targets the systems the proofs cover, from contracts.platforms
      */
-    public function append(string $method, string $file, CostPrediction $prediction, ?MethodAnswer $answer, string $budget): void
+    public function append(string $method, string $file, CostPrediction $prediction, ?MethodAnswer $answer, string $budget, array $platforms = [], array $targets = []): void
     {
         if ($this->path === null || $this->path === '') {
             return;
@@ -61,6 +65,8 @@ final class TimingReport
             ],
             'verdicts' => $verdicts,
             'budget' => $budget,
+            'platforms' => array_map(static fn (Platform $platform): string => $platform->value, $platforms),
+            'targets' => array_map(static fn (Platform $platform): string => $platform->value, $targets),
         ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         if ($line === false) {
             return;

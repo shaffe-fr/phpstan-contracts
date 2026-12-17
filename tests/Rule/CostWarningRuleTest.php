@@ -86,6 +86,8 @@ final class CostWarningRuleTest extends RuleFixtureTestCase
             self::assertSame(['checks', 'loops', 'unrolledIterations', 'nonLinear', 'divisionsInLoops', 'cases', 'worstCaseMs', 'capped'], array_keys($record['predicted']));
             self::assertSame(['main', 'retry', 'split'], array_keys($record['measuredMs']));
             self::assertSame(['sat', 'unsat', 'unknown', 'notTried', 'remembered'], array_keys($record['verdicts']));
+            self::assertSame(['linux', 'macos', 'windows'], $record['platforms'], 'a method that reads no platform value has one proof for every system');
+            self::assertSame(['linux', 'macos', 'windows'], $record['targets']);
             self::assertSame('exhausted', $record['budget'], 'a budget of 1 ms is spent by any run');
             self::assertSame(1, $record['predicted']['worstCaseMs'], 'the worst case is cut by the budget');
             self::assertTrue($record['predicted']['capped']);

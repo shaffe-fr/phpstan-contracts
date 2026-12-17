@@ -180,6 +180,27 @@ final class MethodSolverTest extends TestCase
         self::assertSame([], $this->runner->remembered);
     }
 
+    public function testTheScriptsOfOneMethodShareItsBudgetInTheOrderTheyAreSolved(): void
+    {
+        $deadlines = [];
+        $this->runner->onRun = function (string $script, int $count, ?int $deadline) use (&$deadlines): array {
+            $deadlines[] = $deadline;
+            $this->clock->advance(600);
+
+            return [new SolverResult(Verdict::Unsat), new SolverResult(Verdict::Unsat), new SolverResult(Verdict::Unsat)];
+        };
+        $solver = $this->solver(methodBudgetMs: 1_000);
+        $budget = $solver->budget();
+
+        $first = $solver->solve($this->encoding(false), $budget);
+        $second = $solver->solve($this->encoding(false), $budget);
+
+        self::assertSame([11_000, 11_000], $deadlines, 'one deadline for both scripts, from the start of the method');
+        self::assertFalse($first->budgetExhausted);
+        self::assertTrue($second->budgetExhausted, 'the second script spent what was left');
+        self::assertFalse($solver->solve($this->encoding(false))->budgetExhausted, 'without a budget, a script gets a budget of its own');
+    }
+
     public function testEveryRetryAndSplitGetsTheDeadlineOfTheMethod(): void
     {
         $deadlines = [];

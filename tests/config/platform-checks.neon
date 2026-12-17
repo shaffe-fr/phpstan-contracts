@@ -1,0 +1,6 @@
+parameters:
+	contracts:
+		# Every rule test encodes each verified method again with fresh memos and requires the same scripts:
+		# under the other platforms for a method that read no platform value, in another order of the
+		# platforms for one that did. A difference is a bug of the translation, reported as an internal error.
+		checkPlatformIndependence: true
