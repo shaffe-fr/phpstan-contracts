@@ -6,8 +6,11 @@ namespace PhpstanContracts\Tests\Rule;
 
 use PhpstanContracts\Attribute\Throws;
 use PhpstanContracts\Examples\RealWorld\DiscountSplit;
+use PhpstanContracts\Examples\RealWorld\ExchangeRate;
 use PhpstanContracts\Examples\RealWorld\OrderLines;
 use PhpstanContracts\Examples\RealWorld\OrderTotals;
+use PhpstanContracts\Examples\RealWorld\ShippingRates;
+use PhpstanContracts\Examples\RealWorld\UnitConversion;
 use PhpstanContracts\Examples\RealWorld\VatSplit;
 use PhpstanContracts\Tests\Fixtures\CrossFile\CrossFileReplay;
 use PhpstanContracts\Tests\Fixtures\ReplayFixture;
@@ -66,12 +69,12 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
     }
 
     /**
-     * The loop and list examples. The solver may print another valid counterexample on another
+     * The loop, list, map and union examples. The solver may print another valid counterexample on another
      * platform, so the test does not pin the values: it replays whichever one is reported.
      */
     public function testEveryExampleCounterexampleIsReproducedByPhp(): void
     {
-        $diagnostics = $this->diagnose([DiscountSplit::class, OrderTotals::class, OrderLines::class, VatSplit::class]);
+        $diagnostics = $this->diagnose([DiscountSplit::class, OrderTotals::class, OrderLines::class, VatSplit::class, UnitConversion::class, ExchangeRate::class, ShippingRates::class]);
         $replayed = [];
 
         foreach ($diagnostics as $class => $methods) {
@@ -95,6 +98,10 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
             'withLineBroken contracts.returnType',
             'totalBroken contracts.loopBound',
             'splitBroken contracts.ensuresViolated',
+            'toKilogramsBroken contracts.undefinedKey',
+            'summaryBroken contracts.intKey',
+            'withMarginBroken contracts.ensuresViolated',
+            'rateForBroken contracts.undefinedKey',
         ], $replayed);
     }
 
@@ -106,6 +113,7 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
         'contracts.returnType',
         'contracts.overflow',
         'contracts.undefinedKey',
+        'contracts.intKey',
         'contracts.requiresViolated',
         'contracts.unexpectedThrow',
         'contracts.throwsViolated',
