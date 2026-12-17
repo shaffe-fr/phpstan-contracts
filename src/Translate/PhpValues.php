@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhpstanContracts\Translate;
 
 use PhpParser\Node\Scalar\Float_;
+use PhpstanContracts\Exception\InvariantViolation;
 use Throwable;
 
 /**
@@ -40,6 +41,8 @@ final class PhpValues
         });
         try {
             $result = $operation();
+        } catch (InvariantViolation $violation) {
+            throw $violation;
         } catch (Throwable $thrown) {
             if (str_contains($thrown->getMessage(), 'next element is already occupied')) {
                 throw new ConstantRefusal(RefusalRule::NextElementOccupied, sprintf(

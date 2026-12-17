@@ -37,4 +37,10 @@ interface MemberSource
      * Whether a global constant of that name, other than one built into PHP or an extension, exists.
      */
     public function hasUserConstant(string $name, ?string $namespace): bool;
+
+    /**
+     * The value of a modelled platform constant ({@see PlatformConstants}) on the platform of the encoding
+     * in progress, through {@see Lookups::platformConstant()}, which records the read.
+     */
+    public function platformConstant(string $name): string;
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhpstanContracts\Translate;
 
+use PhpstanContracts\Exception\InvariantViolation;
 use PhpstanContracts\Exception\VerificationRejected;
 use PhpParser\Comment\Doc;
 use PhpParser\Node;
@@ -656,6 +657,8 @@ final class PhpDocReads
                 if ($extension->resolve($node, $scope) !== null) {
                     return $extension::class;
                 }
+            } catch (InvariantViolation $violation) {
+                throw $violation;
             } catch (Throwable) {
                 // It did not answer for this scope; it could answer for the real one.
                 return $extension::class;

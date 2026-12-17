@@ -10,6 +10,7 @@ use PhpParser\Node\Name;
 use PhpParser\Node\Stmt;
 use PHPStan\BetterReflection\Reflection\ReflectionClass as BetterClass;
 use PHPStan\BetterReflection\Reflection\ReflectionEnum as BetterEnum;
+use PhpstanContracts\Exception\InvariantViolation;
 use PHPStan\Reflection\ClassReflection;
 use Throwable;
 
@@ -398,6 +399,11 @@ final class ConstantEvaluator implements MemberSource
         }
 
         return !$this->lookups->getConstant($fq, null)->isBuiltin()->yes();
+    }
+
+    public function platformConstant(string $name): string
+    {
+        return $this->lookups->platformConstant($name);
     }
 
     // ----- Members -----
@@ -1080,7 +1086,8 @@ final class ConstantEvaluator implements MemberSource
     }
 
     /**
-     * Turns any throwable other than a refusal into a `host-unexpected` refusal: fail closed.
+     * Turns any throwable other than a refusal into a `host-unexpected` refusal: fail closed. A failed
+     * bug check ({@see InvariantViolation}) is not a refusal and goes through.
      *
      * @template T
      * @param callable(): T $compute
@@ -1090,6 +1097,8 @@ final class ConstantEvaluator implements MemberSource
     {
         try {
             return $compute();
+        } catch (InvariantViolation $violation) {
+            throw $violation;
         } catch (ConstantRefusal $refusal) {
             self::$coverage[$refusal->rule->value] = (self::$coverage[$refusal->rule->value] ?? 0) + 1;
             throw $refusal;

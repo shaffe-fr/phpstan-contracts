@@ -9,6 +9,7 @@ use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
+use PhpstanContracts\Exception\InvariantViolation;
 use PHPStan\Reflection\ClassReflection;
 use Throwable;
 
@@ -167,6 +168,8 @@ final class FileCheck
         // no error handler receives; that is the file's diagnostic, which the loop below reports.
         try {
             $tokens = @token_get_all($file->code);
+        } catch (InvariantViolation $violation) {
+            throw $violation;
         } catch (Throwable $error) {
             return new ConstantRefusal(RefusalRule::FileUnreadable, sprintf('the extension cannot read that file: %s. Fix the file so that it can be read and parsed.', $error->getMessage()));
         }
@@ -978,6 +981,8 @@ final class FileCheck
             if ($statement instanceof Stmt\ClassLike && $statement->namespacedName !== null) {
                 try {
                     $failure = $check($statement, $this->resolvable($statement));
+                } catch (InvariantViolation $violation) {
+                    throw $violation;
                 } catch (ConstantRefusal $refusal) {
                     $failure = $refusal;
                 } catch (Throwable $thrown) {

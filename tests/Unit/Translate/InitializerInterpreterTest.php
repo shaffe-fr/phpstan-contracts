@@ -236,6 +236,11 @@ final class InitializerInterpreterTest extends TestCase
             {
                 return false;
             }
+
+            public function platformConstant(string $name): string
+            {
+                throw new RuntimeException('the platform constant ' . $name . ' is read');
+            }
         };
 
         return (new InitializerInterpreter($source))->evaluate(self::parse($code), new EvaluationScope('K', null, null), 'The initializer of K::C');

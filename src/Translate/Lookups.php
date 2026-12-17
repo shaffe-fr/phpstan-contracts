@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhpstanContracts\Translate;
 
 use PhpParser\Node\Name;
+use PhpstanContracts\Exception\InvariantViolation;
 use PHPStan\Reflection\ClassReflection;
 use PHPStan\Reflection\ConstantReflection;
 use PHPStan\Reflection\FunctionReflection;
@@ -25,13 +26,21 @@ use PHPStan\Reflection\ReflectionProvider;
  * Results kept across methods by a service (a memo) must carry what computing them read,
  * otherwise the next method that hits the memo records nothing: {@see capture()} returns
  * it and {@see replay()} records it again.
+ *
+ * It also holds the platform of the encoding in progress ({@see onPlatform()}). The translation
+ * reads a value that differs between platforms only through {@see platformConstant()}, which
+ * records the read like the other inputs, so a result kept across methods tells whether it holds
+ * on one platform only.
  */
 final class Lookups
 {
-    /** @var array{files: array<string, string>, missingClasses: array<string, string>, symbols: array<string, string>} what is being recorded */
+    /** the platform of the encoding in progress, null outside one */
+    private ?Platform $platform = null;
+
+    /** @var array{files: array<string, string>, missingClasses: array<string, string>, symbols: array<string, string>, platformReads: array<string, string>} what is being recorded */
     private array $frame;
 
-    /** @var list<array{files: array<string, string>, missingClasses: array<string, string>, symbols: array<string, string>}> the frames of the enclosing capture() calls, outermost first */
+    /** @var list<array{files: array<string, string>, missingClasses: array<string, string>, symbols: array<string, string>, platformReads: array<string, string>}> the frames of the enclosing capture() calls, outermost first */
     private array $enclosing = [];
 
     public function __construct(private readonly ReflectionProvider $reflection)
@@ -107,6 +116,53 @@ final class Lookups
     }
 
     /**
+     * Runs $run as the encoding for $platform, and restores the previous state afterwards, also when
+     * $run throws. Encodings do not nest: each platform is encoded on its own.
+     *
+     * @template T
+     * @param callable(): T $run
+     * @return T
+     */
+    public function onPlatform(Platform $platform, callable $run): mixed
+    {
+        if ($this->platform !== null) {
+            throw new InvariantViolation(sprintf(
+                'The encoding for %s started inside the encoding for %s: encodings for platforms do not nest.',
+                $platform->label(),
+                $this->platform->label(),
+            ));
+        }
+        $this->platform = $platform;
+        try {
+            return $run();
+        } finally {
+            $this->platform = null;
+        }
+    }
+
+    /**
+     * The platform of the encoding in progress.
+     */
+    public function platform(): Platform
+    {
+        return $this->platform ?? throw new InvariantViolation('No platform is set: a value that depends on the platform was asked for outside Lookups::onPlatform().');
+    }
+
+    /**
+     * The value of a modelled platform constant on the platform of the encoding in progress. The read
+     * is recorded, so that a result computed from it is kept for that platform only.
+     */
+    public function platformConstant(string $name): string
+    {
+        $platform = $this->platform();
+        $value = PlatformConstants::valueOn($name, $platform);
+        $read = $platform->value . ':' . $name;
+        $this->top()['platformReads'][$read] = $read;
+
+        return $value;
+    }
+
+    /**
      * For a file read directly rather than through reflection.
      */
     public function recordFile(string $path): void
@@ -146,23 +202,31 @@ final class Lookups
         } finally {
             $captured = self::dependenciesOf($this->frame);
             $this->frame = array_pop($this->enclosing);
-            $this->replay($captured);
+            $this->record($captured);
         }
 
         return [$result, $captured];
     }
 
+    /**
+     * Records again what a result kept across methods read. A result that read the values of another
+     * platform than the current one must not be reused: its memo is not keyed by platform, which is a bug.
+     */
     public function replay(Dependencies $dependencies): void
     {
-        foreach ($dependencies->files as $file) {
-            $this->recordFile($file);
+        if ($this->platform !== null) {
+            foreach ($dependencies->platformReads as $read) {
+                $computedFor = Platform::from(strstr($read, ':', true) ?: $read);
+                if ($computedFor !== $this->platform) {
+                    throw new InvariantViolation(sprintf(
+                        'A result computed for %s was reused for %s: its memo is not keyed by platform.',
+                        $computedFor->label(),
+                        $this->platform->label(),
+                    ));
+                }
+            }
         }
-        foreach ($dependencies->missingClasses as $name) {
-            $this->top()['missingClasses'][strtolower($name)] = $name;
-        }
-        foreach ($dependencies->symbols as $symbol) {
-            $this->recordSymbol($symbol);
-        }
+        $this->record($dependencies);
     }
 
     /**
@@ -175,7 +239,7 @@ final class Lookups
         $this->enclosing = [];
         $this->frame = self::emptyFrame();
         foreach ($frames as $frame) {
-            $this->replay(self::dependenciesOf($frame));
+            $this->record(self::dependenciesOf($frame));
         }
         $drained = self::dependenciesOf($this->frame);
         $this->frame = self::emptyFrame();
@@ -200,13 +264,33 @@ final class Lookups
         return [$current . '\\' . $written, $written];
     }
 
+    /**
+     * Adds what was read to the current frame, with no check: a frame merged into the enclosing one,
+     * or drained, is not a result reused.
+     */
+    private function record(Dependencies $dependencies): void
+    {
+        foreach ($dependencies->files as $file) {
+            $this->recordFile($file);
+        }
+        foreach ($dependencies->missingClasses as $name) {
+            $this->top()['missingClasses'][strtolower($name)] = $name;
+        }
+        foreach ($dependencies->symbols as $symbol) {
+            $this->recordSymbol($symbol);
+        }
+        foreach ($dependencies->platformReads as $read) {
+            $this->top()['platformReads'][$read] = $read;
+        }
+    }
+
     private function recordSymbol(string $symbol): void
     {
         $this->top()['symbols'][$symbol] = $symbol;
     }
 
     /**
-     * @return array{files: array<string, string>, missingClasses: array<string, string>, symbols: array<string, string>}
+     * @return array{files: array<string, string>, missingClasses: array<string, string>, symbols: array<string, string>, platformReads: array<string, string>}
      */
     private function &top(): array
     {
@@ -214,18 +298,23 @@ final class Lookups
     }
 
     /**
-     * @return array{files: array<string, string>, missingClasses: array<string, string>, symbols: array<string, string>}
+     * @return array{files: array<string, string>, missingClasses: array<string, string>, symbols: array<string, string>, platformReads: array<string, string>}
      */
     private static function emptyFrame(): array
     {
-        return ['files' => [], 'missingClasses' => [], 'symbols' => []];
+        return ['files' => [], 'missingClasses' => [], 'symbols' => [], 'platformReads' => []];
     }
 
     /**
-     * @param array{files: array<string, string>, missingClasses: array<string, string>, symbols: array<string, string>} $frame
+     * @param array{files: array<string, string>, missingClasses: array<string, string>, symbols: array<string, string>, platformReads: array<string, string>} $frame
      */
     private static function dependenciesOf(array $frame): Dependencies
     {
-        return new Dependencies(array_values($frame['files']), array_values($frame['missingClasses']), array_values($frame['symbols']));
+        return new Dependencies(
+            array_values($frame['files']),
+            array_values($frame['missingClasses']),
+            array_values($frame['symbols']),
+            array_values($frame['platformReads']),
+        );
     }
 }
