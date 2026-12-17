@@ -370,7 +370,8 @@ final class ValueFormatter
      */
     private function quote(string $bytes): string
     {
-        if (preg_match('/^[\x20-\x7E]*$/', $bytes) === 1) {
+        // \z, not $: $ also matches before a final line break, which would be printed raw.
+        if (preg_match('/^[\x20-\x7E]*\z/', $bytes) === 1) {
             return "'" . str_replace(['\\', "'"], ['\\\\', "\\'"], $bytes) . "'";
         }
 

@@ -75,6 +75,7 @@ final class ValueFormatterTest extends TestCase
         yield 'a hidden file name' => ['".jpg"', "'.jpg'"];
         yield 'a non-ASCII byte makes it a double-quoted literal' => ['"\u{c2}\u{a3}"', '"\xC2\xA3"'];
         yield 'NUL byte' => ['"a\u{0}b"', '"a\x00b"'];
+        yield 'a final line break is escaped' => ['"ab\u{a}"', '"ab\x0A"'];
         yield 'dollar sign is escaped in a double-quoted literal' => ['"$\u{e9}"', '"\$\xE9"'];
     }
 
