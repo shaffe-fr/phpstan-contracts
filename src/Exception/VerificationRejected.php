@@ -15,6 +15,11 @@ class VerificationRejected extends RuntimeException
         string $message,
         public readonly int $errorLine,
         public readonly string $identifier = 'contracts.unsupported',
+        /**
+         * Whether a report that names the platforms may advise turning the failing ones off. It is `false`
+         * for a rejection whose fix works on every platform.
+         */
+        public readonly bool $offersPlatformHint = true,
     ) {
         parent::__construct($message);
     }

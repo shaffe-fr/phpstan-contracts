@@ -8,6 +8,9 @@ use PhpstanContracts\Contract\ContractReader;
 use PhpstanContracts\Exception\VerificationRejected;
 use PhpstanContracts\Report\CostPrediction;
 use PhpstanContracts\Report\CounterexampleFormatter;
+use PhpstanContracts\Report\Finding;
+use PhpstanContracts\Report\GroupOutcome;
+use PhpstanContracts\Report\PlatformReport;
 use PhpstanContracts\Report\TimingReport;
 use PhpstanContracts\Report\UnknownExplainer;
 use PhpstanContracts\Solver\MethodAnswer;
@@ -59,6 +62,8 @@ final class VerifyContractRule implements Rule
 
     private readonly UnknownExplainer $explainer;
 
+    private readonly PlatformReport $report;
+
     /**
      * The problem with the numbers of the PHP that runs PHPStan, if any (see {@see HostNumbers}).
      */
@@ -84,6 +89,7 @@ final class VerifyContractRule implements Rule
         // The translation uses these two numbers; they are checked here, where the other settings of the rule are.
         LoopBounds::validateLimits($loopUnroll, $maxLoopUnroll);
         $this->explainer = new UnknownExplainer();
+        $this->report = new PlatformReport($platforms);
         $this->hostProblem = HostNumbers::problem(PHP_INT_SIZE, PHP_FLOAT_DIG, PHP_FLOAT_EPSILON, PHP_FLOAT_MAX, PHP_FLOAT_MIN);
     }
 
@@ -153,6 +159,8 @@ final class VerifyContractRule implements Rule
     private function verify(InClassMethodNode $node, Scope $scope): array
     {
         $method = $node->getOriginalNode();
+        // One group, until the platforms are proved one by one: it covers every system the proofs cover.
+        $platforms = $this->platforms->targets();
 
         try {
             $contract = $this->contracts->read($method);
@@ -182,12 +190,12 @@ final class VerifyContractRule implements Rule
             } catch (RunBudgetExhausted $exhausted) {
                 $this->timingReport->append($label, $scope->getFile(), $prediction, null, 'runExhausted');
 
-                return [...$costly, $this->error($this->runBudgetMessage($exhausted, $prediction), 'contracts.unknown', $method->getStartLine())];
+                return [...$costly, ...$this->report->errors([GroupOutcome::runBudget($platforms, $this->runBudgetMessage($exhausted, $prediction), $method->getStartLine())])];
             } catch (SolverFailure $failure) {
-                return [...$costly, $this->error($failure->getMessage(), 'contracts.solver', $method->getStartLine())];
+                return [...$costly, ...$this->report->errors([GroupOutcome::solverFailure($platforms, $failure->getMessage(), $method->getStartLine())])];
             }
         } catch (VerificationRejected $rejected) {
-            return [$this->error($rejected->getMessage(), $rejected->identifier, $rejected->errorLine)];
+            return $this->report->errors([GroupOutcome::rejected($platforms, $rejected->getMessage(), $rejected->identifier, $rejected->errorLine, $rejected->offersPlatformHint)]);
         }
 
         $this->timingReport->append($label, $scope->getFile(), $prediction, $answer, match (true) {
@@ -196,33 +204,35 @@ final class VerifyContractRule implements Rule
             default => 'within',
         });
 
-        return [...$costly, ...$this->interpret($encoding, $answer, $prediction, $method->getStartLine())];
+        return [...$costly, ...$this->report->errors([GroupOutcome::checked($platforms, $this->interpret($encoding, $answer, $prediction, $method->getStartLine()))])];
     }
 
     /**
-     * @return list<IdentifierRuleError>
+     * What the answer says about each check of the method, in the order the checks are reported. The
+     * checks that hold are findings too: a report that compares platforms needs to know which ones prove
+     * a check.
+     *
+     * @return list<Finding>
      */
+
     private function interpret(Encoding $encoding, MethodAnswer $answer, CostPrediction $prediction, int $methodLine): array
     {
         $results = $answer->results;
         $undecidedLengths = $answer->undecidedLengths;
         $forecast = $this->explainer->forecast($prediction, $answer->notTried());
         $cursor = 0;
-        $errors = [];
+        $findings = [];
 
         $assumptions = $results[$cursor++]->verdict;
         if ($assumptions === Verdict::Unsat) {
-            return [$this->error(
-                'The preconditions are contradictory: no input satisfies the parameter types and #[Requires], so every proof would be vacuous.',
-                'contracts.contradictoryRequires',
-                $methodLine,
-            )];
+            return [Finding::contradictory($methodLine)];
         }
         if ($assumptions === Verdict::Unknown) {
-            $errors[] = $this->error(
-                $this->unknownMessage($results[0], 'the satisfiability of the parameter types and #[Requires], so every proof of this method may be vacuous'),
+            $findings[] = Finding::unknown(
                 'contracts.unknown',
                 $methodLine,
+                'The satisfiability of the parameter types and #[Requires].',
+                $this->unknownMessage($results[0], 'the satisfiability of the parameter types and #[Requires], so every proof of this method may be vacuous'),
             );
         }
 
@@ -230,85 +240,63 @@ final class VerifyContractRule implements Rule
         foreach ($encoding->obligations as $position => $obligation) {
             $check = $cursor++;
             $result = $results[$check];
+            $description = $this->inIteration($this->describeObligation($obligation), $obligation);
+            $identifier = 'contracts.' . $obligation->kind->value;
             if ($reported[$position] !== true) {
+                // A copy that is not reported says nothing unless it holds: a failure of it is hidden behind the reported copy.
+                if ($result->verdict === Verdict::Unsat) {
+                    $findings[] = Finding::proven($identifier, $obligation->line, $description);
+                }
                 continue;
             }
 
-            if ($result->verdict === Verdict::Sat) {
-                $errors[] = $this->error(
-                    sprintf(
-                        '%s Counterexample: %s.',
-                        $this->inIteration($this->describeObligation($obligation), $obligation),
-                        $this->counterexample($encoding, $check, $result, false, $this->isBeyondShortLists($obligation)),
-                    ),
-                    'contracts.' . $obligation->kind->value,
-                    $obligation->line,
-                );
-            } elseif ($result->verdict === Verdict::Unknown) {
-                $errors[] = $this->undecided($encoding, $this->claimOf($obligation), $obligation->line, $result, $forecast, $undecidedLengths[$check] ?? []);
-            }
+            $findings[] = match ($result->verdict) {
+                Verdict::Sat => Finding::refuted($identifier, $obligation->line, $description, $this->counterexample($encoding, $check, $result, false, $this->isBeyondShortLists($obligation))),
+                Verdict::Unknown => Finding::unknown($identifier, $obligation->line, $description, $this->undecided($encoding, $this->claimOf($obligation), $result, $forecast, $undecidedLengths[$check] ?? [])),
+                Verdict::Unsat => Finding::proven($identifier, $obligation->line, $description),
+            };
         }
 
         foreach ($encoding->ensures as $ensures) {
             $check = $cursor++;
             $result = $results[$check];
+            $description = sprintf('Postcondition #[Ensures(\'%s\')] can be violated.', $ensures->source);
 
-            if ($result->verdict === Verdict::Sat) {
-                $errors[] = $this->error(
-                    sprintf(
-                        'Postcondition #[Ensures(\'%s\')] can be violated. Counterexample: %s.',
-                        $ensures->source,
-                        $this->counterexample($encoding, $check, $result, true),
-                    ),
-                    'contracts.ensuresViolated',
-                    $ensures->line,
-                );
-            } elseif ($result->verdict === Verdict::Unknown) {
-                $errors[] = $this->undecided($encoding, sprintf('#[Ensures(\'%s\')]', $ensures->source), $ensures->line, $result, $forecast, $undecidedLengths[$check] ?? []);
-            }
+            $findings[] = match ($result->verdict) {
+                Verdict::Sat => Finding::refuted('contracts.ensuresViolated', $ensures->line, $description, $this->counterexample($encoding, $check, $result, true)),
+                Verdict::Unknown => Finding::unknown('contracts.ensuresViolated', $ensures->line, $description, $this->undecided($encoding, sprintf('#[Ensures(\'%s\')]', $ensures->source), $result, $forecast, $undecidedLengths[$check] ?? [])),
+                Verdict::Unsat => Finding::proven('contracts.ensuresViolated', $ensures->line, $description),
+            };
         }
 
         foreach ($encoding->throwsChecks as $throws) {
             $check = $cursor++;
             $result = $results[$check];
             $declaration = sprintf('#[Throws(%s::class, when: \'%s\')]', $throws->class, $throws->when);
+            $description = sprintf('%s is violated: the method can return although the condition holds.', $declaration);
 
-            if ($result->verdict === Verdict::Sat) {
-                $errors[] = $this->error(
-                    sprintf(
-                        '%s is violated: the method can return although the condition holds. Counterexample: %s.',
-                        $declaration,
-                        $this->counterexample($encoding, $check, $result, true),
-                    ),
-                    'contracts.throwsViolated',
-                    $throws->line,
-                );
-            } elseif ($result->verdict === Verdict::Unknown) {
-                $errors[] = $this->undecided($encoding, $declaration, $throws->line, $result, $forecast, $undecidedLengths[$check] ?? []);
-            }
+            $findings[] = match ($result->verdict) {
+                Verdict::Sat => Finding::refuted('contracts.throwsViolated', $throws->line, $description, $this->counterexample($encoding, $check, $result, true)),
+                Verdict::Unknown => Finding::unknown('contracts.throwsViolated', $throws->line, $description, $this->undecided($encoding, $declaration, $result, $forecast, $undecidedLengths[$check] ?? [])),
+                Verdict::Unsat => Finding::proven('contracts.throwsViolated', $throws->line, $description),
+            };
         }
 
         $returnTypeCheck = $encoding->returnTypeCheck;
         if ($returnTypeCheck !== null) {
             $check = $cursor++;
             $result = $results[$check];
+            $identifier = 'contracts.' . $returnTypeCheck->kind->value;
+            $description = $this->describeObligation($returnTypeCheck);
 
-            if ($result->verdict === Verdict::Sat) {
-                $errors[] = $this->error(
-                    sprintf(
-                        '%s Counterexample: %s.',
-                        $this->describeObligation($returnTypeCheck),
-                        $this->counterexample($encoding, $check, $result, true),
-                    ),
-                    'contracts.' . $returnTypeCheck->kind->value,
-                    $returnTypeCheck->line,
-                );
-            } elseif ($result->verdict === Verdict::Unknown) {
-                $errors[] = $this->undecided($encoding, $this->claimOf($returnTypeCheck), $returnTypeCheck->line, $result, $forecast, $undecidedLengths[$check] ?? []);
-            }
+            $findings[] = match ($result->verdict) {
+                Verdict::Sat => Finding::refuted($identifier, $returnTypeCheck->line, $description, $this->counterexample($encoding, $check, $result, true)),
+                Verdict::Unknown => Finding::unknown($identifier, $returnTypeCheck->line, $description, $this->undecided($encoding, $this->claimOf($returnTypeCheck), $result, $forecast, $undecidedLengths[$check] ?? [])),
+                Verdict::Unsat => Finding::proven($identifier, $returnTypeCheck->line, $description),
+            };
         }
 
-        return $errors;
+        return $findings;
     }
 
     /**
@@ -494,12 +482,12 @@ final class VerifyContractRule implements Rule
     /**
      * @param list<int|string> $undecidedLengths the cases of the split by length that were not decided: lengths, and the description of the shared case of the longest lengths and of the case outside the bound
      */
-    private function undecided(Encoding $encoding, string $claim, int $line, SolverResult $result, string $forecast, array $undecidedLengths = []): IdentifierRuleError
+    private function undecided(Encoding $encoding, string $claim, SolverResult $result, string $forecast, array $undecidedLengths = []): string
     {
         $message = $this->unknownMessage($result, $claim);
         $cost = $this->explainer->explain($encoding, $undecidedLengths);
 
-        return $this->error(implode(' ', array_filter([$message, $cost, $forecast], static fn (string $part): bool => $part !== '')), 'contracts.unknown', $line);
+        return implode(' ', array_filter([$message, $cost, $forecast], static fn (string $part): bool => $part !== ''));
     }
 
     /**
