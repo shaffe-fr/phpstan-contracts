@@ -516,15 +516,52 @@ final class ExpressionTranslator
         $global = GlobalNames::globalName($expr->name, $namespace);
         $resolved = GlobalNames::resolvedName($expr->name, $namespace);
         if ($global !== null && !GlobalNames::isGlobalConstant($this->lookups, $namespace, $expr->name)) {
-            throw $this->reject($expr, sprintf(
-                'Constant %s is not part of the verified subset: PHP reads it instead of the built-in constant.',
-                GlobalNames::shadowCandidate($expr->name, $namespace) ?? $resolved,
-            ));
+            $candidate = GlobalNames::shadowCandidate($expr->name, $namespace) ?? $resolved;
+            if (self::isReadable($global)) {
+                throw $this->reject($expr, sprintf(
+                    'Constant %s is not part of the verified subset: PHP reads it instead of the built-in constant. Write \%s to read the built-in constant.',
+                    $candidate,
+                    $global,
+                ));
+            }
+            // PHP reads a constant of the namespace that has no built-in counterpart a body could read.
+            throw $this->userConstant($expr, $candidate) ?? $this->unsupportedConstant($expr, $candidate);
+        }
+
+        if ($global !== null && PlatformConstants::isModelled($global)) {
+            // The value of the platform being proven: the encoding is kept for that platform only.
+            return Smt::stringLiteral($this->lookups->platformConstant($global));
         }
 
         $literal = $global === null ? null : self::bodyConstant($global);
         if ($literal !== null) {
             return $literal;
+        }
+
+        $family = $global === null ? null : PlatformConstants::family($global);
+        if ($global !== null && $family !== null) {
+            $instruction = $family === 'os'
+                ? "Compare PHP_OS_FAMILY instead: it is 'Linux', 'Darwin' or 'Windows' on the systems the proofs cover."
+                : 'Read the value where the code runs and pass it in as a parameter, instead of writing it in the verified code.';
+
+            throw $this->reject($expr, sprintf('Constant %s is not part of the verified subset: it %s %s', $global, PlatformConstants::reason($family), $instruction));
+        }
+
+        if ($global !== null && self::isFixed($global)) {
+            $short = self::shortName($global);
+
+            throw $this->reject($expr, sprintf(
+                'Constant %s can be read in a verified method or a contract only through a class constant. Declare private const %s = %s; and read self::%s.',
+                $global,
+                $short,
+                $global,
+                $short,
+            ));
+        }
+
+        $user = $this->userConstant($expr, $resolved);
+        if ($user !== null) {
+            throw $user;
         }
 
         $last = GlobalNames::builtinLast($expr->name, $namespace);
@@ -537,14 +574,63 @@ final class ExpressionTranslator
             ));
         }
 
-        if (!$this->lookups->hasConstant(new Name\FullyQualified($resolved), null)) {
-            throw $this->reject($expr, sprintf(
+        throw $this->unsupportedConstant($expr, $resolved);
+    }
+
+    /**
+     * The refusal of a constant that PHP finds and that is not built into PHP or an extension, or null when
+     * there is none.
+     */
+    private function userConstant(ConstFetch $expr, string $name): ?VerificationRejected
+    {
+        $fq = new Name\FullyQualified($name);
+        if (!$this->lookups->hasConstant($fq, null) || $this->lookups->getConstant($fq, null)->isBuiltin()->yes()) {
+            return null;
+        }
+
+        return $this->reject($expr, sprintf(
+            'Constant %s is not part of the verified subset: it is a global constant, and PHP defines a global constant only when the file that declares it has run, and define() can compute its value at run time. Move the value into a class constant and read that one.',
+            $name,
+        ));
+    }
+
+    /**
+     * The refusal of a constant that a verified method does not read: an unknown name, or a constant of
+     * PHP or an extension outside the subset.
+     */
+    private function unsupportedConstant(ConstFetch $expr, string $name): VerificationRejected
+    {
+        if (!$this->lookups->hasConstant(new Name\FullyQualified($name), null)) {
+            return $this->reject($expr, sprintf(
                 'Constant %s is not part of the verified subset: no constant of that name is known. Fix the name: constant names are case-sensitive, except true, false and null.',
-                $resolved,
+                $name,
             ));
         }
 
-        throw $this->reject($expr, sprintf('Constant %s is not part of the verified subset.', $resolved));
+        return $this->reject($expr, sprintf(
+            'Constant %s is not part of the verified subset (supported in a verified method and its contracts: true, false, null, PHP_INT_MAX, PHP_INT_MIN, PHP_FLOAT_EPSILON, PHP_FLOAT_MAX, PHP_FLOAT_MIN, NAN, INF, and PHP_EOL, DIRECTORY_SEPARATOR, PATH_SEPARATOR, PHP_OS_FAMILY and PHP_SHLIB_SUFFIX, which are proven for each system of contracts.platforms; PHP_INT_SIZE, PHP_FLOAT_DIG and the M_* math constants through a class constant). Its value can differ between PHP versions, systems or installations. Read it where the code runs and pass it in as a parameter, or compare with the constant outside the verified method.',
+            $name,
+        ));
+    }
+
+    /**
+     * Whether a verified method and its contracts read the global constant of that name directly: a fixed
+     * built-in constant of the body's set, or one modelled per platform.
+     */
+    private static function isReadable(string $global): bool
+    {
+        return self::bodyConstant($global) !== null || PlatformConstants::isModelled($global);
+    }
+
+    /**
+     * Whether the name is a built-in constant whose value is fixed under the 64-bit IEEE target but that a
+     * verified method reads only through a class constant (PHP_INT_SIZE, PHP_FLOAT_DIG, the M_* names).
+     * The list is the initializer's, so the two cannot drift apart.
+     */
+    private static function isFixed(string $global): bool
+    {
+        return self::bodyConstant($global) === null
+            && (array_key_exists($global, InitializerInterpreter::BUILTIN_CONSTANTS) || array_key_exists($global, InitializerInterpreter::MATH_CONSTANTS));
     }
 
     /**
@@ -573,7 +659,7 @@ final class ExpressionTranslator
         if (in_array($last, ['true', 'false', 'null'], true)) {
             return sprintf('Write %s to read the built-in constant.', $last);
         }
-        if (self::bodyConstant($last) !== null) {
+        if (self::isReadable($last)) {
             return sprintf('Write \%s to read the built-in constant.', $last);
         }
         $family = PlatformConstants::family($last);
@@ -584,7 +670,7 @@ final class ExpressionTranslator
 
             return sprintf('Writing \%s would read the built-in constant, which is refused too: it %s %s', $last, PlatformConstants::reason($family), $instruction);
         }
-        // A fixed constant, or one modelled per platform, that a verified method reads through a class constant.
+        // A fixed constant that a verified method reads through a class constant.
         $short = self::shortName($last);
 
         return sprintf(

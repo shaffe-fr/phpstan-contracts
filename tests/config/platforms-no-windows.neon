@@ -1,0 +1,7 @@
+includes:
+	- default.neon
+parameters:
+	contracts:
+		# Windows turned off: the methods are proven for Linux and macOS only.
+		platforms:
+			windows: false
