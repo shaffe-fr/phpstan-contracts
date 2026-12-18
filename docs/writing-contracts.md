@@ -898,6 +898,19 @@ LineBreaks.php:24: Postcondition #[Ensures('strlen($result) === 1')] can be viol
 
 The other checks name the systems the same way: `Possible integer overflow: ... Counterexample on macOS: ...`. A check that Z3 could not settle for one system says `Not proven on macOS: ...`. A method that reads `PHP_OS_FAMILY` is refuted on the systems whose value breaks the contract, one at a time, because their values differ.
 
+A runnable example is in [`examples/RealWorld/ExportFile.php`](../examples/RealWorld/ExportFile.php). `line()` ends a row of a text export with `PHP_EOL` and `path()` joins a directory and a file name with `DIRECTORY_SEPARATOR`: both are proven on every system. `lineBroken()` ends the row with a literal line feed, which is the line ending of Linux and macOS only:
+
+```php
+#[Ensures('str_ends_with($result, PHP_EOL)')]
+public static function lineBroken(string $row): string
+{
+    return $row . "\n";
+}
+```
+```
+ExportFile.php:24: Postcondition #[Ensures('str_ends_with($result, PHP_EOL)')] can be violated. Counterexample on Windows: $row = '' => $result = "\x0A" (return at line 27). It is proven on Linux and macOS. If the code never runs on Windows, set contracts.platforms.windows to false.
+```
+
 ### Choosing the systems
 
 The systems of the proofs are a setting of the whole project, in `phpstan.neon`:
@@ -1102,13 +1115,13 @@ Each condition is checked **under the path that reaches it**. In `$parts > 0 && 
 
 ```
 Pagination.php:33: Postcondition #[Ensures('$totalItems === 0 || ($result - 1) * $perPage < $totalItems')]
-can be violated. Counterexample: $totalItems = 100000000, $perPage = 1 => $result = 100000001 (return at line 36).
+can be violated. Counterexample: $totalItems = 100000000, $perPage = 1000 => $result = 100001 (return at line 36).
 ```
 
 - The error is reported on the line of the attribute that failed.
 - The values before `=>` are the parameters on entry. These are real inputs: you can paste them into a test. In an enum or data class method, `$this` comes first: `$this = StockStatus::TemporarilyUnavailable`.
 - The value after `=>` is what the method returns for them, and `(return at line N)` is the `return` statement taken.
-- Z3 tends to pick values at the edge of the declared ranges, which is usually where the bug is.
+- Z3 tends to pick values at the edge of the declared ranges, which is usually where the bug is. It may print other values that break the rule just as well, on another run or with another build.
 - Safety diagnostics (overflow, division by zero, unhandled match, missing return) show the inputs only, since the method does not return normally.
 
 Values are printed as PHP:

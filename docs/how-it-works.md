@@ -134,10 +134,10 @@ Z3 skips a command that it cannot run, prints an error, and goes on. A skipped a
 For a `sat` answer, `(get-value ...)` returns a value for every parameter, for the result and for the `return@N` markers. A parameter that the formula does not constrain still gets a value. The extension prints the parameters, the result, and the line of the marker that is true:
 
 ```
-Counterexample: $totalItems = 100000000, $perPage = 1 => $result = 100000001 (return at line 36).
+Counterexample: $totalItems = 100000000, $perPage = 1000 => $result = 100001 (return at line 36).
 ```
 
-The values are an input that exists, found by the solver, which satisfies every assumption, takes the path through the `return` at that line, and breaks the contract.
+The values are an input that exists, found by the solver, which satisfies every assumption, takes the path through the `return` at that line, and breaks the contract. Z3 may print other values that do the same: another run or another build can give `$perPage = 1`, for example, which is also valid.
 
 ## Nullable values and null checks
 
@@ -302,11 +302,20 @@ The translation of the PHP semantics is compared with PHP itself by `tests/Solve
 
 ## What runs where
 
-| Step | Cost on the reference machine (Windows, PHP 8.5, Z3 5.4.1) |
+Z3 is reached by two paths.
+
+- **The persistent process, the default** (`contracts.persistentSolver: true`). Each PHPStan worker starts one `z3 -in -smt2` the first time it needs one and keeps it for the run. A script goes through a file: the worker writes it, then sends `(reset)`, the time limit of the checks, an `(include …)` of the file and an end marker, and reads the answers from the output file until the marker. A process that fails, that a budget kills, or that follows a script that sets a global option that `(reset)` does not undo (`:combined_solver.solver2_timeout` is put back without a restart) is replaced by a new one, never reused. See [Time budgets and undecided checks](#time-budgets-and-undecided-checks).
+- **A disposable process.** One process for each script, started directly with `proc_open` and files for its input and output. It is what `persistentSolver: false` gives, and what the cases of the split by length always use (see [Loops](#loops)), several at once, so that the first `sat` can end the others.
+
+Both paths read the same scripts and the same answers, and only `sat` and `unsat` are verdicts.
+
+The costs below were measured on 19 November 2026, on the reference machine (Windows, PHP 8.5, Z3 5.4.1), when every script started its own process through Symfony's Process component. They show where the time went then, not what a run costs now: the persistent process, which removes the start-up cost of the second row for every method after the first of a worker, was not measured again.
+
+| Step | Cost, one process per script, 19 November 2026 |
 |---|---|
 | Parse contracts, translate to SMT-LIB, render the script | about 0.7 ms per method on average, 5 ms for the first one while classes load |
-| Start Z3 through Symfony Process and run the checks | about 210 to 240 ms per method for `int`, `bool`, string, enum, nullable and data class methods |
+| Start Z3 and run the checks | about 210 to 240 ms per method for `int`, `bool`, string, enum, nullable and data class methods |
 | The same, for a method that does floating-point arithmetic | 0.2 to 4.7 seconds, depending on the operations |
 | For comparison: `z3` run directly on the generated scripts | about 50 to 66 ms; a trivial script takes 62 ms |
 
-The solver process dominates, and most of it is start-up rather than proving. Keeping a Z3 process alive between methods is the planned fix, see [Limits and roadmap](limits-and-roadmap.md#roadmap). Methods that Z3 cannot decide are the exception: they wait for the full `timeoutMs`.
+In that measurement the solver process dominated, and most of it was start-up rather than proving. Keeping the process alive between methods removes that start-up, and does not change the time of the checks that Z3 has to search: methods that Z3 cannot decide still wait for the full `timeoutMs`.

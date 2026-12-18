@@ -1,6 +1,6 @@
 # Real-world examples
 
-Thirty-five business rules of the kind found in shops, booking engines and APIs. Each one is real code in [`examples/RealWorld`](../examples/RealWorld), checked by `phpstan analyse` with this extension. Sections 1 to 8 use integers, booleans and enums. [Section 9](#9-the-same-rules-over-richer-types) covers data classes, strings, floats, nullable values, enum methods, class constants, calls (also across files), `in_array()`, guards that throw, lists, array shapes, loops over lists, unions and associative arrays, which the [types page](types.md) and [Loops](writing-contracts.md#loops) show in detail. The code blocks below are copied from those files with the prose descriptions of the docblocks left out, and the outputs are the actual diagnostics, shown with `--error-format=raw` and shortened paths.
+Thirty-six business rules of the kind found in shops, booking engines and APIs. Each one is real code in [`examples/RealWorld`](../examples/RealWorld), checked by `phpstan analyse` with this extension. Sections 1 to 8 use integers, booleans and enums. [Section 9](#9-the-same-rules-over-richer-types) covers data classes, strings, floats, nullable values, enum methods, class constants, calls (also across files), `in_array()`, guards that throw, lists, array shapes, loops over lists, unions and associative arrays, which the [types page](types.md) and [Loops](writing-contracts.md#loops) show in detail, and the [constants that depend on the platform](writing-contracts.md#constants-that-depend-on-the-platform), such as `PHP_EOL`. The code blocks below are copied from those files with the prose descriptions of the docblocks left out, and the outputs are the actual diagnostics, shown with `--error-format=raw` and shortened paths.
 
 Each section follows the same arc: the rule, the contract that states it, what the prover established, and a plausible bug it caught.
 
@@ -16,7 +16,7 @@ Each section follows the same arc: the rule, the contract that states it, what t
 | 6 | Shipping fee | 2 | 1 proven, 1 refuted |
 | 7 | Rate limiting | 3 | 2 proven, 1 refuted (two ways) |
 | 8 | Calendar | 3 | 2 proven, 1 refuted |
-| 9 | Richer types: data classes, strings, floats, nullables, enum parsing, enum methods, class constants, calls, calls across files, `in_array()`, guards that throw, lists, array shapes, loops over lists, unions, associative arrays | 100 | 58 proven, 42 refuted |
+| 9 | Richer types: data classes, strings, floats, nullables, enum parsing, enum methods, class constants, calls, calls across files, `in_array()`, guards that throw, lists, array shapes, loops over lists, unions, associative arrays, platform constants | 103 | 60 proven, 43 refuted |
 
 ## 1. Pagination
 
@@ -56,10 +56,10 @@ public static function pageCountBroken(int $totalItems, int $perPage): int
 
 ```
 Pagination.php:33: Postcondition #[Ensures('$totalItems === 0 || ($result - 1) * $perPage < $totalItems')]
-can be violated. Counterexample: $totalItems = 100000000, $perPage = 1 => $result = 100000001 (return at line 36).
+can be violated. Counterexample: $totalItems = 100000000, $perPage = 1000 => $result = 100001 (return at line 36).
 ```
 
-Whenever the item count is an exact multiple of the page size, there is one empty page too many. A test suite with `$totalItems = 25, $perPage = 10` passes this code.
+Whenever the item count is an exact multiple of the page size, there is one empty page too many. Z3 may print other values that break the rule just as well: this one is the output of a real run. A test suite with `$totalItems = 25, $perPage = 10` passes this code.
 
 **A user-supplied page number** needs clamping. Here the contract also states that a valid page is left untouched:
 
@@ -559,7 +559,7 @@ public static function daysInMonth(int $year, int $month): int
 
 ## 9. The same rules over richer types
 
-Real signatures are rarely just integers. The rules below use the types that sections 1 to 8 did not: readonly data classes, strings, floats, nullable values and string-backed enums, and the way enums and value objects are usually written, with `self::`, class constants, `$this`, calls to their own methods, `in_array()`, guards that throw, lists, array shapes and loops over lists. Each row is a file of `examples/RealWorld`, and the [types page](types.md) shows the code and the diagnostics of every one.
+Real signatures are rarely just integers. The rules below use the types that sections 1 to 8 did not: readonly data classes, strings, floats, nullable values and string-backed enums, and the way enums and value objects are usually written, with `self::`, class constants, `$this`, calls to their own methods, `in_array()`, guards that throw, lists, array shapes and loops over lists. Each row is a file of `examples/RealWorld`, and the [types page](types.md) or [Writing contracts](writing-contracts.md) shows the code and the diagnostics of every one.
 
 | Rule | File | What it exercises | Methods | Result | The bug the prover found |
 |---|---|---|---|---|---|
@@ -587,6 +587,7 @@ Real signatures are rarely just integers. The rules below use the types that sec
 | [Unit conversion with a table of factors](types.md#real-map-bugs) | `UnitConversion.php` | a constant array as a lookup table, `array<string, float\|string>` as a result, literal-string unions, `contracts.undefinedKey` and `contracts.intKey` | 4 | 2 proven, 2 refuted | the PHPDoc lists a unit (`'oz'`) that the table does not know; a result key taken from a parameter can be `'0'`, which PHP stores as the int `0` |
 | [A rate given as an int or a float](types.md#real-union-bugs) | `ExchangeRate.php` | `int\|float`, `is_int()` narrowing, promotion of the int member | 3 | 2 proven, 1 refuted | adding 0.5 to a large float returns the same float, so the rate does not increase |
 | [Shipping rates by country](types.md#real-map-bugs) | `ShippingRates.php` | `array<string, int<0, 100000>>`, `??`, `isset()`, `int\|false` narrowed with `=== false` by the caller | 4 | 3 proven, 1 refuted | a read of `$rates[$country]` without a default fails on a country that is not in the table |
+| [Export files on every system](writing-contracts.md#a-contract-that-holds-on-some-systems-only) | `ExportFile.php` | `PHP_EOL` and `DIRECTORY_SEPARATOR`, proven for Linux, macOS and Windows | 3 | 2 proven, 1 refuted | a literal `"\n"` ends a row like `PHP_EOL` on Linux and macOS, and not on Windows |
 | [A discount defined in another file](#rules-that-span-files) | `LoyaltyTier.php`, `LoyaltyPricing.php` | a call to a method of an enum declared in another file | 4 | 2 proven, 2 refuted | a typo gives Gold 105%, and the price rule in the other file breaks |
 | [A refund built in another file](#rules-that-span-files) | `Refund.php`, `RefundPolicy.php` | `new` of a data class declared in another file | 2 | 1 proven, 1 refuted | a full refund of 110% of what was paid |
 | [An export that calls a guard of another file](#rules-that-span-files) | `ErpExport.php`, `ErpCode.php` | a call to a method that throws, with `#[Throws]` | 2 | 1 proven, 1 refuted | the declared range forgets the upper bound of the guard |
