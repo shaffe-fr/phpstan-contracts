@@ -11,6 +11,7 @@ use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 use PhpParser\ParserFactory;
 use PhpParser\PrettyPrinter\Standard;
+use PhpstanContracts\Tests\Support\MalformedUnicodeEscape;
 use ReflectionClass;
 use RuntimeException;
 
@@ -1192,7 +1193,9 @@ final class Generator
             $relative = 'fx/' . basename($path);
             $this->files[$relative] = $code;
             /** @var list<Stmt\ClassLike> $classLikes */
-            $classLikes = $finder->findInstanceOf($parser->parse($code) ?? [], Stmt\ClassLike::class);
+            // The names are read with the malformed escapes removed, so that the corpus is the same whether the
+            // parser rejects them or not; the file keeps them.
+            $classLikes = $finder->findInstanceOf($parser->parse(MalformedUnicodeEscape::neutralised($code)) ?? [], Stmt\ClassLike::class);
             foreach ($classLikes as $classLike) {
                 if ($classLike->name === null) {
                     continue;

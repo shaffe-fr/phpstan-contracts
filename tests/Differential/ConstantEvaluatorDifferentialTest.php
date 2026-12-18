@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace PhpstanContracts\Tests\Differential;
 
+use Composer\InstalledVersions;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Scalar;
 use PhpParser\Node\Stmt;
 use PhpstanContracts\Tests\Support\ConstantCorpus\Generator;
 use PhpstanContracts\Tests\Support\HostPlatform;
+use PhpstanContracts\Tests\Support\MalformedUnicodeEscape;
 use PhpstanContracts\Translate\ConstantEvaluator;
 use PhpstanContracts\Translate\ConstantRefusal;
 use PhpstanContracts\Translate\DeclaredType;
@@ -168,7 +170,8 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
 
     /**
      * The corpus directory, generated when it does not exist yet. Its name is a hash of the generator,
-     * the oracle, the fixtures, the seed and the size, so an edited generator never reuses a stale corpus.
+     * the oracle, the fixtures, the php-parser the generator reads them with, the seed and the size, so an
+     * edited generator or another parser never reuses a stale corpus.
      */
     private static function corpus(): string
     {
@@ -177,9 +180,10 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         }
         [$seed, $size] = self::sampling();
         $fixtures = __DIR__ . '/../Fixtures/ConstantEvaluation';
-        $sources = [__DIR__ . '/../Support/ConstantCorpus/Generator.php', __DIR__ . '/../Support/ConstantCorpus/oracle.php', ...(glob($fixtures . '/*.php') ?: [])];
+        $sources = [__DIR__ . '/../Support/ConstantCorpus/Generator.php', __DIR__ . '/../Support/ConstantCorpus/oracle.php', __DIR__ . '/../Support/MalformedUnicodeEscape.php', ...(glob($fixtures . '/*.php') ?: [])];
         sort($sources);
-        $hash = hash('sha256', implode("\0", [...array_map(static fn (string $file): string => (string) file_get_contents($file), $sources), (string) $seed, (string) $size]));
+        $parser = (string) InstalledVersions::getPrettyVersion('nikic/php-parser');
+        $hash = hash('sha256', implode("\0", [...array_map(static fn (string $file): string => (string) file_get_contents($file), $sources), $parser, (string) $seed, (string) $size]));
         $directory = sys_get_temp_dir() . '/phpstan-contracts-constant-corpus/' . substr($hash, 0, 16);
         if (!is_file($directory . '/entries.json')) {
             [$files, $classes, $entries, $shared] = (new Generator($seed, $size))->generate($fixtures);
@@ -372,6 +376,10 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
             if (in_array($rule, self::UNREACHED_RULES, true)) {
                 continue;
             }
+            // A parser that rejects "\u{zz}" leaves no class of such a file to PHPStan: see goldenDifferences().
+            if ($rule === RefusalRule::InvalidEscape && MalformedUnicodeEscape::parserRejects()) {
+                continue;
+            }
             $reached = in_array($rule, self::FILE_CHECK_RULES, true) ? isset(FileCheck::$coverage['rule:' . $rule->value]) : isset($rules[$rule->value]);
             if (!$reached) {
                 $gaps[] = 'A4: no entry is refused with the rule ' . $rule->value;
@@ -455,7 +463,7 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
             [$id, $outcome] = explode(' ', $line, 2);
             if (!array_key_exists($id, $expected)) {
                 $differences[] = sprintf('A6 %s: %s, not in the golden file (regenerate it with CONTRACTS_UPDATE_CONSTANT_GOLDEN=1 after a change of the corpus)', $id, self::short($outcome));
-            } elseif ($expected[$id] !== $outcome) {
+            } elseif ($expected[$id] !== $outcome && !self::refusedByTheParser($expected[$id], $outcome)) {
                 $differences[] = sprintf('A6 %s: %s on this PHP, %s in the golden file', $id, self::short($outcome), self::short($expected[$id]));
             }
             unset($expected[$id]);
@@ -465,6 +473,18 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         }
 
         return $differences;
+    }
+
+    /**
+     * The golden file is written with php-parser 5.9.0, which reads "\u{zz}" and leaves the refusal to the
+     * extension. php-parser 5.10.0 rejects such a file, so PHPStan knows none of its classes and the entry
+     * is refused as unresolved instead: still a refusal, never an acceptance.
+     */
+    private static function refusedByTheParser(string $golden, string $outcome): bool
+    {
+        return MalformedUnicodeEscape::parserRejects()
+            && $golden === 'refused ' . RefusalRule::InvalidEscape->value
+            && $outcome === 'refused ' . RefusalRule::Unresolved->value;
     }
 
     /**
@@ -719,8 +739,8 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
 
     /**
      * Runs each task (a configuration and some entries) in a process, as many at once as
-     * {@see defaultJobs()} (or `CONTRACTS_CONSTANT_ORACLE_JOBS`). A fatal error ends a process: the task runs again in a new one
-     * without the entries that already have an outcome. An entry with no line once its task is done is a
+     * {@see defaultJobs()} (or `CONTRACTS_CONSTANT_ORACLE_JOBS`). A fatal error or a crash ends a process: the task runs again in a
+     * new one without the entries that already have an outcome. An entry with no line once its task is done is a
      * failure of the harness, not an outcome.
      *
      * @param list<array{string, string, list<string>, array<int, array<string, mixed>>}> $tasks
@@ -766,6 +786,16 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
                         $fatal = (int) $match[1];
                     }
                 }
+                // A crash of PHP prints no fatal line. It is charged to the entry whose marker came last, as a fatal
+                // error, since PHP does not run that code either: PHP 8.3 crashes on an enum that uses a trait with a
+                // constant named like one of its cases, which PHP 8.4 rejects with a fatal error.
+                if ($fatal === null && count($lines) < count($indexes) && self::crashed($process)) {
+                    $crashed = self::lastMarker($process->getErrorOutput());
+                    if ($crashed !== null && isset($indexes[$crashed]) && !isset($lines[$crashed])) {
+                        $lines[$crashed] = 'fatal ' . base64_encode(sprintf('PHP crashed (exit code %s)', var_export($process->getExitCode(), true)));
+                        $fatal = $crashed;
+                    }
+                }
                 $printed = self::stderrByEntry($process->getErrorOutput());
                 foreach ($lines as $position => $outcome) {
                     $stderr = ($printed[-1] ?? '') . ($printed[$position] ?? '');
@@ -809,6 +839,25 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
         }
 
         return min(self::MAX_JOBS, max(4, $processors));
+    }
+
+    /**
+     * Whether PHP itself died: killed by a signal, a Windows exception code (negative), or a shell's 128 + signal.
+     * PHP ends with 255 after a fatal error, which the shutdown function of the oracle reports.
+     */
+    private static function crashed(Process $process): bool
+    {
+        $code = $process->getExitCode();
+
+        return $process->hasBeenSignaled() || $code === null || $code < 0 || ($code > 128 && $code !== 255);
+    }
+
+    /**
+     * The entry position of the last marker the oracle's process wrote on stderr, if any.
+     */
+    private static function lastMarker(string $stderr): ?int
+    {
+        return preg_match_all('/\x1E[ce](\d+)\n/', $stderr, $matches) > 0 ? (int) end($matches[1]) : null;
     }
 
     /**
