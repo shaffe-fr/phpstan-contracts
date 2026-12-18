@@ -6,7 +6,7 @@ Write the rule your code must obey, right above the method. PHPStan then *proves
 
 [![CI](https://github.com/shaffe-fr/phpstan-contracts/actions/workflows/ci.yml/badge.svg)](https://github.com/shaffe-fr/phpstan-contracts/actions/workflows/ci.yml)
 ![PHP 8.3+](https://img.shields.io/badge/PHP-8.3%2B-777bb4)
-![PHPStan 2.3+](https://img.shields.io/badge/PHPStan-2.3%2B-4e8cae)
+![PHPStan 2.3.6+](https://img.shields.io/badge/PHPStan-2.3.6%2B-4e8cae)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 ## See it in 20 seconds
@@ -245,7 +245,7 @@ The run reports 86 errors, all intended: 80 from this extension (the examples th
 
 ## Status
 
-Early MVP, tested with Z3 5.4.1, PHP 8.3 to 8.5 and PHPStan 2.3 and later. The CI runs the whole suite and the examples on Linux (PHP 8.3, 8.4, 8.5), Windows and macOS (PHP 8.5). Feedback and real-world contracts are very welcome: open an issue.
+Early MVP, tested with Z3 5.4.1, PHP 8.3 to 8.5 and PHPStan 2.3.6 and later. The CI runs the whole suite and the examples on Linux (PHP 8.3, 8.4, 8.5), Windows and macOS (PHP 8.5). Feedback and real-world contracts are very welcome: open an issue.
 
 ## License
 

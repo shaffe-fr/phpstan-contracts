@@ -3,7 +3,7 @@
 ## Requirements
 
 - PHP 8.3 or later
-- PHPStan 2.3 or later
+- PHPStan 2.3.6 or later
 - A `z3` executable. The extension is tested with Z3 5.4.1.
 
 ## Install Z3

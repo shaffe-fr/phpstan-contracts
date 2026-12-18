@@ -18,8 +18,10 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, php: "8.3" }
-          # The lowest PHPStan that composer.json allows, so that the minimum stays tested.
-          - { os: ubuntu-24.04, php: "8.3", phpstan: "2.3.0" }
+          # The lowest PHPStan that composer.json allows, so that the minimum stays tested. Its phar bundles
+          # php-parser 5.9.0, which accepts "\u{zz}" (5.10.0 rejects it): the tests load the vendor copy, so pin
+          # it too, so that the extension's own refusal of that escape runs through a real parser.
+          - { os: ubuntu-24.04, php: "8.3", phpstan: "2.3.6", parser: "5.9.0" }
           - { os: ubuntu-24.04, php: "8.4" }
           - { os: ubuntu-24.04, php: "8.5" }
           - { os: windows-latest, php: "8.5" }
@@ -44,7 +46,7 @@ jobs:
       - name: Install dependencies
         run: |
           if [ -n "${{ matrix.phpstan }}" ]; then
-            composer update --with phpstan/phpstan:${{ matrix.phpstan }} --no-interaction --no-progress --prefer-dist
+            composer update --with phpstan/phpstan:${{ matrix.phpstan }} --with nikic/php-parser:${{ matrix.parser }} --no-interaction --no-progress --prefer-dist
           else
             composer update --no-interaction --no-progress --prefer-dist
           fi
