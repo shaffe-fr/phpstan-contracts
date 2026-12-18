@@ -71,6 +71,9 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
     /** The most oracle processes at once, unless `CONTRACTS_CONSTANT_ORACLE_JOBS` says otherwise; at least 4. */
     private const MAX_JOBS = 8;
 
+    /** How many times a task is run again after PHP crashed with no marker to charge the crash to. */
+    private const SILENT_CRASH_RETRIES = 3;
+
     private const GOLDEN = __DIR__ . '/../Fixtures/ConstantCorpus/golden.txt';
 
     /** The productions the interpreter evaluates: A4 asserts that each is reached. */
@@ -756,6 +759,7 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
             $pending[] = [$file, $name, $mode, $flags, array_keys($chunk), []];
         }
         $running = [];
+        $silentCrashes = [];
         $jobs = max(1, (int) (getenv('CONTRACTS_CONSTANT_ORACLE_JOBS') ?: self::defaultJobs()));
         while ($pending !== [] || $running !== []) {
             while (count($running) < $jobs && $pending !== []) {
@@ -811,6 +815,14 @@ final class ConstantEvaluatorDifferentialTest extends PHPStanTestCase
                     }
                 }
                 if ($fatal !== null) {
+                    $pending[] = [$file, $name, $mode, $flags, $indexes, $done];
+                    continue;
+                }
+                if (count($done) !== count($indexes) && self::crashed($process) && ($silentCrashes[$file] = ($silentCrashes[$file] ?? 0) + 1) <= self::SILENT_CRASH_RETRIES) {
+                    // PHP died with no marker to charge it to (CI, PHP 8.5.14 on Windows with OPcache: exit code
+                    // -1073741819, no output at all, on runs of the same corpus that pass). The entries that
+                    // already have an outcome are kept and the others run again; a crash that comes back every
+                    // time is still reported below.
                     $pending[] = [$file, $name, $mode, $flags, $indexes, $done];
                     continue;
                 }
