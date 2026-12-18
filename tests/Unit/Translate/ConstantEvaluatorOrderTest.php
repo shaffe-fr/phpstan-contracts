@@ -7,6 +7,7 @@ namespace PhpstanContracts\Tests\Unit\Translate;
 use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 use PhpParser\ParserFactory;
+use PhpstanContracts\Tests\Support\MalformedUnicodeEscape;
 use PhpstanContracts\Translate\ConstantEvaluator;
 use PhpstanContracts\Translate\ConstantRefusal;
 use PhpstanContracts\Translate\LoadedFiles;
@@ -79,7 +80,8 @@ final class ConstantEvaluatorOrderTest extends PHPStanTestCase
         $requests = [];
         foreach (glob(__DIR__ . '/../../Fixtures/ConstantEvaluation/*.php') ?: [] as $path) {
             /** @var list<Stmt\ClassLike> $classLikes */
-            $classLikes = (new NodeFinder())->findInstanceOf($parser->parse((string) file_get_contents($path)) ?? [], Stmt\ClassLike::class);
+            // Read with the malformed escapes removed, so that the requests are the same whether the parser rejects them or not.
+            $classLikes = (new NodeFinder())->findInstanceOf($parser->parse(MalformedUnicodeEscape::neutralised((string) file_get_contents($path))) ?? [], Stmt\ClassLike::class);
             foreach ($classLikes as $classLike) {
                 if ($classLike->name === null || $classLike instanceof Stmt\Trait_) {
                     continue;

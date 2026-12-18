@@ -14,8 +14,11 @@ use PhpstanContracts\Translate\PhpValues;
 use PhpstanContracts\Translate\Platform;
 use PhpstanContracts\Translate\PlatformConstants;
 use PhpstanContracts\Translate\RefusalRule;
+use PhpstanContracts\Tests\Support\MalformedUnicodeEscape;
+use PhpParser\Error;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ClassConstFetch;
+use PhpParser\Node\Scalar;
 use PhpParser\Node\Stmt\Expression;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
@@ -59,7 +62,7 @@ final class InitializerInterpreterTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{string, RefusalRule}>
+     * @return iterable<string, array{string|Expr, RefusalRule}>
      */
     public static function refusals(): iterable
     {
@@ -76,7 +79,8 @@ final class InitializerInterpreterTest extends TestCase
         yield 'spread of an int' => ['[...K::X]', RefusalRule::SpreadOperand];
         yield 'the name of the system PHP was compiled on' => ['PHP_OS', RefusalRule::BuiltinConstant];
         yield 'nan to bool' => ['NAN ? 1 : 2', RefusalRule::NanToBool];
-        yield 'invalid escape' => ['"\u{zz}"', RefusalRule::InvalidEscape];
+        // Built by hand: php-parser 5.10.0 rejects "\u{zz}" before the interpreter sees it, as PHP does.
+        yield 'invalid escape' => [MalformedUnicodeEscape::node(), RefusalRule::InvalidEscape];
         yield 'octal escape over 377' => ['"\400"', RefusalRule::OctalEscapeOverflow];
         yield 'nullsafe' => ['E::A?->name', RefusalRule::OutsideGrammar];
         yield 'an operator outside the grammar' => ["1 |> 'abs'", RefusalRule::OutsideGrammar];
@@ -87,14 +91,36 @@ final class InitializerInterpreterTest extends TestCase
     }
 
     #[DataProvider('refusals')]
-    public function testAnInitializerOutsideTheGrammarOrThatPhpFailsOnIsRefused(string $code, RefusalRule $rule): void
+    public function testAnInitializerOutsideTheGrammarOrThatPhpFailsOnIsRefused(string|Expr $code, RefusalRule $rule): void
     {
         try {
-            self::evaluate($code);
+            self::evaluateWith(self::source(), $code instanceof Expr ? $code : self::parse($code));
             self::fail('The initializer is refused.');
         } catch (ConstantRefusal $refusal) {
             self::assertSame($rule, $refusal->rule, $refusal->getMessage());
         }
+    }
+
+    /**
+     * The hand-built node of the invalid escape case is the node php-parser 5.9.0 builds for "\u{zz}".
+     * php-parser 5.10.0 rejects that code with a parse error, so the interpreter never meets the node there.
+     */
+    public function testTheInvalidEscapeNodeIsWhatTheParserBuildsOrThereIsNone(): void
+    {
+        $parser = (new ParserFactory())->createForNewestSupportedVersion();
+        if (MalformedUnicodeEscape::parserRejects()) {
+            $this->expectException(Error::class);
+            $this->expectExceptionMessage(MalformedUnicodeEscape::PARSE_ERROR);
+            $parser->parse('<?php "\u{zz}";');
+
+            return;
+        }
+        $built = MalformedUnicodeEscape::node();
+        $parsed = self::parse('"\u{zz}"');
+        self::assertInstanceOf(Scalar\String_::class, $parsed);
+        self::assertSame($built->value, $parsed->value);
+        self::assertSame($built->getAttribute('kind'), $parsed->getAttribute('kind'));
+        self::assertSame($built->getAttribute('rawValue'), $parsed->getAttribute('rawValue'));
     }
 
     /**

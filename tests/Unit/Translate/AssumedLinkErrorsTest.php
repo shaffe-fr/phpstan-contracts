@@ -13,7 +13,8 @@ use Symfony\Component\Process\Process;
  * unimplemented, a final member overridden, and so on. This test pins that assumption to the installed
  * PHPStan: each fixture of `tests/Fixtures/LinkErrors` has one such error, and PHPStan must report it with
  * its identifier, as a user's level-0 run would. A PHPStan upgrade that stops reporting one fails here
- * before the assumption silently stops holding.
+ * before the assumption silently stops holding. PHPStan 2.3.0 to 2.3.5 do not report
+ * `classConstant.nativeType`, which is why composer.json requires 2.3.6, and the CI job of the minimum runs it.
  */
 final class AssumedLinkErrorsTest extends TestCase
 {

@@ -15,7 +15,9 @@ use PhpstanContracts\Tests\Fixtures\ConstantTablesTypes;
 use PhpstanContracts\Tests\Fixtures\ConstantEvaluation;
 use PhpstanContracts\Tests\Fixtures\GlobalConstantInitializers;
 use PhpstanContracts\Tests\Fixtures\LateBinding;
+use PhpstanContracts\Tests\Support\MalformedUnicodeEscape;
 use PhpstanContracts\Tests\Support\RuleFixtureTestCase;
+use PHPStan\Reflection\ReflectionProvider;
 
 final class ConstantRuleTest extends RuleFixtureTestCase
 {
@@ -252,6 +254,15 @@ final class ConstantRuleTest extends RuleFixtureTestCase
      */
     public function testEvaluation(): void
     {
+        // php-parser 5.10.0 rejects "\u{zz}" with a parse error, as PHP does. The extension then cannot read the file
+        // of CeEscape, and whether PHPStan still knows the class depends on its version (2.3.6 does, 2.4.0 does not):
+        // a refusal either way. php-parser 5.9.0 reads the escape, and the extension refuses it. For 5.10.0, the
+        // contract that holds the escape is not valid PHP.
+        $invalidEscape = match (true) {
+            !MalformedUnicodeEscape::parserRejects() => 'contracts.unsupported: PHP compiles the whole file that declares PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeEscape when it loads that class, and part of that file is refused: The string on line 14 holds the escape \\u{...} without hex digits, which PHP rejects with a parse error for the whole file.',
+            self::getContainer()->getByType(ReflectionProvider::class)->hasClass('PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeEscape') => 'contracts.unsupported: CeEscape.php: the file cannot be read. Declare PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeEscape once, unconditionally.',
+            default => 'contracts.unsupported: Class PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeEscape cannot be resolved.',
+        };
         $this->assertOutcomes([
             ConstantEvaluation::class => [
                 'tableReadIsRefuted' => ['contracts.ensuresViolated: Postcondition #[Ensures(\'$result === 5\')] can be violated.'],
@@ -266,7 +277,7 @@ final class ConstantRuleTest extends RuleFixtureTestCase
                 'bodyLiteralFailsTheFile' => ['contracts.unsupported: PHP compiles the whole file that declares PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeBody when it loads that class, and part of that file is refused: The array literal on line 17 uses an array as an array key: PHP stops with "Illegal offset type", for the whole file when it computes the key while compiling.'],
                 'globalConstantFailsTheFile' => ['contracts.unsupported: PHP compiles the whole file that declares PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeGlobal when it loads that class, and part of that file is refused: The initializer of constant PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CE_GLOBAL runs when PHP includes the file, and is refused: The initializer of constant PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CE_GLOBAL takes a modulo by zero, so PHP throws a DivisionByZeroError.'],
                 'topLevelCodeFailsTheFile' => ['contracts.unsupported: PHP compiles the whole file that declares PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeTopThrow when it loads that class, and part of that file is refused: The statement on line 7 runs when PHP includes the file, and the extension does not evaluate statements: it can throw, run the error handler, load other classes, or stop the file before a class declared after it.'],
-                'invalidEscapeFailsTheFile' => ['contracts.unsupported: PHP compiles the whole file that declares PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeEscape when it loads that class, and part of that file is refused: The string on line 14 holds the escape \\u{...} without hex digits, which PHP rejects with a parse error for the whole file.'],
+                'invalidEscapeFailsTheFile' => [$invalidEscape],
                 'forwardNeedFailsTheFile' => ['contracts.unsupported: PHP compiles the whole file that declares PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeForward when it loads that class, and part of that file is refused: The class PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeForwardChild needs PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeForwardMiddle, which is declared later in the same file, so PHP may not have declared PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeForwardMiddle yet when it reaches that point, and then throws a "not found" Error while it includes the file.'],
                 'traitConflictFailsTheFile' => ['contracts.unsupported: PHP compiles the whole file that declares PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeTraitConflict when it loads that class, and part of that file is refused: PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeTraitConflict gets the constant X both from PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeTraitConflict itself and from the trait PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeConflictTrait: when PHP composes PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeTraitConflict from its traits, it evaluates and compares the two definitions and stops with a fatal error if they differ, and when one comes from the parent class, PHP 8.3 keeps the parent\'s definition and PHP 8.5 the trait\'s.'],
                 'ambiguousConstantFailsTheFile' => ['contracts.unsupported: PHP compiles the whole file that declares PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeAmbiguous when it loads that class, and part of that file is refused: The class PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeAmbiguous inherits both PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeAmbiguousParent::X and PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeAmbiguousIface::X, which PHP rejects as ambiguous when it declares PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeAmbiguous.'],
@@ -301,7 +312,7 @@ final class ConstantRuleTest extends RuleFixtureTestCase
                 'floatDigits' => [],
                 'mathConstantInArithmetic' => [],
                 'platformConstantIsRefused' => ['contracts.unsupported: The initializer of PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeBuiltins::OS reads PHP_OS, the name of the system PHP was compiled on, which is not always the system the code runs on. Compare PHP_OS_FAMILY instead: it is \'Linux\', \'Darwin\' or \'Windows\' on the systems the proofs cover.'],
-                'invalidEscapeInAContractIsRejected' => ['contracts.unsupported: The string "\\u{zz}" holds the escape \\u{...} without hex digits, which PHP rejects with a parse error for the whole file.'],
+                'invalidEscapeInAContractIsRejected' => [MalformedUnicodeEscape::parserRejects() ? 'contracts.invalidContract: Contract expression `$result === "\\u{zz}"` is not valid PHP: Invalid UTF-8 codepoint escape sequence' : 'contracts.unsupported: The string "\\u{zz}" holds the escape \\u{...} without hex digits, which PHP rejects with a parse error for the whole file.'],
                 'tryFromOfAnEnumWithoutCases' => ['contracts.unsupported: Enum PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeNoCases has no cases, so no value of it exists, and the extension models an enum through its cases. Add a case to PhpstanContracts\\Tests\\Fixtures\\ConstantEvaluation\\CeNoCases, or keep it out of verified code.'],
                 'caseNamedLikeAnInterfaceConstant' => [],
                 'parameterOfAnEnumWithACaseNamedLikeAConstant' => ['contracts.ensuresViolated: Counterexample: $e = CeCaseNamedTwo::A => $result = CeCaseNamedTwo::A'],
