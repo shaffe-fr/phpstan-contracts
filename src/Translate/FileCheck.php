@@ -533,12 +533,15 @@ final class FileCheck
             if ($failure !== null || !$node instanceof Node\Param || $node->default === null || $node->type === null || !$node->var instanceof Expr\Variable || !is_string($node->var->name)) {
                 return;
             }
-            $what = sprintf('Parameter $%s on line %d', $node->var->name, $node->getStartLine());
+            $paramName = $node->var->name;
+            $paramType = $node->type;
+            $paramDefault = $node->default;
+            $what = sprintf('Parameter $%s on line %d', $paramName, $node->getStartLine());
             $class = $classLike === null ? null : $this->resolvable($classLike);
             $literalNull = $node->default instanceof Expr\ConstFetch && $node->default->name->toLowerString() === 'null';
             $failure = $this->typedOutcome(
-                fn (): mixed => DeclaredType::fromNode($node->type, $class?->getName(), $class?->getParentClass()?->getName())->fit(
-                    $this->evaluator->interpreter()->evaluate($node->default, $this->scopeFor($classLike, $namespace), sprintf('The default value of parameter $%s on line %d', $node->var->name, $node->getStartLine())),
+                fn (): mixed => DeclaredType::fromNode($paramType, $class?->getName(), $class?->getParentClass()?->getName())->fit(
+                    $this->evaluator->interpreter()->evaluate($paramDefault, $this->scopeFor($classLike, $namespace), sprintf('The default value of parameter $%s on line %d', $paramName, $node->getStartLine())),
                     $this->evaluator->isA(...),
                     $literalNull,
                     $what,
@@ -593,12 +596,13 @@ final class FileCheck
                     $name = $item->name->toString();
                     $what = sprintf('Property %s::$%s', $display, $name);
                     $type = $statement->type;
+                    $default = $item->default;
                     $static = ($statement->flags & Modifiers::STATIC) !== 0;
                     $failure = $this->typedOutcome(
                         fn (): mixed => $class !== null && !$trait
                             ? $this->evaluator->propertyDefault($class, $classLike, $namespace, $name, $static)
                             : DeclaredType::fromNode($type, $class?->getName(), $class?->getParentClass()?->getName())->fit(
-                                $this->evaluator->interpreter()->evaluate($item->default, $scope, sprintf('The default value of %s::$%s', $display, $name)),
+                                $this->evaluator->interpreter()->evaluate($default, $scope, sprintf('The default value of %s::$%s', $display, $name)),
                                 $this->evaluator->isA(...),
                                 false,
                                 $what,

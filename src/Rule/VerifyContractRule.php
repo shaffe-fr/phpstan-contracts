@@ -185,18 +185,17 @@ final class VerifyContractRule implements Rule
 
             /** @var array<int, CostPrediction> $predictions by group */
             $predictions = [];
-            $total = null;
-            $firstEncoding = null;
+            // The total and the first encoding in one value, so that no PHPStan version has to correlate two variables.
+            $cost = null;
             foreach ($proofs->groups as $index => $group) {
                 if ($group->encoding === null) {
                     continue;
                 }
                 $predictions[$index] = CostPrediction::of($group->encoding, $this->renderer->checkCount($group->encoding), $this->timeoutMs, $this->methodBudgetMs, $this->parallelism);
-                $total = $total === null ? $predictions[$index] : $total->plus($predictions[$index], $this->methodBudgetMs);
-                $firstEncoding ??= $group->encoding;
+                $cost = $cost === null ? [$predictions[$index], $group->encoding] : [$cost[0]->plus($predictions[$index], $this->methodBudgetMs), $cost[1]];
             }
-            $costly = $this->costWarnings && $total !== null && $firstEncoding !== null && $total->isCostly()
-                ? [$this->error($this->explainer->costly($total, $firstEncoding), 'contracts.costly', $method->getStartLine())]
+            $costly = $this->costWarnings && $cost !== null && $cost[0]->isCostly()
+                ? [$this->error($this->explainer->costly($cost[0], $cost[1]), 'contracts.costly', $method->getStartLine())]
                 : [];
             $label = ($scope->getClassReflection()?->getName() ?? '') . '::' . $method->name->toString();
 

@@ -522,22 +522,24 @@ final class ConstantEvaluator implements MemberSource
         $this->stack[$key] = [$scopeClass, $name];
         $this->touched[] = [];
         $this->heights[] = 0;
+        $value = null;
+        $refusal = null;
         try {
             try {
-                $outcome = [true, $compute()];
-            } catch (ConstantRefusal $refusal) {
-                $outcome = [false, $refusal];
+                $value = $compute();
+            } catch (ConstantRefusal $caught) {
+                $refusal = $caught;
             }
         } finally {
             unset($this->stack[$key]);
             $touched = array_pop($this->touched);
             $height = array_pop($this->heights) + 1;
         }
-        if ($outcome[0] && $height > self::MAX_HEIGHT) {
-            $outcome = [false, new ConstantRefusal(RefusalRule::Budget, sprintf('The initializer of %s::%s builds a value larger than the extension evaluates (a chain of constants over %d). Split the table.', $scopeClass, $name, self::MAX_HEIGHT))];
+        if ($refusal === null && $height > self::MAX_HEIGHT) {
+            $refusal = new ConstantRefusal(RefusalRule::Budget, sprintf('The initializer of %s::%s builds a value larger than the extension evaluates (a chain of constants over %d). Split the table.', $scopeClass, $name, self::MAX_HEIGHT));
         }
 
-        return [$outcome[0], $outcome[1], $touched, $height];
+        return $refusal === null ? [true, $value, $touched, $height] : [false, $refusal, $touched, $height];
     }
 
     /**
