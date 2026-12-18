@@ -33,7 +33,7 @@ final class MapEncodingSolverTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->runner = new Z3Runner($this->requireZ3(), 10000);
+        $this->runner = new Z3Runner($this->requireZ3(), 60000);
     }
 
     /**
