@@ -16,6 +16,7 @@ use PhpstanContracts\Examples\RealWorld\DiscountSplit;
 use PhpstanContracts\Examples\RealWorld\ErpCode;
 use PhpstanContracts\Examples\RealWorld\ErpExport;
 use PhpstanContracts\Examples\RealWorld\ExchangeRate;
+use PhpstanContracts\Examples\RealWorld\ExportFile;
 use PhpstanContracts\Examples\RealWorld\Floats;
 use PhpstanContracts\Examples\RealWorld\Invoice;
 use PhpstanContracts\Examples\RealWorld\LoyaltyPricing;
@@ -160,6 +161,11 @@ final class ExamplesTest extends RuleFixtureTestCase
                 'isMatchedBroken' => ['contracts.ensuresViolated'],
                 'deltaCents' => [],
                 'withinTolerance' => [],
+            ],
+            ExportFile::class => [
+                'line' => [],
+                'lineBroken' => ['contracts.ensuresViolated: Counterexample on Windows: $row = '],
+                'path' => [],
             ],
             Shipping::class => [
                 'shippingCents' => [],
