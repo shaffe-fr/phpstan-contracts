@@ -15,9 +15,9 @@ final class ArrayShapeRuleTest extends RuleFixtureTestCase
         $this->assertOutcomes([
             ListShapeFixture::class => [
                 'split' => [],
-                'sum' => [],
-                'tooShort' => ['contracts.returnType'],
                 'readingPastTheEnd' => [],
+                'tooShort' => ['contracts.returnType'],
+                'asAnInput' => ['contracts.unsupported: Type array{int<0, 100>, int<0, 100>} is not supported as an input: PHPStan accepts for it an array with more keys, or with its keys in another order, such as after asort(), so it is not known to be a list. Declare list<T> with #[Requires(\'count($x) === 2\')], or an array shape with string keys.'],
                 'twoTypes' => ['contracts.unsupported: Type array{int, string} is not supported: the elements of a list shape must all have the same type, as in array{?string, ?string}.'],
                 'optionalElement' => ['contracts.unsupported: Type array{0: int, 1?: int} is not supported: an optional element may be missing'],
             ],
@@ -79,7 +79,7 @@ final class ArrayShapeRuleTest extends RuleFixtureTestCase
                 'aNullInsideChosenBranches' => ['contracts.unsupported: A array{note: null} with a null value cannot be chosen between branches'],
                 'assignsANullToATypedVariable' => [],
                 'anOptionalKey' => ['contracts.unsupported: Type array{net: int, vat?: int} is not supported: the optional key vat may be missing, which is not modelled.'],
-                'aTuple' => ['contracts.unsupported: Type array{int, string} is not supported: the elements of a list shape must all have the same type'],
+                'aTuple' => ['contracts.unsupported: Type array{int, string} is not supported as an input: PHPStan accepts for it an array with more keys'],
                 'anEmptyShape' => ['contracts.unsupported: Type array{} is not supported: declare list<T> for a list that may be empty.'],
                 'arbitraryKeys' => ['contracts.unsupported: Type array<int|string, int> is not supported in verified methods: declare the type of the keys, array<string, V> or array<int, V>.'],
                 'aUnionOfShapes' => ['contracts.unsupported: Type array{net: int}|array{vat: int} is not supported in verified methods: a union can hold int, float, string, bool, true, false, enums and readonly data classes, not array{net: int}.'],

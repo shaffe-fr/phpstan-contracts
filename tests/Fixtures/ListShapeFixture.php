@@ -8,7 +8,7 @@ use PhpstanContracts\Attribute\Ensures;
 use PhpstanContracts\Attribute\Pure;
 
 /**
- * array{T, T}: a list of exactly that many elements of one type.
+ * array{T, T}: a list of exactly that many elements of one type, as a value a method returns.
  */
 final class ListShapeFixture
 {
@@ -23,12 +23,14 @@ final class ListShapeFixture
     }
 
     /**
-     * @param array{int<0, 100>, int<0, 100>} $pair
+     * The length of the shape a called method returns is known.
      */
-    #[Ensures('$result >= 0 && $result <= 200')]
-    public static function sum(array $pair): int
+    #[Ensures('$result === "none"')]
+    public static function readingPastTheEnd(?string $given, ?string $surname): string
     {
-        return $pair[0] + $pair[1];
+        $pair = self::split($given, $surname);
+
+        return $pair[2] ?? 'none';
     }
 
     /**
@@ -41,21 +43,23 @@ final class ListShapeFixture
     }
 
     /**
+     * PHPStan accepts for array{int, int} an array with a third key, or with its keys in another order.
+     *
      * @param array{int<0, 100>, int<0, 100>} $pair
      */
-    #[Ensures('$result === 0')]
-    public static function readingPastTheEnd(array $pair): int
+    #[Ensures('$result >= 0 && $result <= 200')]
+    public static function asAnInput(array $pair): int
     {
-        return $pair[2] ?? 0;
+        return $pair[0] + $pair[1];
     }
 
     /**
-     * @param array{int, string} $pair
+     * @return array{int, string}
      */
     #[Pure]
-    public static function twoTypes(array $pair): int
+    public static function twoTypes(int $a, string $b): array
     {
-        return 1;
+        return [$a, $b];
     }
 
     /**

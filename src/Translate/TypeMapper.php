@@ -405,8 +405,10 @@ final class TypeMapper
     }
 
     /**
-     * `array{T, T}` and the other shapes whose keys are 0 to n - 1 in order, none optional: a list of exactly n elements.
-     * The elements must have one type, since a list has one element type; null for a shape whose keys are not those.
+     * `array{T, T}` and the other shapes whose keys are 0 to n - 1 in order, none optional: a list of exactly n elements,
+     * as a value the method returns, whose length is then an obligation. Not as an input: PHPStan accepts for it an array
+     * with more keys or with its keys in another order, which is not a list. The elements must have one type, since a list
+     * has one element type; null for a shape whose keys are not those.
      */
     private function mapListShape(\PHPStan\Type\Constant\ConstantArrayType $array, string $description, int $line, bool $input): ?VarSpec
     {
@@ -423,6 +425,12 @@ final class TypeMapper
         }
 
         $values = $array->getValueTypes();
+        if ($input) {
+            throw new VerificationRejected(
+                sprintf('Type %s is not supported as an input: PHPStan accepts for it an array with more keys, or with its keys in another order, such as after asort(), so it is not known to be a list. Declare list<T> with #[Requires(\'count($x) === %d\')], or an array shape with string keys.', $description, count($values)),
+                $line,
+            );
+        }
         $first = $values[0]->describe(VerbosityLevel::precise());
         foreach ($values as $value) {
             if ($value->describe(VerbosityLevel::precise()) !== $first) {
