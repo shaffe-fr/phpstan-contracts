@@ -502,6 +502,22 @@ final class Encoding
      * unrolled `$bound` times. The obligations added until {@see self::leaveIteration()} are
      * stamped with it, and the loops inside it count towards the size of the unrolling.
      */
+    /** @var array<string, true> the fields of records that the method or its contracts read, as "record sort|field" */
+    private array $fieldReads = [];
+
+    public function noteFieldRead(string $recordSort, string $field): void
+    {
+        $this->fieldReads[$recordSort . '|' . $field] = true;
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    public function fieldReads(): array
+    {
+        return $this->fieldReads;
+    }
+
     public function enterIteration(int $line, int $iteration, int $bound): void
     {
         $this->loops[] = [$line, $iteration, $bound];

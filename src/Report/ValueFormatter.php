@@ -19,6 +19,25 @@ final class ValueFormatter
     /** What the long form of a map holds between its count and its first entries, which is not a PHP literal either. */
     public const LONG_MAP = ' entries starting with [';
 
+    /** A record with more fields than this prints only the fields the method reads, see {@see self::eliding()}. */
+    public const ELIDE_ABOVE = 4;
+
+    /** @var array<string, true>|null the record fields that the proof reads, as "record sort|field", or null to print every field */
+    private ?array $reads = null;
+
+    /**
+     * A formatter for the inputs of a counterexample: a record of more than {@see self::ELIDE_ABOVE} fields prints only
+     * the fields that the method and its contracts read, and `...` for the others, which any value of their type fills.
+     *
+     * @param array<string, true> $reads
+     */
+    public function eliding(array $reads): self
+    {
+        $formatter = clone $this;
+        $formatter->reads = $reads;
+
+        return $formatter;
+    }
     /**
      * @param string|list<mixed>|null $raw
      * @param string $term the SMT term whose value `$raw` is, which names the probes of the lists inside it
@@ -136,14 +155,23 @@ final class ValueFormatter
 
         $parts = [];
         $position = 1;
+        $elide = $this->reads !== null && count($sort->record->fields) > self::ELIDE_ABOVE;
+        $elided = false;
         foreach ($sort->record->fields as $name => $fieldSort) {
             /** @var string|list<mixed>|null $value */
             $value = $raw[$position++] ?? null;
+            if ($elide && !isset($this->reads[$sort->smt . '|' . $name])) {
+                $elided = true;
+                continue;
+            }
             $fieldTerm = $term === '' ? '' : sprintf('(%s %s)', $sort->record->accessor((string) $name), $term);
             $formatted = $this->format($fieldSort, $value, $fieldTerm, $probes);
             $parts[] = $sort->record->objectShape ? sprintf('%s => %s', var_export((string) $name, true), $formatted) : sprintf('%s: %s', $name, $formatted);
         }
 
+        if ($elided) {
+            $parts[] = '...';
+        }
         if ($sort->record->objectShape) {
             // A stdClass with these properties, written as PHP builds one.
             return sprintf('(object) [%s]', implode(', ', $parts));

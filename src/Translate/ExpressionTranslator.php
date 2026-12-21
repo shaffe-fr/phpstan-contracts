@@ -3011,6 +3011,7 @@ final class ExpressionTranslator
                         : sprintf('%s has no property $%s.', $object->sort->record->shortName(), $property)));
             }
             $this->rejectShadowedProperty($expr, $object->sort->record->className, $property, '->');
+            $this->encoding->noteFieldRead($object->sort->smt, $property);
 
             return Smt::field($object, $property);
         }
@@ -3150,6 +3151,7 @@ final class ExpressionTranslator
             throw $this->reject($expr, sprintf('Property access ?->%s is not supported on a %s.', $property, $object->sort->describe()));
         }
         $this->rejectShadowedProperty($expr, $record->record->className, $property, '?->');
+        $this->encoding->noteFieldRead($record->smt, $property);
 
         $object = $this->encoding->define('o', $object);
         $field = Smt::field($nullable ? Smt::unwrap($object) : $object, $property);

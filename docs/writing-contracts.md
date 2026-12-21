@@ -1157,6 +1157,8 @@ Values are printed as PHP:
 | nullable | `null` or the value |
 | data class | `Cart(subtotalCents: 0, coupon: null, currency: Currency::Usd)`, nested ones included |
 
+An input record with more than four fields, such as a wide row of a query or a large data class, prints only the fields that the method and its contracts read, and `...` for the others: they can hold any value of their type, and the counterexample still holds, as in `$code = (object) ['global_usage_limit' => 0, ...]`.
+
 ## When Z3 gives up
 
 Linear integer arithmetic is decidable, and Z3 settles it quickly. Multiplying two variables is **non-linear**, and non-linear integer arithmetic is undecidable in general. Most products between bounded variables are fine, as the examples show, but some statements make Z3 answer `unknown`:

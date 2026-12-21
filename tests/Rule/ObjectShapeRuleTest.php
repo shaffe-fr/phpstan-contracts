@@ -5,10 +5,19 @@ declare(strict_types=1);
 namespace PhpstanContracts\Tests\Rule;
 
 use PhpstanContracts\Tests\Fixtures\ObjectShapeFixture;
+use PhpstanContracts\Tests\Fixtures\WideRow;
 use PhpstanContracts\Tests\Support\RuleFixtureTestCase;
 
 final class ObjectShapeRuleTest extends RuleFixtureTestCase
 {
+    public function testACounterexamplePrintsOnlyThePropertiesThatAreRead(): void
+    {
+        $this->assertOutcomes([
+            WideRow::class => [
+                'quotaReached' => ["contracts.ensuresViolated: Counterexample: \$code = (object) ['global_usage_limit' => 0, ...], \$used = 0 => \$result = false"],
+            ],
+        ]);
+    }
     public function testObjectShapesAreReadOnlyRecords(): void
     {
         $this->assertOutcomes([

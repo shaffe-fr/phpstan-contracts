@@ -26,8 +26,10 @@ final class CounterexampleFormatter
      */
     public function format(Encoding $encoding, array $values, bool $withResult): string
     {
+        // The inputs print only the fields the proof reads: the others can hold any value of their type.
+        $eliding = $this->values->eliding($encoding->fieldReads());
         $inputs = array_map(
-            fn ($input): string => sprintf('$%s = %s', $input->phpName, $this->values->format($input->sort, $values[$input->smtName] ?? null, $input->smtName, $values)),
+            fn ($input): string => sprintf('$%s = %s', $input->phpName, $eliding->format($input->sort, $values[$input->smtName] ?? null, $input->smtName, $values)),
             $encoding->inputs,
         );
 
