@@ -23,6 +23,7 @@ use PhpstanContracts\Translate\VarSpec;
 use PhpstanContracts\Tests\Support\RequiresZ3;
 use PhpstanContracts\Tests\Support\Z3Evaluator;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\Process;
 
 /**
  * The prover is only as good as its model of PHP. Each test here computes the
@@ -487,6 +488,49 @@ final class SemanticsTest extends TestCase
         }
     }
 
+    /**
+     * The bounds that the translation asserts next to round() with a precision of 0 are a theorem of the algorithms
+     * they are stated for, over every float: asserting them changes no answer.
+     */
+    public function testTheBoundsOfRoundAreATheorem(): void
+    {
+        $value = Smt::symbol('v', Sort::float());
+        // A set of algorithms states the bound of each, under the weakest condition among them: these two imply the others.
+        foreach ([PhpRound::PHP84, PhpRound::PHP84_FIXED] as $algorithm) {
+            $bounds = PhpRound::bounds($value, PhpRound::term($algorithm, $value, 0), 0, [$algorithm]);
+            self::assertNotNull($bounds);
+            self::assertSame('unsat', $this->check($bounds), sprintf('the bounds of algorithm %d', $algorithm));
+        }
+        self::assertNull(PhpRound::bounds($value, $value, 0, [PhpRound::PHP83, PhpRound::PHP84]), 'no bound is stated for the algorithm of 8.3');
+        self::assertNull(PhpRound::bounds($value, $value, 2, [PhpRound::PHP84]), 'nor for a precision above 0');
+
+        // Without the limit of 2^52, the algorithm before #22461 breaks them: round(2^52 + 2) is 2^52 + 4.
+        $rounded = PhpRound::term(PhpRound::PHP84, $value, 0);
+        $unbounded = Smt::any(Smt::fpIs('fp.isNaN', $value), Smt::all(
+            Smt::fpCompare('fp.leq', Smt::fpRound('RTN', $value), $rounded),
+            Smt::fpCompare('fp.leq', $rounded, Smt::fpRound('RTP', $value)),
+        ));
+        self::assertSame('sat', $this->check($unbounded));
+    }
+
+    /**
+     * Whether the negation of a formula over the float `v` is satisfiable, in a script of its own: Z3's incremental
+     * solver, which the evaluator uses, does not settle these formulas within minutes, its default one in seconds.
+     */
+    private function check(Term $formula): string
+    {
+        $script = tempnam(sys_get_temp_dir(), 'round') ?: throw new LogicException('No temporary file.');
+        file_put_contents($script, "(declare-const v (_ FloatingPoint 11 53))\n(assert (not " . $formula->smt . "))\n(check-sat)\n");
+        try {
+            $process = new Process([$this->requireZ3(), '-T:300', $script]);
+            $process->setTimeout(330);
+            $process->run();
+
+            return trim($process->getOutput());
+        } finally {
+            unlink($script);
+        }
+    }
     /**
      * Each PHP version picks one algorithm, up to the versions that are not released.
      */

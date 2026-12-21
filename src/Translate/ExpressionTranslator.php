@@ -2046,7 +2046,7 @@ final class ExpressionTranslator
         }
         $terms = array_values($terms);
         if (count($terms) === 1) {
-            return $this->encoding->define('f', $terms[0][0]);
+            return $this->roundBounds($v, $this->encoding->define('f', $terms[0][0]), $places, $algorithms);
         }
         $chosen = $this->encoding->roundAlgorithm($algorithms);
         $result = $terms[0][0];
@@ -2054,7 +2054,23 @@ final class ExpressionTranslator
             $result = Smt::ite(Smt::any(...array_map(static fn (int $algorithm): Term => Smt::eq($chosen, Smt::int($algorithm)), $group)), $term, $result);
         }
 
-        return $this->encoding->define('f', $result);
+        return $this->roundBounds($v, $this->encoding->define('f', $result), $places, $algorithms);
+    }
+
+    /**
+     * Asserts the bounds of {@see PhpRound::bounds()}: a theorem about the result, so it changes no answer, and it lets Z3
+     * bound (int) round($x) without reasoning about every operation of round().
+     *
+     * @param non-empty-list<PhpRound::PHP*> $algorithms
+     */
+    private function roundBounds(Term $value, Term $rounded, int $places, array $algorithms): Term
+    {
+        $lemma = PhpRound::bounds($value, $rounded, $places, $algorithms);
+        if ($lemma !== null) {
+            $this->encoding->assert($lemma);
+        }
+
+        return $rounded;
     }
 
     private static function versionRange(?int $min, ?int $max): string

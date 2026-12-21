@@ -61,6 +61,31 @@ final class PhpRound
     }
 
     /**
+     * A fact about the result of round() with a precision of 0, which Z3 does not derive fast from the operations:
+     * floor(v) <= round(v) <= ceil(v). It holds for the algorithms of 8.4 and 8.5, below 2^52 for the one before php-src
+     * #22461, whose rounding of 2^52 + 2 gives 2^52 + 4; SemanticsTest proves it for each with Z3. Z3 does not settle it for
+     * the algorithm of 8.3 in two minutes, so it is not stated for it. Null when there is no such fact.
+     *
+     * @param non-empty-list<self::PHP*> $algorithms
+     */
+    public static function bounds(Term $value, Term $rounded, int $places, array $algorithms): ?Term
+    {
+        if ($places !== 0 || in_array(self::PHP83, $algorithms, true)) {
+            return null;
+        }
+        $within = Smt::all(
+            Smt::fpCompare('fp.leq', Smt::fpRound('RTN', $value), $rounded),
+            Smt::fpCompare('fp.leq', $rounded, Smt::fpRound('RTP', $value)),
+        );
+        $holds = Smt::fpIs('fp.isNaN', $value);
+        if (in_array(self::PHP84, $algorithms, true)) {
+            $holds = Smt::any($holds, Smt::not(Smt::fpCompare('fp.lt', Smt::fpUnary('fp.abs', $value), Smt::floatLiteral(4503599627370496.0))));
+        }
+
+        return Smt::any($holds, $within);
+    }
+
+    /**
      * The PHP versions of an algorithm, for a counterexample that holds on them only.
      */
     public static function describe(int $algorithm): ?string
