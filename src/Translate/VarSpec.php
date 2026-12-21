@@ -21,6 +21,7 @@ final readonly class VarSpec
      * @param list<StringFact> $facts what the accessory types of a string state about its bytes
      * @param string|bool|null $constant the only value of a string, bool or enum type: a string constant, a bool constant or the name of an enum case
      * @param string|null $goalRefusal why the type cannot be a goal (a return type or a property): it holds, as an input, a weaker assumption
+     * @param int|null $length the only length of a list, for a list shape such as array{string, string}
      */
     public function __construct(
         public Sort $sort,
@@ -37,6 +38,7 @@ final readonly class VarSpec
         public string|bool|null $constant = null,
         public ?string $goalRefusal = null,
         public ?VarSpec $key = null,
+        public ?int $length = null,
     ) {
     }
 }

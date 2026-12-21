@@ -138,7 +138,11 @@ final class DomainBuilder
                 Smt::compare('<=', $length, Smt::int(self::MAX_LIST_LENGTH)),
             )
             : Smt::bool(true);
-        $nonEmpty = $spec->nonEmpty ? Smt::compare('>=', $length, Smt::int(1)) : Smt::bool(true);
+        $nonEmpty = Smt::all(
+            $spec->nonEmpty ? Smt::compare('>=', $length, Smt::int(1)) : Smt::bool(true),
+            // A list shape has its length as an input and as a goal: returning [$a] for array{string, string} breaks it.
+            $spec->length === null ? Smt::bool(true) : Smt::eq($length, Smt::int($spec->length)),
+        );
 
         $elements = Smt::bool(true);
         if ($spec->element !== null) {

@@ -360,6 +360,10 @@ final class TypeMapper
                 $line,
             );
         }
+        $listShape = $this->mapListShape($array, $description, $line, $input);
+        if ($listShape !== null) {
+            return $listShape;
+        }
         $names = [];
         foreach ($keys as $key) {
             $strings = $key->getConstantStrings();
@@ -394,6 +398,40 @@ final class TypeMapper
         $shape = ShapeSort::of(array_map(static fn (VarSpec $spec): Sort => $spec->sort, $specs));
 
         return new VarSpec(Sort::shape($shape, $declared), fields: $specs, description: $description);
+    }
+
+    /**
+     * `array{T, T}` and the other shapes whose keys are 0 to n - 1 in order, none optional: a list of exactly n elements.
+     * The elements must have one type, since a list has one element type; null for a shape whose keys are not those.
+     */
+    private function mapListShape(\PHPStan\Type\Constant\ConstantArrayType $array, string $description, int $line, bool $input): ?VarSpec
+    {
+        foreach ($array->getKeyTypes() as $position => $key) {
+            if ($key->getConstantScalarValues() !== [$position]) {
+                return null;
+            }
+        }
+        if ($array->getOptionalKeys() !== []) {
+            throw new VerificationRejected(
+                sprintf('Type %s is not supported: an optional element may be missing, which is not modelled. Declare list<T>, or make every element required, with a nullable type if it can be absent.', $description),
+                $line,
+            );
+        }
+
+        $values = $array->getValueTypes();
+        $first = $values[0]->describe(VerbosityLevel::precise());
+        foreach ($values as $value) {
+            if ($value->describe(VerbosityLevel::precise()) !== $first) {
+                throw new VerificationRejected(
+                    sprintf('Type %s is not supported: the elements of a list shape must all have the same type, as in array{?string, ?string}. Use an array shape with string keys, such as array{surname: ?string, count: int}, or a data class.', $description),
+                    $line,
+                );
+            }
+        }
+
+        $list = $this->mapList(new \PHPStan\Type\ArrayType(new \PHPStan\Type\IntegerType(), $values[0]), $description, $line, $input);
+
+        return new VarSpec($list->sort, nonEmpty: true, description: $description, element: $list->element, length: count($values));
     }
 
     /**
