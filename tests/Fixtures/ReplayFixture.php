@@ -19,6 +19,40 @@ final class ReplayFixture
     private const array REPLAY_FACTORS = ['kg' => 1000.0, 'g' => 1.0];
 
     /**
+     * @param list<int<0, 1000000>> $lineTotals
+     * @param int<0, 100> $percent
+     * @return list<int>
+     */
+    #[Requires('count($lineTotals) <= 4')]
+    #[Ensures('all($result, fn (int $i): bool => $result[$i] <= $lineTotals[$i])')]
+    public static function eachLineWithinItsTotal(array $lineTotals, int $percent): array
+    {
+        $parts = [];
+        foreach ($lineTotals as $lineTotal) {
+            $parts[] = intdiv($lineTotal * $percent, 100) + 1;
+        }
+
+        return $parts;
+    }
+
+    /**
+     * @param list<int<-1000, 1000>> $amounts
+     */
+    #[Requires('count($amounts) <= 4')]
+    #[Ensures('$result === count_if($amounts, fn (int $i): bool => $amounts[$i] < 0)')]
+    public static function countOfNegatives(array $amounts): int
+    {
+        $count = 0;
+        foreach ($amounts as $amount) {
+            if ($amount <= 0) {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    /**
      * @param int<0, 100000000> $totalItems
      * @param int<1, 1000> $perPage
      */

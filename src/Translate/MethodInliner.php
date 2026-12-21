@@ -594,9 +594,10 @@ final class MethodInliner
         }
 
         // The callee was proven assuming its preconditions; here they are checked.
+        $loopBounds = LoopBounds::of($this->contracts->read($node)->requires, $body, $this->loopUnroll, $this->maxLoopUnroll);
         $view = $entry;
         foreach ($this->contracts->read($node)->requires as $clause) {
-            $contract = new ExpressionTranslator($this->encoding, $this->types, $this->enums, $classes, $this->lookups, $this->loaded, true, $line, $thisRefusal, null, $calls);
+            $contract = (new ExpressionTranslator($this->encoding, $this->types, $this->enums, $classes, $this->lookups, $this->loaded, true, $line, $thisRefusal, null, $calls))->withLoopBounds($loopBounds);
             $this->encoding->require(new Obligation(
                 ObligationKind::RequiresViolated,
                 $line,
@@ -609,7 +610,6 @@ final class MethodInliner
         }
 
         $returns = new InlinedReturns();
-        $loopBounds = LoopBounds::of($this->contracts->read($node)->requires, $body, $this->loopUnroll, $this->maxLoopUnroll);
         $statements = new StatementTranslator($body, $this->encoding, $resultSort, $loopBounds, $entry, $calls, $returns);
         $final = $statements->execute($node->stmts ?? [], (new State($entry, $pc))->withView($view));
 

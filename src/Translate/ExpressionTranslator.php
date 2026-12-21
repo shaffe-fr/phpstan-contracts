@@ -107,6 +107,19 @@ final class ExpressionTranslator
         $this->printer = new Standard();
     }
 
+    /** The bounds of the lists of the method whose contracts this translates, which all() and count_if() expand to. */
+    private ?LoopBounds $loopBounds = null;
+
+    /** @var list<int> the bounds of the all() and count_if() being expanded, outermost first */
+    private array $keyBounds = [];
+
+    public function withLoopBounds(LoopBounds $loopBounds): self
+    {
+        $this->loopBounds = $loopBounds;
+
+        return $this;
+    }
+
     /**
      * @param array<string, Term> $env
      */
@@ -1843,6 +1856,10 @@ final class ExpressionTranslator
 
         $namespace = $this->classes->namespace();
         $global = GlobalNames::globalName($call->name, $namespace);
+        // all() and count_if() are not PHP functions either: they only exist in contracts.
+        if ($global !== null && in_array(strtolower($global), ['all', 'count_if'], true)) {
+            return $this->overKeys($call, strtolower($global) === 'all' ? 'all' : 'count_if', $env, $pc);
+        }
         // implies() is not a PHP function: it only exists in contracts, which PHP never runs, so no
         // function of the namespace can shadow it.
         $name = $global !== null && strtolower($global) === 'implies'
@@ -1982,6 +1999,113 @@ final class ExpressionTranslator
         }
 
         return array_map(fn (Expr $argument): Term => $this->translate($argument, $env, $pc), $arguments);
+    }
+
+    /**
+     * `all($list, fn (int $i): bool => ...)` and `count_if($list, fn (int $i): bool => ...)` in a contract: whether the
+     * condition holds at every key of the list, and at how many keys it holds. The keys are expanded one by one up to a
+     * bound N, taken like the bound of a foreach over the list, each under `$i < count($list)`; a `loopBound` obligation
+     * says that the list has at most N elements, and checked first, it is assumed by the checks that follow. Where the
+     * list could have more elements, the value is left unknown instead of the value of the first N keys, so that the
+     * contract never says more than PHP would.
+     *
+     * @param 'all'|'count_if' $function
+     * @param array<string, Term> $env
+     */
+    private function overKeys(FuncCall $call, string $function, array $env, Term $pc): Term
+    {
+        $example = sprintf('%s($result, fn (int $i): bool => $result[$i] >= 0)', $function);
+        if (!$this->isContract) {
+            throw $this->reject($call, sprintf('%s() exists only in contracts, such as #[Ensures(\'%s\')].', $function, $example));
+        }
+        $arguments = $call->args;
+        $callback = $arguments[1] ?? null;
+        $param = $callback instanceof Arg && $callback->value instanceof Expr\ArrowFunction ? ($callback->value->params[0] ?? null) : null;
+        if (
+            count($arguments) !== 2 || !$arguments[0] instanceof Arg || $arguments[0]->unpack || $arguments[0]->name !== null
+            || !$callback instanceof Arg || $callback->unpack || $callback->name !== null || !$callback->value instanceof Expr\ArrowFunction
+            || count($callback->value->params) !== 1 || $callback->value->byRef || $param === null || $param->byRef || $param->variadic
+            || $param->default !== null || !$param->var instanceof Variable || !is_string($param->var->name)
+            || ($param->type !== null && !($param->type instanceof Identifier && $param->type->toLowerString() === 'int'))
+        ) {
+            throw $this->reject($call, sprintf('%s() takes a list and an arrow function of one key, such as %s.', $function, $example));
+        }
+        $body = $callback->value->expr;
+        $index = $param->var->name;
+        if ($index === 'result' || $index === 'this') {
+            throw $this->reject($call, sprintf('The key of %s() cannot be named $%s; use another name, such as $i.', $function, $index));
+        }
+
+        $subject = $arguments[0]->value;
+        $list = $this->translate($subject, $env, $pc);
+        if ($list->sort->isNullable()) {
+            throw $this->reject($call, sprintf('%s() needs a list, and $%s may be null here: check it first with `!== null`.', $function, $this->describeSubject($subject)));
+        }
+        if ($list->sort->isEmptyList()) {
+            return $function === 'all' ? Smt::bool(true) : Smt::int(0);
+        }
+        if (!$list->sort->isList()) {
+            throw $this->reject($call, sprintf('%s() is only supported on a list, and its first argument has the type %s.', $function, $list->sort->describe()));
+        }
+        $loopBounds = $this->loopBounds ?? throw $this->reject($call, sprintf('%s() is only supported in the contracts of the verified method and of the methods it calls.', $function));
+        [$bound, $origin] = $loopBounds->boundOf($subject);
+        $refusal = $loopBounds->budgetRefusal($this->keyBounds, $bound);
+        if ($refusal !== null) {
+            throw $this->reject($call, str_replace(['This foreach would be unrolled', 'These nested loops would be unrolled'], [sprintf('This %s() would be expanded', $function), 'These nested all() and count_if() would be expanded'], $refusal));
+        }
+
+        $list = $this->encoding->define('keys', $list);
+        $length = Smt::listLength($list);
+        $parts = [];
+        $this->keyBounds[] = $bound;
+        try {
+            for ($k = 0; $k < $bound; ++$k) {
+                $present = Smt::compare('<', Smt::int($k), $length);
+                // The copies of an obligation of the body, one per key, are reported once; a negative line marks a key.
+                $this->encoding->enterIteration(-$this->lineOf($call), $k, $bound);
+                try {
+                    $holds = $this->translateBoolean($body, [...$env, $index => Smt::int($k)], Smt::all($pc, $present));
+                } finally {
+                    $this->encoding->leaveIteration();
+                }
+                $parts[] = $function === 'all'
+                    ? Smt::implies($present, $holds)
+                    : Smt::ite(Smt::all($present, $holds), Smt::int(1), Smt::int(0));
+            }
+        } finally {
+            array_pop($this->keyBounds);
+        }
+
+        $printed = $this->printer->prettyPrintExpr($subject);
+        $within = Smt::compare('<=', $length, Smt::int($bound));
+        $this->encoding->require(new Obligation(
+            ObligationKind::LoopBound,
+            $this->lineOf($call),
+            sprintf('count(%s) <= %d', $printed, $bound),
+            $pc,
+            $within,
+            $this->calls,
+            loop: new LoopBound($bound, $printed, $origin, self::isNameableInContract($subject), $function),
+        ));
+
+        $exact = $function === 'all'
+            ? Smt::all(...$parts)
+            : ($parts === [] ? Smt::int(0) : array_reduce(array_slice($parts, 1), static fn (Term $sum, Term $part): Term => Smt::arithmetic('+', $sum, $part), $parts[0]));
+        $unknown = $this->encoding->fresh($function, $function === 'all' ? Sort::bool() : Sort::int());
+
+        return $this->encoding->define($function, Smt::ite($within, $exact, $unknown));
+    }
+
+    /**
+     * Whether a #[Requires] can bound the list: a parameter, or a property of one, not the result.
+     */
+    private static function isNameableInContract(Expr $list): bool
+    {
+        while ($list instanceof PropertyFetch) {
+            $list = $list->var;
+        }
+
+        return $list instanceof Variable && is_string($list->name) && $list->name !== 'result';
     }
 
     /**

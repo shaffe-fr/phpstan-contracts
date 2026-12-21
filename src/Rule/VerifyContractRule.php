@@ -437,7 +437,9 @@ final class VerifyContractRule implements Rule
         }
 
         $where = array_map(
-            static fn (array $iteration): string => sprintf('in iteration %d (key %d) of the foreach at line %d', $iteration[1] + 1, $iteration[1], $iteration[0]),
+            static fn (array $iteration): string => $iteration[0] < 0
+                ? sprintf('at the key %d of the all() or count_if() at line %d', $iteration[1], -$iteration[0])
+                : sprintf('in iteration %d (key %d) of the foreach at line %d', $iteration[1] + 1, $iteration[1], $iteration[0]),
             array_reverse($obligation->iterations),
         );
 
@@ -448,9 +450,10 @@ final class VerifyContractRule implements Rule
     {
         $loop = $obligation->loop ?? throw new LogicException('A loop bound obligation describes its loop.');
 
+        $what = $loop->function === null ? 'unrolls this foreach up to %d iterations' : sprintf('expands %s() over the first %%d keys of the list', $loop->function);
         $unrolled = $loop->origin === null
-            ? sprintf('The proof unrolls this foreach up to %d iterations, and %s can have more.', $loop->iterations, $loop->subject)
-            : sprintf('The proof unrolls this foreach up to %d iterations, the bound of #[Requires(\'%s\')], and %s can have more.', $loop->iterations, $loop->origin, $loop->subject);
+            ? sprintf('The proof ' . $what . ', and %s can have more.', $loop->iterations, $loop->subject)
+            : sprintf('The proof ' . $what . ', the bound of #[Requires(\'%s\')], and %s can have more.', $loop->iterations, $loop->origin, $loop->subject);
 
         if ($loop->nameable) {
             $example = sprintf('#[Requires(\'count(%s) <= %d\')]', $loop->subject, $loop->origin === null ? 50 : $loop->iterations);

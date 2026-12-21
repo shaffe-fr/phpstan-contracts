@@ -18,6 +18,8 @@ final readonly class LoopBound
         public ?string $origin,
         /** Whether a `#[Requires]` can name the list: a parameter, or a property of one. */
         public bool $nameable,
+        /** The contract function that is expanded over the keys of the list, such as all(), or null for a foreach. */
+        public ?string $function = null,
     ) {
     }
 }

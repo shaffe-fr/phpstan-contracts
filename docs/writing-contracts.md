@@ -83,6 +83,7 @@ Available in contracts:
 | list literals `[]`, `[$a, $b]`, `[...$list, $x]`, and shape literals `['net' => $n, 'vat' => $v]` | `$result === [1, 2]` |
 | `===` and `!==` on two lists of ints, bools, strings or enum cases (or their nullable versions) | `$result === $items` |
 | `implies($premise, $conclusion)`, contracts only | `implies($year % 400 === 0, $result)` |
+| `all($list, fn (int $i): bool => ...)` and `count_if($list, fn (int $i): bool => ...)` over the keys of a list, contracts only, see [Conditions over every key of a list](#conditions-over-every-key-of-a-list) | `all($result, fn (int $i): bool => $result[$i] <= $lineTotals[$i])` |
 
 PHP has no implication operator, so `implies($a, $b)` is provided. It means `!$a || $b`, and the conclusion is read under the premise: `implies($x !== null, $x > 0)` is accepted even when `$x` is nullable.
 
@@ -97,6 +98,21 @@ PHP has no implication operator, so `implies($a, $b)` is provided. It means `!$a
 **`$this` in a contract** is the object the method is called on. It cannot change during the call, so it means the same thing in `#[Requires]` and in `#[Ensures]`.
 
 **Quotes.** The contract is a single-quoted PHP string, so write the string literals inside it with double quotes: `#[Ensures('$result === "EUR"')]`.
+
+### Conditions over every key of a list
+
+`all($list, fn (int $i): bool => condition)` holds when the condition holds at every key of the list, and `count_if($list, fn (int $i): bool => condition)` is the number of keys where it holds. They exist in contracts only, where PHP never runs them, and the arrow function takes the key, so that two lists can be compared position by position:
+
+```php
+#[Requires('count($lineTotals) <= 5')]
+#[Ensures('count($result) === count($lineTotals)')]
+#[Ensures('all($result, fn (int $i): bool => $result[$i] >= 0 && $result[$i] <= $lineTotals[$i])')]
+public static function discountEachLine(array $lineTotals, int $percent): array
+```
+
+The keys are expanded one by one, like the iterations of a `foreach`: up to the bound of a `#[Requires('count($lineTotals) <= 5')]` on the list, or else the largest bound of the method, or else `contracts.loopUnroll`. The bound is never assumed: a `contracts.loopBound` obligation says that the list has no more elements, and where it could have more, the value of `all()` or `count_if()` is left unknown rather than taken from the first keys. A read inside the condition must be proven to exist, as everywhere: `$result[$i]` is, since `$i` is a key of `$result`, and `$lineTotals[$i]` needs `count($result) === count($lineTotals)` or a guard. A failing key is reported once, with the first key that fails.
+
+The first argument must be a list, and the arrow function must take one parameter, the key, typed `int` or not typed. A list of `n` keys costs `n` copies of the condition, and nested calls multiply, within `contracts.maxLoopUnroll`.
 
 ## The supported PHP subset
 

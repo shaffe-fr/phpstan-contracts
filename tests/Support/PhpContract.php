@@ -18,6 +18,10 @@ final class PhpContract
      */
     public static function evaluate(string $contract, ReflectionMethod $method, ?object $object, array $arguments, mixed $result): bool
     {
+        if (!function_exists('all')) {
+            eval('function all(array $list, callable $condition): bool { foreach (array_keys($list) as $key) { if (!$condition($key)) { return false; } } return true; }');
+            eval('function count_if(array $list, callable $condition): int { $count = 0; foreach (array_keys($list) as $key) { if ($condition($key)) { ++$count; } } return $count; }');
+        }
         if (!function_exists('implies')) {
             eval('function implies(bool $premise, bool $conclusion): bool { return !$premise || $conclusion; }');
         }
