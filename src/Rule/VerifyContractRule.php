@@ -520,6 +520,10 @@ final class VerifyContractRule implements Rule
     {
         $message = $this->unknownMessage($result, $claim);
         $cost = $this->explainer->explain($encoding, $undecidedLengths);
+        if ($cost === '' && $result->reason === null) {
+            // Z3 gave up at the limit of one check: the way out is more time for each check, which the budget of the method does not give.
+            $cost = sprintf('Try a longer contracts.timeoutMs, the time Z3 has for each check (%d ms now).', $this->timeoutMs);
+        }
 
         return implode(' ', array_filter([$message, $cost, $forecast], static fn (string $part): bool => $part !== ''));
     }

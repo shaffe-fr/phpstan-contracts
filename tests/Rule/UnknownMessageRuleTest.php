@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhpstanContracts\Tests\Rule;
 
+use PhpstanContracts\Examples\RealWorld\SolverLimits;
 use PhpstanContracts\Tests\Fixtures\LimitsFixture;
 use PhpstanContracts\Tests\Support\RuleFixtureTestCase;
 
@@ -30,6 +31,18 @@ final class UnknownMessageRuleTest extends RuleFixtureTestCase
         self::assertStringContainsString('Try a longer contracts.timeoutMs or a #[Requires] that narrows the ranges.', $messages[0]);
         self::assertStringNotContainsString('unrolls', $messages[0]);
         self::assertStringNotContainsString('smaller bound', $messages[0]);
+    }
+
+    /**
+     * Floating-point arithmetic is not counted as non-linear, so nothing in the structure explains the cost: the way out
+     * that the message gives is more time for each check, which a larger budget for the method does not give.
+     */
+    public function testACheckThatRanOutOfTimeSuggestsALongerTimeout(): void
+    {
+        $messages = $this->unknownMessages(SolverLimits::class, 'scaled');
+
+        self::assertCount(1, $messages);
+        self::assertStringStartsWith('Not proven: Z3 answered "unknown" after 2000 ms for #[Ensures(\'$result <= $price\')]. Try a longer contracts.timeoutMs, the time Z3 has for each check (2000 ms now). ', $messages[0]);
     }
 
     public function testTheSatisfiabilityOfThePreconditionsKeepsItsMessage(): void
