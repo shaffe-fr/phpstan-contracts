@@ -124,6 +124,12 @@ final class ValueFormatter
      */
     private function record(Sort $sort, string|array $raw, string $term, array $probes): string
     {
+        if ($sort->record?->opaque !== null) {
+            // Any non-null value reproduces it: the proof reads nothing but whether the value is null.
+            $short = $sort->record->shortName();
+
+            return (preg_match('/^[AEIOU]/i', $short) === 1 ? 'an ' : 'a ') . $short;
+        }
         if (!is_array($raw) || $sort->record === null) {
             return $sort->describe();
         }

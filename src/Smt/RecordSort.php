@@ -14,6 +14,7 @@ final readonly class RecordSort
      * @param array<string, Sort> $fields field name => sort
      * @param list<string>|null $constructorOrder constructor parameter names, or null when `new` is not supported
      * @param array<string, string> $unmodelled properties left out of the model => why reading them is rejected
+     * @param string|null $opaque why nothing but whether the value is null can be read, for a value whose state is not modelled at all
      */
     public function __construct(
         public string $className,
@@ -22,6 +23,7 @@ final readonly class RecordSort
         public ?array $constructorOrder,
         public ?string $constructionRefusal,
         public array $unmodelled = [],
+        public ?string $opaque = null,
     ) {
     }
 

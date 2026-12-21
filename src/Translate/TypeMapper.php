@@ -39,9 +39,13 @@ final class TypeMapper
     /** The latest rejection of a restricted int next to a float in an input: a union around it keeps that reason instead of a generic one. */
     private ?VerificationRejected $restrictedInt = null;
 
+    /** How many unions, lists, maps and shapes enclose the type being mapped: a date is only modelled outside them. */
+    private int $nesting = 0;
+
     /** How many properties a message names before it counts the rest. */
     private const LISTED_PROPERTIES = 5;
-    private const SUPPORTED_CLASSES = 'only enums, readonly data classes, lists, array shapes with string keys and scalars are';
+    private const SUPPORTED_TYPES = 'int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and dates as inputs, of which only whether they are null is read';
+    private const SUPPORTED_CLASSES = 'the supported types are ' . self::SUPPORTED_TYPES;
 
     public function __construct(
         private readonly EnumRegistry $enums,
@@ -122,7 +126,7 @@ final class TypeMapper
 
         $classNames = $type->getObjectClassNames();
         if (count($classNames) === 1) {
-            return $this->mapClass($classNames[0], $line);
+            return $this->mapClass($classNames[0], $line, $input && $this->nesting === 0);
         }
 
         throw $this->unsupported($description, $line);
@@ -130,6 +134,21 @@ final class TypeMapper
 
     /** @var list<string> the string types whose every property is one of the {@see StringFact}s, or non-empty */
     private const VALUE_STRING_TYPES = ['string', 'non-empty-string', 'non-falsy-string', 'truthy-string', 'lowercase-string', 'uppercase-string', 'numeric-string', 'decimal-int-string', 'non-decimal-int-string'];
+
+    /**
+     * @template T
+     * @param callable(): T $map
+     * @return T
+     */
+    private function nested(callable $map): mixed
+    {
+        $this->nesting++;
+        try {
+            return $map();
+        } finally {
+            $this->nesting--;
+        }
+    }
 
     private static function describesValue(Type $type): bool
     {
@@ -164,7 +183,7 @@ final class TypeMapper
         $groups = [];
         foreach ($type->getTypes() as $member) {
             try {
-                $spec = $this->map($member, $line, $input);
+                $spec = $this->nested(fn (): VarSpec => $this->map($member, $line, $input));
             } catch (VerificationRejected $unsupported) {
                 if ($unsupported === $this->recursion || $unsupported === $this->restrictedInt) {
                     throw $unsupported;
@@ -307,8 +326,9 @@ final class TypeMapper
     {
         return new VerificationRejected(
             sprintf(
-                'Type %s is not supported in verified methods (supported: int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, and nullable versions of these).',
+                'Type %s is not supported in verified methods (supported: %s).',
                 $description,
+                self::SUPPORTED_TYPES,
             ),
             $line,
         );
@@ -360,7 +380,7 @@ final class TypeMapper
 
         $specs = [];
         foreach ($array->getValueTypes() as $position => $valueType) {
-            $spec = $this->map($valueType, $line, $input);
+            $spec = $this->nested(fn (): VarSpec => $this->map($valueType, $line, $input));
             if ($input && self::acceptsIntAsFloat($spec->sort)) {
                 throw new VerificationRejected(
                     sprintf('Type %s is not supported for an input: PHP does not convert the values of an array and PHPStan accepts an int for a float in an array shape, so the field %s may hold an int. Use int (for example cents) or a data class with a native float property.', $description, $names[$position]),
@@ -383,7 +403,7 @@ final class TypeMapper
     {
         $elementType = $type->getIterableValueType();
         try {
-            $element = $this->map($elementType, $line, $input);
+            $element = $this->nested(fn (): VarSpec => $this->map($elementType, $line, $input));
         } catch (VerificationRejected $unsupported) {
             if ($unsupported !== $this->recursion && $unsupported !== $this->restrictedInt && TypeCombinator::removeNull($elementType) instanceof UnionType) {
                 throw new VerificationRejected(
@@ -443,7 +463,7 @@ final class TypeMapper
         }
 
         try {
-            $key = $this->map($keyType, $line);
+            $key = $this->nested(fn (): VarSpec => $this->map($keyType, $line));
         } catch (VerificationRejected $unsupported) {
             throw new VerificationRejected(
                 sprintf('Type %s is not supported in verified methods: the keys have type %s, which is not modelled. Declare the keys string, non-empty-string, non-decimal-int-string, a union of string literals, or int.', $description, $keyType->describe(VerbosityLevel::value())),
@@ -460,7 +480,7 @@ final class TypeMapper
 
         $valueType = $type->getIterableValueType();
         try {
-            $value = $this->map($valueType, $line, $input);
+            $value = $this->nested(fn (): VarSpec => $this->map($valueType, $line, $input));
         } catch (VerificationRejected $unsupported) {
             if ($unsupported !== $this->recursion && $unsupported !== $this->restrictedInt && TypeCombinator::removeNull($valueType) instanceof UnionType) {
                 throw $this->mixedMapValues($description, $valueType, $line);
@@ -529,7 +549,11 @@ final class TypeMapper
         return null;
     }
 
-    public function mapClass(string $className, int $line): VarSpec
+    /**
+     * @param bool $opaqueAllowed whether the type is the whole type of a parameter or of a data class property, the only
+     *                            places where a date, whose state is not modelled, is read for whether it is null
+     */
+    public function mapClass(string $className, int $line, bool $opaqueAllowed = false): VarSpec
     {
         $enum = $this->enums->find($className);
         if ($enum !== null) {
@@ -540,10 +564,10 @@ final class TypeMapper
             throw new VerificationRejected($refusal, $line);
         }
 
-        return $this->mapRecord($className, $line);
+        return $this->mapRecord($className, $line, $opaqueAllowed);
     }
 
-    private function mapRecord(string $className, int $line): VarSpec
+    private function mapRecord(string $className, int $line, bool $opaqueAllowed): VarSpec
     {
         if (!$this->lookups->hasClass($className)) {
             throw new VerificationRejected(sprintf('Class %s cannot be resolved.', $className), $line);
@@ -553,6 +577,17 @@ final class TypeMapper
         $class = $this->lookups->getClass($className);
         $className = $class->getName();
 
+        if (self::isDate($class)) {
+            if (!$opaqueAllowed) {
+                throw new VerificationRejected(
+                    sprintf('Type %s is not supported here: a date is only modelled as a parameter or a property of a data class, of type %1$s or ?%1$s, and only whether it is null can be read. Pass what the rule needs, such as a bool or an int, instead.', $class->getDisplayName()),
+                    $line,
+                );
+            }
+
+            return $this->lookups->remember('TypeMapper::dates', $className, static fn (): VarSpec => self::date($class));
+        }
+
         return $this->lookups->remember('TypeMapper::records', $className, function () use ($class, $className, $line): VarSpec {
             if (in_array($className, $this->building, true)) {
                 throw $this->recursion = new VerificationRejected(sprintf('Class %s refers to itself; recursive types are not supported.', $className), $line);
@@ -560,6 +595,27 @@ final class TypeMapper
 
             return $this->buildRecord($class, $line);
         });
+    }
+
+    /**
+     * DateTimeInterface, DateTime, DateTimeImmutable and their subclasses: PHP lets no other class implement DateTimeInterface.
+     */
+    private static function isDate(ClassReflection $class): bool
+    {
+        return $class->is(\DateTimeInterface::class);
+    }
+
+    /**
+     * A date is a value with no state in the model: only whether it is null is known, which is exact for
+     * `=== null`, `!== null`, `is_null()` and `isset()`. Every read of its state is rejected with the reason.
+     */
+    private static function date(ClassReflection $class): VarSpec
+    {
+        $name = $class->getDisplayName();
+        $reason = sprintf('%s is a date, and the proof only knows whether it is null: its value, its methods and its properties are not modelled. Compare it with null, or pass what the rule needs, such as a bool or an int, instead.', $name);
+        $record = new RecordSort($class->getName(), 'D_' . SmtName::of($class->getName()), [], null, $reason, opaque: $reason);
+
+        return new VarSpec(Sort::record($record), description: $name);
     }
 
     private function buildRecord(ClassReflection $class, int $line): VarSpec
@@ -578,6 +634,9 @@ final class TypeMapper
         $native = $class->getNativeReflection();
         $constructor = $native->getConstructor();
         $this->building[] = $className;
+        // The properties of a class are mapped the same way wherever the class itself appears, since the record is memoized.
+        $nesting = $this->nesting;
+        $this->nesting = 0;
 
         // A public readonly property cannot change once the object exists, whatever the
         // other properties do, so it is modelled even when the class also holds mutable
@@ -641,6 +700,7 @@ final class TypeMapper
             }
         } finally {
             array_pop($this->building);
+            $this->nesting = $nesting;
         }
 
         if ($fieldSpecs === []) {

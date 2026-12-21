@@ -58,7 +58,7 @@ final class DataClassRuleTest extends RuleFixtureTestCase
                 'buildsAnObjectWithAnUnmodelledProperty' => ['contracts.unsupported: Cannot instantiate PartlyMutable: its constructor sets $tags, which is not modelled'],
                 'nullsafeReadOfAMutableProperty' => ['contracts.unsupported: Property PhpstanContracts\Tests\Fixtures\PartlyMutable::$count must be public and readonly'],
                 'issetOfAMutableProperty' => ['contracts.unsupported: Property PhpstanContracts\Tests\Fixtures\PartlyMutable::$count must be public and readonly'],
-                'onlyAPropertyOfAnUnsupportedType' => ['contracts.unsupported: Type PhpstanContracts\Tests\Fixtures\OnlyTags is not supported: only enums, readonly data classes, lists, array shapes with string keys and scalars are. None of the public readonly properties of PhpstanContracts\Tests\Fixtures\OnlyTags can be modelled: $tags (array<int|string, string>): Type array<int|string, string> is not supported'],
+                'onlyAPropertyOfAnUnsupportedType' => ['contracts.unsupported: Type PhpstanContracts\Tests\Fixtures\OnlyTags is not supported: the supported types are int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and dates as inputs, of which only whether they are null is read. None of the public readonly properties of PhpstanContracts\Tests\Fixtures\OnlyTags can be modelled: $tags (array<int|string, string>): Type array<int|string, string> is not supported'],
                 'holdsARecursiveClass' => ['contracts.unsupported: Class PhpstanContracts\Tests\Fixtures\Recursive refers to itself; recursive types are not supported.'],
             ],
             PriceContext::class => [
@@ -76,7 +76,7 @@ final class DataClassRuleTest extends RuleFixtureTestCase
      */
     public function testAClassWithNoModelledPropertyNamesTheTypesThatAreNotSupported(): void
     {
-        $unsupported = 'only enums, readonly data classes, lists, array shapes with string keys and scalars are.';
+        $unsupported = 'the supported types are int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and dates as inputs, of which only whether they are null is read.';
         $model = 'Type PhpstanContracts\Tests\Fixtures\ModelLike is not supported: Property PhpstanContracts\Tests\Fixtures\ModelLike::$attributes must be public and readonly: only immutable data classes are supported';
         $this->assertOutcomes([
             DataDiagnostics::class => [
@@ -90,7 +90,8 @@ final class DataClassRuleTest extends RuleFixtureTestCase
                 'takesAModel' => ['contracts.unsupported: Type PhpstanContracts\Tests\Fixtures\ModelLike is not supported: ' . $unsupported . ' Property PhpstanContracts\Tests\Fixtures\ModelLike::$attributes must be public and readonly: only immutable data classes are supported.'],
                 'takesADataClassOfModelsOnly' => ['contracts.unsupported: Type PhpstanContracts\Tests\Fixtures\ModelsOnly is not supported: ' . $unsupported . ' None of the public readonly properties of PhpstanContracts\Tests\Fixtures\ModelsOnly can be modelled: $customer (PhpstanContracts\Tests\Fixtures\ModelLike): ' . $model . '; $product'],
                 'readsTheCountOfADataClassWithAModel' => [],
-                'takesADate' => ['contracts.unsupported: Type DateTimeImmutable is not supported: ' . $unsupported],
+                // Only whether a date is null is modelled, which is all a method with no contract needs.
+                'takesADate' => [],
                 'readsTheModelOfADataClass' => ['contracts.unsupported: Property PhpstanContracts\Tests\Fixtures\PricingWithModel::$customer cannot be read in a verified method: Type PhpstanContracts\Tests\Fixtures\ModelLike is not supported: ' . $unsupported . ' Property PhpstanContracts\Tests\Fixtures\ModelLike::$attributes must be public and readonly'],
             ],
         ]);

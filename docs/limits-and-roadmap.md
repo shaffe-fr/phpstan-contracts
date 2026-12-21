@@ -38,7 +38,7 @@ The guarantee is **fail-closed**. A construct the translator does not know is re
 
 ## What is still missing, and why
 
-The verified subset covers `int`, `bool`, `float`, `string`, enums, readonly data classes, lists, array shapes, arrays with one key type, unions of these types and nullable versions of them. Whether the rest is missing because of mathematics or because of the amount of work is worth separating, and it is mostly work.
+The verified subset covers `int`, `bool`, `float`, `string`, enums, readonly data classes, lists, array shapes, arrays with one key type, unions of these types and nullable versions of them, and dates as inputs, of which only whether they are null is read. Whether the rest is missing because of mathematics or because of the amount of work is worth separating, and it is mostly work.
 
 ### Not a mathematical limit: work that is not done yet
 
@@ -48,7 +48,7 @@ SMT solvers already reason about integers, bit-vectors, floating point, strings,
 |---|---|---|
 | arrays with mixed keys (`array<int\|string, V>`), appends to maps, `unset()`, `foreach` over a map, lists of lists, and the array functions that take a closure | the keys in insertion order, with a value for each key, which is done for `array<string, V>` and `array<int, V>` | `list<T>`, array shapes and maps with one key type are supported, with `count()`, reads, `isset()`, `??`, `array_key_exists()`, `in_array()`, writes to an array built in the method, `foreach` over a list and `array_sum()` over a `list<int>`. The rules for key conversion (`"1"` becomes `1`, `"01"` stays a string) are modelled, and a key that PHP could convert is a `contracts.intKey` obligation. A key of both types needs a model of the next free int key and of a value that is an array. `array_map()` and `array_filter()` need closures, which are not supported. |
 | a string converted to a number, `(float) $rate` on a `float\|string` | PHP's numeric strings: whitespace, exponents, `"12abc"` with a warning, and the rounding of the decimal digits to binary64 | Rejected on purpose, with the message that tells to convert at the boundary and take an `int\|float`. A strict subset would need an obligation that no code can establish, so it would never be used. See [Union types](types.md#why-a-string-is-never-converted-to-a-number). |
-| `DateTimeImmutable`, `Money` and other library value objects | a record, as for data classes | The class has methods. The methods would need to be modelled or replaced by contracts. |
+| comparing dates, `Money` and other library value objects | a record, as for data classes | The class has methods. The methods would need to be modelled or replaced by contracts. A date is already accepted as an input, and only whether it is null is read: comparing two dates needs a model of the instant and the time zone. |
 | `substr()`, `strpos()`, `trim()`, `strtolower()`, `sprintf()` | the string theory has most of the primitives | Each PHP function has its own edge cases (negative offsets, locale, multibyte). Each one is a decision to reproduce its semantics exactly. |
 | `round()` | `fp.roundToIntegral` with ties away from zero | The result of `round()` changed between PHP versions, so the encoding would depend on the PHP version. |
 

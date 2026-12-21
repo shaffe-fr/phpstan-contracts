@@ -456,6 +456,9 @@ final class ExpressionTranslator
             );
             if ($decision === InstanceCheck::Undecided) {
                 $short = substr($class->getName(), (int) strrpos('\\' . $class->getName(), '\\'));
+                if ($member->record?->opaque !== null) {
+                    throw $this->reject($expr, sprintf('%s instanceof %s depends on the class of the date, which is not modelled: %s', $subject, $written, $member->record->opaque));
+                }
 
                 throw $this->reject($expr, sprintf(
                     '%s instanceof %s cannot be decided from the type %s: %s is not final, so a subclass of %s could also be an instance of %s. Make %s final, or compare with a member of the union.',
@@ -968,11 +971,9 @@ final class ExpressionTranslator
             ));
         }
 
-        if ($left->sort->kind === SortKind::Record) {
-            throw $this->reject($expr, 'Objects are compared by identity with ===; compare their fields instead.');
-        }
-        if ($left->sort->isNullable() && $left->sort->inner?->kind === SortKind::Record) {
-            throw $this->reject($expr, 'Objects are compared by identity with ===; compare their fields instead.');
+        $object = $left->sort->kind === SortKind::Record ? $left->sort : ($left->sort->isNullable() && $left->sort->inner?->kind === SortKind::Record ? $left->sort->inner : null);
+        if ($object !== null) {
+            throw $this->reject($expr, $object->record->opaque ?? 'Objects are compared by identity with ===; compare their fields instead.');
         }
 
         return Smt::phpEquals($left, $right);
@@ -2659,6 +2660,7 @@ final class ExpressionTranslator
         $receiver = $this->translate($expr->var, $env, $pc);
         $className = match (true) {
             $receiver->sort->enum !== null => $receiver->sort->enum->className,
+            $receiver->sort->record?->opaque !== null => throw $this->reject($expr, $receiver->sort->record->opaque),
             $receiver->sort->record !== null => $receiver->sort->record->className,
             $receiver->sort->isNullable() => throw $this->reject($expr, sprintf('$%s may be null here; check it first.', $this->describeSubject($expr->var))),
             default => throw $this->reject($expr, sprintf('Method calls are only supported on enums and data classes, not on a %s.', $receiver->sort->describe())),
@@ -2724,6 +2726,9 @@ final class ExpressionTranslator
         }
 
         if ($object->sort->kind === SortKind::Record && $object->sort->record !== null) {
+            if ($object->sort->record->opaque !== null) {
+                throw $this->reject($expr, $object->sort->record->opaque);
+            }
             if (!isset($object->sort->record->fields[$property])) {
                 throw $this->reject($expr, $object->sort->record->unmodelled[$property]
                     ?? sprintf('%s has no property $%s.', $object->sort->record->shortName(), $property));
@@ -2850,7 +2855,7 @@ final class ExpressionTranslator
 
         $nullable = $object->sort->isNullable();
         $record = $nullable ? $object->sort->inner : $object->sort;
-        $unmodelled = $record?->record?->unmodelled[$property] ?? null;
+        $unmodelled = $record?->record->opaque ?? $record?->record?->unmodelled[$property] ?? null;
         if ($unmodelled !== null) {
             throw $this->reject($expr, $unmodelled);
         }
@@ -3367,6 +3372,10 @@ final class ExpressionTranslator
     {
         if (($got->sort->isNullable() && $got->sort->inner !== null ? $got->sort->inner : $got->sort)->isUnion()) {
             return sprintf('Expected %s but got %s: %s', $wanted, $got->sort->describe(), $this->unionRefusal($got->sort, $at, $accepts));
+        }
+        $opaque = ($got->sort->isNullable() && $got->sort->inner !== null ? $got->sort->inner : $got->sort)->record?->opaque;
+        if ($opaque !== null) {
+            return sprintf('Expected %s but got %s: %s', $wanted, $got->sort->describe(), $opaque);
         }
 
         return $got->sort->isNullable()

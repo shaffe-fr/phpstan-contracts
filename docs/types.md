@@ -11,12 +11,13 @@ A verified method can take and return the types below. Anything else is rejected
 | [enums](#enums) | pure and backed | one constructor per case |
 | [nullable](#nullable-values) | `?T`, `T\|null` for any type in this table | a value that is either none or some |
 | [data classes](#readonly-data-classes) | concrete classes with public readonly properties, which may extend a framework base class | a record of the public readonly properties |
+| [dates](#dates) | `DateTimeInterface`, `DateTimeImmutable`, `DateTime` and their subclasses, as a parameter or a data class property | only whether the value is null |
 | [lists](#lists) | `list<T>`, `non-empty-list<T>`, with `T` any type of this table except a list | a length and an SMT array of elements |
 | [array shapes](#array-shapes) | `array{net: int, vat: int}`, with string keys | a record of the fields |
 | [unions](#union-types) | `int\|float`, `float\|string`, `int\|false`, `'kg'\|'g'`, `Kg\|Lb`, and these with `null` | one constructor per member, with the member's value |
 | [associative arrays](#associative-arrays) | `array<string, V>`, `array<int, V>`, `non-empty-array<K, V>`, with `V` any type of this table except an array | the keys in insertion order, and a value for each key |
 
-Not supported: arrays with mixed or untyped keys (`array`, `array<int|string, V>`), lists of lists, maps of arrays, unions with an array, `mixed`, `object`, `callable`, closures, `iterable`, `void`, `never`, interfaces and abstract classes, and classes without any `public readonly` property that can be modelled. A class can have mutable properties as long as the proof does not read them.
+Not supported: arrays with mixed or untyped keys (`array`, `array<int|string, V>`), lists of lists, maps of arrays, unions with an array, `mixed`, `object`, `callable`, closures, `iterable`, `void`, `never`, interfaces and abstract classes (apart from `DateTimeInterface`), and classes without any `public readonly` property that can be modelled. A class can have mutable properties as long as the proof does not read them.
 
 A class constant whose value is a single `int`, `float`, `string`, `bool` or enum case, such as `self::OFFSET` or `ErpCode::RANGE_END`, is inlined as that value, in the body and in contracts. A constant array of such values, such as `self::FACTORS`, is read as the array PHP builds, a lookup table. The value is computed by the extension from the initializer, as PHP computes it, and an initializer it cannot evaluate exactly is rejected. `static::` needs a final class or a final constant. See [Class constants, `self` and `$this`](writing-contracts.md#class-constants-self-and-this).
 
@@ -664,11 +665,11 @@ PriceContext.php:53: Property PhpstanContracts\Examples\RealWorld\PriceContext::
 
 A class whose properties are all left out is rejected as a type. The message names the type first and what is supported. Then it lists the `public readonly` properties whose type is not supported, each with its type and the reason, and only after them the properties that are not public and readonly, which are often inherited. A data framework DTO that holds nothing but Eloquent models and a collection, `LoadedPricing` of [`tests/Fixtures/DataDiagnostics.php`](../tests/Fixtures/DataDiagnostics.php), says what to change instead of pointing at the state of the base class:
 ```
-Type PhpstanContracts\Tests\Fixtures\LoadedPricing is not supported: only enums, readonly data classes, lists, array shapes with string keys and scalars are. None of the public readonly properties of PhpstanContracts\Tests\Fixtures\LoadedPricing can be modelled: $customer (PhpstanContracts\Tests\Fixtures\ModelLike|null): Type PhpstanContracts\Tests\Fixtures\ModelLike is not supported: Property PhpstanContracts\Tests\Fixtures\ModelLike::$attributes must be public and readonly: only immutable data classes are supported; $product (PhpstanContracts\Tests\Fixtures\ModelLike): Type PhpstanContracts\Tests\Fixtures\ModelLike is not supported: Property PhpstanContracts\Tests\Fixtures\ModelLike::$attributes must be public and readonly: only immutable data classes are supported; $lines (PhpstanContracts\Tests\Fixtures\CollectionLike): Type PhpstanContracts\Tests\Fixtures\CollectionLike is not supported: Property PhpstanContracts\Tests\Fixtures\CollectionLike::$items must be public and readonly: only immutable data classes are supported. Its properties that are not public and readonly are not modelled either: $_additional, $_dataContext
+Type PhpstanContracts\Tests\Fixtures\LoadedPricing is not supported: the supported types are int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and dates as inputs, of which only whether they are null is read. None of the public readonly properties of PhpstanContracts\Tests\Fixtures\LoadedPricing can be modelled: $customer (PhpstanContracts\Tests\Fixtures\ModelLike|null): Type PhpstanContracts\Tests\Fixtures\ModelLike is not supported: Property PhpstanContracts\Tests\Fixtures\ModelLike::$attributes must be public and readonly: only immutable data classes are supported; $product (PhpstanContracts\Tests\Fixtures\ModelLike): Type PhpstanContracts\Tests\Fixtures\ModelLike is not supported: Property PhpstanContracts\Tests\Fixtures\ModelLike::$attributes must be public and readonly: only immutable data classes are supported; $lines (PhpstanContracts\Tests\Fixtures\CollectionLike): Type PhpstanContracts\Tests\Fixtures\CollectionLike is not supported: Property PhpstanContracts\Tests\Fixtures\CollectionLike::$items must be public and readonly: only immutable data classes are supported. Its properties that are not public and readonly are not modelled either: $_additional, $_dataContext
 ```
 Five properties are listed at most, then the rest is counted. A class with one property that can be modelled is accepted, and the others are rejected when read, naming the type that is not supported and not a property of it (`PricingWithModel` of the same file has an int and a model):
 ```
-Property PhpstanContracts\Tests\Fixtures\PricingWithModel::$customer cannot be read in a verified method: Type PhpstanContracts\Tests\Fixtures\ModelLike is not supported: only enums, readonly data classes, lists, array shapes with string keys and scalars are. Property PhpstanContracts\Tests\Fixtures\ModelLike::$attributes must be public and readonly: only immutable data classes are supported.
+Property PhpstanContracts\Tests\Fixtures\PricingWithModel::$customer cannot be read in a verified method: Type PhpstanContracts\Tests\Fixtures\ModelLike is not supported: the supported types are int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and dates as inputs, of which only whether they are null is read. Property PhpstanContracts\Tests\Fixtures\ModelLike::$attributes must be public and readonly: only immutable data classes are supported.
 ```
 
 The classes of the examples:
@@ -747,7 +748,7 @@ A constructor that validates its arguments cannot be modelled, so the class can 
 
 ```
 Rejected.php:133: Cannot instantiate Percentage: its constructor contains logic, which is not verified.
-Rejected.php:140: Type PhpstanContracts\Examples\Counter is not supported: only enums, readonly data classes, lists, array shapes with string keys and scalars are. Property PhpstanContracts\Examples\Counter::$count must be public and readonly: only immutable data classes are supported.
+Rejected.php:140: Type PhpstanContracts\Examples\Counter is not supported: the supported types are int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and dates as inputs, of which only whether they are null is read. Property PhpstanContracts\Examples\Counter::$count must be public and readonly: only immutable data classes are supported.
 ```
 
 `new` works for a class declared in another file. [`RefundPolicy.php`](../examples/RealWorld/RefundPolicy.php) builds a `Refund` declared in [`Refund.php`](../examples/RealWorld/Refund.php): the proof reads the constructor where it is declared, and is redone when that file changes. If the constructor gains logic, the callers are rejected instead of staying green, with the reason:
@@ -852,6 +853,32 @@ public static function alwaysApplicable(Cart $cart): bool
     return $cart->coupon !== null && $cart->coupon->minimumCents === null;
 }
 ```
+## Dates
+A `DateTimeInterface`, a `DateTimeImmutable`, a `DateTime`, or a subclass of them such as the date class of a library, can be a parameter of a verified method or a property of a data class, nullable or not. The proof knows one thing about such a value: whether it is null. A rule that only asks whether something happened is then verified, and so is the rest of the data class that holds the date:
+```php
+#[Ensures('$result === ($context->firstValidatedOrderAt === null)')]
+public static function isFirstOrder(CustomerContext $context): bool
+{
+    return $context->firstValidatedOrderAt === null;
+}
+```
+This is exact: `=== null`, `!== null`, `is_null()` and `isset()` give the same answer for every date, so the proof does not need to know which date it is. A counterexample prints any date that is not null, which reproduces it whatever the date:
+```
+DateRules.php:28: Postcondition #[Ensures('$result === ($context->firstValidatedOrderAt !== null)')] can be violated.
+Counterexample: $context = CustomerContext(firstValidatedOrderAt: a DateTimeImmutable, orderCount: 0) => $result = false (return at line 31).
+```
+| Supported | Notes |
+|---|---|
+| `$at === null`, `$at !== null`, `is_null($at)`, `isset($context->at)`, `??` | Null checks narrow the type, as for any nullable value. |
+| `$at instanceof \DateTimeInterface`, or a class that the declared type already is | The same as `$at !== null`. |
+| `$copy = $at;` | A local variable holds the same date. |
+| Rejected | Message |
+|---|---|
+| a method call, `$at->format('Y')`, or a property read, `$at->precision` | `DateTimeImmutable is a date, and the proof only knows whether it is null: its value, its methods and its properties are not modelled. Compare it with null, or pass what the rule needs, such as a bool or an int, instead.` |
+| `$a < $b`, `$a === $b`, `match ($at)` | The same reason, after `Expected a number (int or float) but got DateTimeImmutable:` for an order comparison. |
+| `$at instanceof \DateTimeImmutable` on a `DateTimeInterface` | `$at instanceof DateTimeImmutable depends on the class of the date, which is not modelled:` and the same reason. |
+| a date as a return type, in a list, a map, a shape or a union, `new \DateTimeImmutable()`, `$this` in a method of a date class, or a parameter of a called method | `Type DateTimeImmutable is not supported here: a date is only modelled as a parameter or a property of a data class, of type DateTimeImmutable or ?DateTimeImmutable, and only whether it is null can be read. Pass what the rule needs, such as a bool or an int, instead.` In a union, the message is the one of [union types](#union-types). |
+A comparison of two dates, such as `$a < $b` or `isBefore()`, needs a model of the instant, the time zone and the comparison rules of PHP, and is not supported yet. Compare timestamps instead: pass `$date->getTimestamp()` as an `int` to the verified method.
 ## Services without state
 A `final` class with no instance property, of any visibility, inherited and from a trait included, holds no data, so `$this` has nothing to model. It is accepted as the receiver of a call to another method, in its file or in a parent class of another file, which is how such services are written: a public method that delegates to private helpers. Static properties and class constants are not state.
 | Supported | Notes |
@@ -859,7 +886,7 @@ A `final` class with no instance property, of any visibility, inherited and from
 | `$this->helper($x)`, `$this->helper($x)->other()` | The call is translated with the body of the helper, and the helper sees the same `$this`. Only in a class without any instance property. |
 | the same in a class that is not final | Only for a `final` or `private` method, as for any call. |
 | `$this` compared, read for a property or used as a value | `contracts.unsupported`: `Class App\Guard has no instance property, so $this has no state to model: use it only as the receiver of a call, such as $this->helper(). Comparing it, passing it as an argument and reading a property of it are not supported.` |
-| `$this` passed as an argument | `contracts.unsupported`: `Type App\Guard is not supported: only enums, readonly data classes, lists, array shapes with string keys and scalars are. App\Guard has no properties to model.`, because the parameter would have the type of a class without state. |
+| `$this` passed as an argument | `contracts.unsupported`: `Type App\Guard is not supported: the supported types are int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and dates as inputs, of which only whether they are null is read. App\Guard has no properties to model.`, because the parameter would have the type of a class without state. |
 | a class with an instance property, such as a promoted `private readonly` dependency | `contracts.unsupported`: `Object state ($this) is only part of the verified subset in enums, readonly data classes and classes without instance properties. Class App\Guard has the instance property $rate, so $this has state.`, followed by the reason it is not data. |
 See [`ReconciliationDeltaGuard`](../examples/RealWorld/ReconciliationDeltaGuard.php) and [Calls to other methods](writing-contracts.md#calls-to-other-methods).
 ## Lists
