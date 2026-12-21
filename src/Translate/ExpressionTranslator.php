@@ -820,19 +820,17 @@ final class ExpressionTranslator
         return $this->encoding->define('f', Smt::fpArithmetic($floatOperation, $left, $right));
     }
 
-    private function division(BinaryOp $expr, Term $left, Term $right, Term $pc, bool $lifted = false): Term
+    private function division(BinaryOp $expr, Term $left, Term $right, Term $pc): Term
     {
         $this->requireNumber($expr->left, $left, 'A string operand of "/"');
         $this->requireNumber($expr->right, $right, 'A string operand of "/"');
 
         if ($left->sort->isUnion() || $right->sort->isUnion()) {
-            return $this->lift([$left, $right], $pc, fn (array $members, Term $memberPc): Term => $this->division($expr, $members[0], $members[1], $memberPc, true));
+            return $this->lift([$left, $right], $pc, fn (array $members, Term $memberPc): Term => $this->division($expr, $members[0], $members[1], $memberPc));
         }
 
         if ($left->sort->isInt() && $right->sort->isInt()) {
-            throw $this->reject($expr, $lifted
-                ? 'The "/" operator yields a float when the division is not exact; use intdiv(), or convert one operand with (float).'
-                : 'The "/" operator yields a float when the division is not exact; use intdiv().');
+            throw $this->reject($expr, 'The "/" operator on two ints yields an int when the division is exact and a float otherwise, which is not modelled: use intdiv() for a whole quotient, or convert one operand, as in (float) $a / $b, for a ratio.');
         }
 
 

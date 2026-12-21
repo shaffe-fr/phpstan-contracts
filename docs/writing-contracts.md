@@ -192,7 +192,7 @@ Everything in the table in [the contract language](#the-contract-language) works
 
 | Rejected | Message |
 |---|---|
-| `$a / $b` on two ints | `The "/" operator yields a float when the division is not exact; use intdiv().` |
+| `$a / $b` on two ints | `The "/" operator on two ints yields an int when the division is exact and a float otherwise, which is not modelled: use intdiv() for a whole quotient, or convert one operand, as in (float) $a / $b, for a ratio.` |
 | `$a ** $b`, `<=>`, bitwise operators | `Operator "**" is not part of the verified subset.` |
 | `$a ?: $b` | `The short ternary "?:" relies on truthiness; write the condition explicitly.` |
 | `if ($count)` on an `int` | `Expected a bool expression but got int (implicit truthiness is not supported).` |

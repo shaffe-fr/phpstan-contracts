@@ -42,7 +42,7 @@ final class FloatRuleTest extends RuleFixtureTestCase
                 'aFloatIsNeverIdenticalToAnInt' => ['contracts.unsupported: always false in PHP'],
                 'minOfFloatsIsRejected' => ['contracts.unsupported: min() and max() are only supported on ints'],
                 'moduloOfFloatsIsRejected' => ['contracts.unsupported: converts its operands to int'],
-                'dividingTwoIntegersIsRejected' => ['contracts.unsupported: use intdiv()'],
+                'dividingTwoIntegersIsRejected' => ['contracts.unsupported: use intdiv() for a whole quotient, or convert one operand, as in (float) $a / $b, for a ratio.'],
             ],
         ]);
     }
