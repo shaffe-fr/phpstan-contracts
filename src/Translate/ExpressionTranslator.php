@@ -2162,8 +2162,12 @@ final class ExpressionTranslator
     private function requireDefaultRoundingMode(Expr $mode, ?int $minVersion): void
     {
         $namespace = $this->classes->namespace();
-        if ($mode instanceof ConstFetch && GlobalNames::globalName($mode->name, $namespace) === 'PHP_ROUND_HALF_UP' && GlobalNames::isGlobalConstant($this->lookups, $namespace, $mode->name)) {
-            return;
+        if ($mode instanceof ConstFetch && GlobalNames::globalName($mode->name, $namespace) === 'PHP_ROUND_HALF_UP') {
+            if (GlobalNames::isGlobalConstant($this->lookups, $namespace, $mode->name)) {
+                return;
+            }
+
+            throw $this->reject($mode, sprintf('PHP_ROUND_HALF_UP reads the constant %s of this namespace, not the built-in one. Write \PHP_ROUND_HALF_UP, or leave the mode out: it is the default.', GlobalNames::shadowCandidate($mode->name, $namespace) ?? 'PHP_ROUND_HALF_UP'));
         }
         if ($mode instanceof ClassConstFetch && $mode->class instanceof Name && $mode->name instanceof Identifier && $mode->name->toString() === 'HalfAwayFromZero'
             && strtolower(ltrim($this->classes->resolve($mode->class, $this->lineOf($mode)), '\\')) === 'roundingmode') {
@@ -3582,7 +3586,8 @@ final class ExpressionTranslator
 
     private function describeSubject(Expr $expr): string
     {
-        return $this->pathOf($expr) ?? $this->printer->prettyPrintExpr($expr);
+        // The callers write the $ of a variable themselves.
+        return $this->pathOf($expr) ?? (string) preg_replace('/^\$/', '', $this->printer->prettyPrintExpr($expr));
     }
 
     private function checked(Term $value, Expr $at, Term $pc): Term

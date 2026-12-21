@@ -613,7 +613,7 @@ final class TypeMapper
     {
         if (!$input) {
             throw new VerificationRejected(
-                sprintf('Type %s is not supported as a return type: an object shape is only modelled as an input, as the row a query returns. Return a readonly data class or an array shape instead.', $description),
+                sprintf('Type %s is only supported where it enters the verified method: as one of its parameters, an element of a list or a property of a data class it receives, as the row a query returns. Return a readonly data class or an array shape, or pass the properties the called method needs.', $description),
                 $line,
             );
         }

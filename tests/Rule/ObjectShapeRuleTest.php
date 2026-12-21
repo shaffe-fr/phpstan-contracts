@@ -19,7 +19,7 @@ final class ObjectShapeRuleTest extends RuleFixtureTestCase
 
                 'cumulationFailureBroken' => ["contracts.ensuresViolated: Counterexample: \$code = (object) ['allow_custom_price' => 1, 'allow_quantity_price' => 0]"],
 
-                'returned' => ['contracts.unsupported: Type object{amount: int} is not supported as a return type: an object shape is only modelled as an input, as the row a query returns. Return a readonly data class or an array shape instead.'],
+                'returned' => ['contracts.unsupported: Type object{amount: int} is only supported where it enters the verified method: as one of its parameters, an element of a list or a property of a data class it receives, as the row a query returns. Return a readonly data class or an array shape, or pass the properties the called method needs.'],
                 'optionalProperty' => ['contracts.unsupported: Type object{amount: int, label?: string} is not supported: the optional property label may be missing, which is not modelled.'],
                 'floatProperty' => ['contracts.unsupported: Type object{rate: float} is not supported for an input: an object shape has no native types'],
                 'identity' => ['contracts.unsupported: Objects are compared by identity with ==='],
