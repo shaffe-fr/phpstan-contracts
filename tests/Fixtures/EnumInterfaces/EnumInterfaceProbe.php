@@ -53,4 +53,40 @@ final class EnumInterfaceProbe
     {
         return $mark === Mark::Good;
     }
+
+    #[Ensures('$result === ($e === OwnCases::A)')]
+    public static function ownCases(OwnCases $e): bool
+    {
+        return $e === OwnCases::A;
+    }
+
+    #[Ensures('$result === ($e === OwnFrom::A)')]
+    public static function ownFrom(OwnFrom $e): bool
+    {
+        return $e === OwnFrom::A;
+    }
+
+    #[Ensures('$result === ($e === MissingFrom::A)')]
+    public static function missingFrom(MissingFrom $e): bool
+    {
+        return $e === MissingFrom::A;
+    }
+
+    #[Ensures('$result === ($e === MissingTitle::A)')]
+    public static function missingTitle(MissingTitle $e): bool
+    {
+        return $e === MissingTitle::A;
+    }
+
+    #[Ensures('$result === ($e === OwnCasesThroughInterface::A)')]
+    public static function ownCasesThroughInterface(OwnCasesThroughInterface $e): bool
+    {
+        return $e === OwnCasesThroughInterface::A;
+    }
+
+    #[Ensures('$result === ($e === TitledByTrait::A)')]
+    public static function titledByTrait(TitledByTrait $e): bool
+    {
+        return $e === TitledByTrait::A;
+    }
 }

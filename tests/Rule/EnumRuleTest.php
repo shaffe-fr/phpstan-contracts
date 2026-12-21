@@ -108,6 +108,12 @@ final class EnumRuleTest extends RuleFixtureTestCase
                 'isPaidBroken' => ['contracts.ensuresViolated: Counterexample: $status = Status::'],
                 'passes' => [sprintf($refused, 'Grade', 'cases')],
                 'isGood' => [sprintf($refused, 'Mark', 'from')],
+                'titledByTrait' => [],
+                'ownCases' => ['contracts.unsupported: The enum PhpstanContracts\Tests\Fixtures\EnumInterfaces\OwnCases declares the method cases() that PHP provides to every enum, which PHP rejects with a fatal error when it declares PhpstanContracts\Tests\Fixtures\EnumInterfaces\OwnCases. Rename the method, or remove it from PhpstanContracts\Tests\Fixtures\EnumInterfaces\OwnCases.'],
+                'ownFrom' => ['contracts.unsupported: The enum PhpstanContracts\Tests\Fixtures\EnumInterfaces\OwnFrom declares the method from() that PHP provides to every backed enum, which PHP rejects with a fatal error'],
+                'ownCasesThroughInterface' => ['contracts.unsupported: The enum PhpstanContracts\Tests\Fixtures\EnumInterfaces\OwnCasesThroughInterface declares the method cases() that PHP provides to every enum'],
+                'missingFrom' => ['contracts.unsupported: The enum PhpstanContracts\Tests\Fixtures\EnumInterfaces\MissingFrom does not declare the method from() of PhpstanContracts\Tests\Fixtures\EnumInterfaces\PureFrom, which PHP rejects with a fatal error when it declares PhpstanContracts\Tests\Fixtures\EnumInterfaces\MissingFrom. Declare from() in PhpstanContracts\Tests\Fixtures\EnumInterfaces\MissingFrom.'],
+                'missingTitle' => ['contracts.unsupported: The enum PhpstanContracts\Tests\Fixtures\EnumInterfaces\MissingTitle does not declare the method title() of PhpstanContracts\Tests\Fixtures\EnumInterfaces\Titled, which PHP rejects with a fatal error'],
             ],
         ]);
     }

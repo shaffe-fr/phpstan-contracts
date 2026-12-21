@@ -1318,6 +1318,14 @@ final class FileCheck
         $x = self::name($classLike);
         $own = CompiledFile::methodNames($classLike);
         $builtins = $isEnum ? ($backed ? ['cases', 'from', 'tryfrom'] : ['cases']) : [];
+        foreach ($builtins as $builtin) {
+            if (in_array($builtin, $own, true)) {
+                return $error(
+                    sprintf('declares the method %s() that PHP provides to every %s', $builtin, $backed ? 'backed enum' : 'enum'),
+                    sprintf('Rename the method, or remove it from %s.', $x),
+                );
+            }
+        }
 
         /** @var array<string, array<string, array{string, bool}>> $supplied method => declaring trait => [display, abstract] */
         $supplied = [];
@@ -1371,6 +1379,15 @@ final class FileCheck
                     continue;
                 }
                 $sources[strtolower($method->getName())][$declaringLower] = $declaring->getName();
+                // An enum cannot be abstract: PHP requires a body for every method of its interfaces.
+                $required = strtolower($method->getName());
+                $concrete = array_filter($supplied[$required] ?? [], static fn (array $declaration): bool => !$declaration[1]);
+                if ($isEnum && !in_array($required, $own, true) && !in_array($required, $builtins, true) && $concrete === []) {
+                    return $error(
+                        sprintf('does not declare the method %s() of %s', $method->getName(), $declaring->getName()),
+                        sprintf('Declare %s() in %s.', $method->getName(), $x),
+                    );
+                }
             }
         }
 
