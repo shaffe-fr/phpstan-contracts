@@ -531,6 +531,7 @@ final class SemanticsTest extends TestCase
             unlink($script);
         }
     }
+
     /**
      * Each PHP version picks one algorithm, up to the versions that are not released.
      */
