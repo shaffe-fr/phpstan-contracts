@@ -192,7 +192,7 @@ final class StatementFixture
     }
 
     #[Pure]
-    public static function truthiness(int $n): int
+    public static function truthiness(?int $n): int
     {
         if ($n) {
             return 1;

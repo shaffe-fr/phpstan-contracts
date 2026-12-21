@@ -70,7 +70,7 @@ These limits are the reason a verified subset is small by design, and the reason
 Even when the mathematics is fine, PHP semantics must be reproduced exactly:
 
 - Integers overflow into floats. The extension turns this into a proof obligation instead of modelling it.
-- `==` juggles types, strings convert to numbers, and `if ($x)` has a truthiness rule. The extension rejects them.
+- `==` juggles types, strings convert to numbers, and `if ($x)` has a truthiness rule. The extension rejects them, except the truthiness of a plain `int`, which is exactly `$x !== 0`.
 - Objects can alias each other, and arrays are copied lazily and can hold references. Mutable state needs a heap model, which is a different and heavier technique. Immutable values avoid the problem, which is why only the `public readonly` properties of an object are modelled, and reading any other property is rejected.
 - Exceptions, destructors, `__get` and `__call` run code that is invisible at the call site. That is why `new` is rejected for a class with a destructor.
 - A `yield` anywhere in a body, even in code that never runs, turns the method into a generator. A body that contains one is rejected.

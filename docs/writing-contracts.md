@@ -213,7 +213,7 @@ Everything in the table in [the contract language](#the-contract-language) works
 | `$a / $b` on two ints | `The "/" operator on two ints yields an int when the division is exact and a float otherwise, which is not modelled: use intdiv() for a whole quotient, or convert one operand, as in (float) $a / $b, for a ratio.` |
 | `$a ** $b`, `<=>`, bitwise operators | `Operator "**" is not part of the verified subset.` |
 | `$a ?: $b` | `The short ternary "?:" relies on truthiness; write the condition explicitly.` |
-| `if ($count)` on an `int` | `Expected a bool expression but got int (implicit truthiness is not supported).` |
+| `if ($x)` on a float, a string, a nullable value or a union (in the body, an `int` is accepted: it is true when it is not `0`) | `Expected a bool expression but got ?int (implicit truthiness is not supported).` |
 | `$x == null`, `$a == 'x'` on strings | `Comparing with null using == is true for 0, "" and false; use === null.` and `Strings compared with == are compared numerically when both look like numbers; use ===.` |
 | `$int === 1.0` | `int === float is always false in PHP; the operands have different types.` |
 | `$a === $b` on two objects | `Objects are compared by identity with ===; compare their fields instead.` |

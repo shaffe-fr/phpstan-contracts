@@ -215,6 +215,11 @@ final class ExpressionTranslator
     public function translateBoolean(Expr $expr, array $env, Term $pc): Term
     {
         $term = $this->translate($expr, $env, $pc);
+        if ($term->sort->isInt() && !$this->isContract) {
+            // An int is true exactly when it is not 0: no other value of the type is false, unlike "0", 0.0, NAN or [].
+            // A contract is written for the reader, and must say what it compares.
+            return Smt::not(Smt::eq($term, Smt::int(0)));
+        }
         if (!$term->sort->isBool()) {
             throw $this->reject(
                 $expr,

@@ -18,6 +18,12 @@ final class ReplayFixture
 {
     private const array REPLAY_FACTORS = ['kg' => 1000.0, 'g' => 1.0];
 
+    #[Ensures('$result === ($flag > 0)')]
+    public static function intAsACondition(int $flag): bool
+    {
+        return $flag ? true : false;
+    }
+
     /**
      * A row that a query returns, read through an object shape.
      *

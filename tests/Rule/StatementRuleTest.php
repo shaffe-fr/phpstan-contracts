@@ -7,10 +7,24 @@ namespace PhpstanContracts\Tests\Rule;
 use PhpstanContracts\Tests\Fixtures\Generators;
 use PhpstanContracts\Tests\Fixtures\StatementFixture;
 use PhpstanContracts\Tests\Fixtures\TypeFixture;
+use PhpstanContracts\Tests\Fixtures\IntTruthiness;
 use PhpstanContracts\Tests\Support\RuleFixtureTestCase;
 
 final class StatementRuleTest extends RuleFixtureTestCase
 {
+    public function testAnIntIsTrueWhenItIsNotZero(): void
+    {
+        $this->assertOutcomes([
+            IntTruthiness::class => [
+                'refusesCustomPrice' => [],
+                'asACondition' => [],
+                'negativeIsTrueToo' => ['contracts.ensuresViolated: Counterexample: $flag = -'],
+                'aFloatStaysRefused' => ['contracts.unsupported: Expected a bool expression but got float (implicit truthiness is not supported).'],
+                'aStringStaysRefused' => ['contracts.unsupported: Expected a bool expression but got string (implicit truthiness is not supported).'],
+                'aUnionStaysRefused' => ['contracts.unsupported: Expected a bool expression but got int|false'],
+            ],
+        ]);
+    }
     public function testUnsupportedStatementsAndExpressionsAreRejectedWithAReason(): void
     {
         $this->assertOutcomes([
@@ -39,7 +53,7 @@ final class StatementRuleTest extends RuleFixtureTestCase
                 'shortTernary' => ['contracts.unsupported: The short ternary'],
                 'power' => ['contracts.unsupported: Operator "**" is not part of the verified subset'],
                 'spaceship' => ['contracts.unsupported: Operator "<=>" is not part of the verified subset'],
-                'truthiness' => ['contracts.unsupported: implicit truthiness is not supported'],
+                'truthiness' => ['contracts.unsupported: Expected a bool expression but got ?int (implicit truthiness is not supported).'],
                 'variableVariable' => ['contracts.unsupported: Variable variables ($$name) are forbidden'],
                 'instanceOfCheck' => ['contracts.unsupported: Segment is not a member of the type Point, so $point instanceof Segment is always false; remove the check.'],
                 'unknownConstant' => ['contracts.unsupported: Constant PHP_OS is not part of the verified subset'],

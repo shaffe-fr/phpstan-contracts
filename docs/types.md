@@ -32,7 +32,7 @@ In the body, every operation that can leave the 64-bit range is checked. In a co
 
 ## bool
 
-`bool` needs no explanation, with one rule: there is no implicit truthiness. `if ($count)` on an `int` is rejected, write `if ($count > 0)`.
+`bool` needs no explanation, with one rule about truthiness. In the body, an `int` can be a condition, `if ($flag)` or `!$code->is_active`: it is true exactly when it is not `0`, which has no edge case. A contract must still compare, as in `$code->is_active !== 0`. Every other type is rejected as a condition: a float (`0.0`, `-0.0`, `NAN`), a string (`"0"`), a nullable value or a union, each with its own rule in PHP. Write the comparison, such as `$x !== null` or `$s !== '`.
 
 ## float
 
