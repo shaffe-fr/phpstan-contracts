@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhpstanContracts\Tests\Rule;
 
 use PhpstanContracts\Tests\Fixtures\EnumFixture;
+use PhpstanContracts\Tests\Fixtures\EnumInterfaces\EnumInterfaceProbe;
 use PhpstanContracts\Tests\Fixtures\EnumFromFixture;
 use PhpstanContracts\Tests\Fixtures\Stock;
 use PhpstanContracts\Tests\Fixtures\SymbolNames;
@@ -86,6 +87,27 @@ final class EnumRuleTest extends RuleFixtureTestCase
                 'valueOfAnEnumWithAnUnevaluatedValue' => ['contracts.unsupported: ->value of SystemName is not supported: Enum PhpstanContracts\Tests\Fixtures\SystemName evaluates all its cases and constants when one is read, and its case Os is refused'],
                 'nameOfAnEnumWithAnUnevaluatedValue' => [],
                 'caseOfAnEnumWithAnUnfoldedValue' => [],
+            ],
+        ]);
+    }
+
+    /**
+     * cases(), from() and tryFrom() that an interface gets from UnitEnum or BackedEnum are the built-in methods
+     * themselves; an interface that declares one of them makes PHP check its signature, which is not modelled.
+     */
+    public function testInterfacesThatExtendTheEnumInterfaces(): void
+    {
+        $refused = 'contracts.unsupported: The enum PhpstanContracts\Tests\Fixtures\EnumInterfaces\%s implements an interface that declares the method %s() that every backed enum has, which PHP checks when it declares PhpstanContracts\Tests\Fixtures\EnumInterfaces\%1$s, and can reject with a fatal error, in a way the extension does not model. Rename %2$s() in the interface, or do not implement it in the enum.';
+
+        $this->assertOutcomes([
+            EnumInterfaceProbe::class => [
+                'isPaid' => [],
+                'isHigh' => [],
+                'isRound' => [],
+                'isSmall' => [],
+                'isPaidBroken' => ['contracts.ensuresViolated: Counterexample: $status = Status::'],
+                'passes' => [sprintf($refused, 'Grade', 'cases')],
+                'isGood' => [sprintf($refused, 'Mark', 'from')],
             ],
         ]);
     }

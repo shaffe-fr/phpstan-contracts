@@ -1365,7 +1365,12 @@ final class FileCheck
             }
             foreach ($this->evaluator->betterClass($interface)->getMethods() as $method) {
                 $declaring = $method->getDeclaringClass();
-                $sources[strtolower($method->getName())][strtolower($declaring->getName())] = $declaring->getName();
+                $declaringLower = strtolower($declaring->getName());
+                // What an interface gets from UnitEnum or BackedEnum is the built-in method itself, whose signature PHP does not check against itself.
+                if ($isEnum && in_array($declaringLower, ['unitenum', 'backedenum'], true)) {
+                    continue;
+                }
+                $sources[strtolower($method->getName())][$declaringLower] = $declaring->getName();
             }
         }
 

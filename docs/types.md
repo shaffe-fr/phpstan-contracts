@@ -408,6 +408,7 @@ Pure enums and backed enums, with `int` or `string` backing values.
 | a constant of the enum, `const DEFAULT = self::Pending;` | Inlined as the case or the scalar it holds. |
 | `$this` in an instance method | One of the cases: `===`, `!==`, `match ($this)`, `$this->value`, `$this->name`, and in contracts. |
 | `in_array($this, [self::Paid, self::Shipped])` | With or without `strict: true`: enum cases compare by identity either way. The list can be a constant, `in_array($this, self::FINAL_STATES)`. |
+| `enum Status: string implements Labelled`, where `interface Labelled extends \BackedEnum` | The interface may extend `UnitEnum` or `BackedEnum` directly or through other interfaces. An interface that declares `cases()`, `from()` or `tryFrom()` itself is rejected: PHP then checks the built-in method against that declaration, which the extension does not model. Rename the method in the interface. |
 
 `$this->isFinal()` and `$other->level()` work wherever the method is declared: the call is translated with the body of the method, see [Calls to other methods](writing-contracts.md#calls-to-other-methods). An enum in one file can be used by the rules of another: [`LoyaltyTier.php`](../examples/RealWorld/LoyaltyTier.php) and [`LoyaltyPricing.php`](../examples/RealWorld/LoyaltyPricing.php).
 
