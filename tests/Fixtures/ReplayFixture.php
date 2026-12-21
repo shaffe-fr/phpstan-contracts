@@ -19,6 +19,17 @@ final class ReplayFixture
     private const array REPLAY_FACTORS = ['kg' => 1000.0, 'g' => 1.0];
 
     /**
+     * A row that a query returns, read through an object shape.
+     *
+     * @param object{allow_custom_price: int<0, 1>, used: int<0, 1000>} $code
+     */
+    #[Ensures('implies($code->allow_custom_price === 1, $result)')]
+    public static function rowOfAQuery(object $code): bool
+    {
+        return $code->allow_custom_price === 1 && $code->used < 1000;
+    }
+
+    /**
      * @param array<int, int<0, 100>> $stock
      */
     #[Requires('count($stock) <= 3')]

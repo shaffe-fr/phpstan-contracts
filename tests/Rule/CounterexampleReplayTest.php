@@ -540,7 +540,7 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
             return $this->decodeEnum($name, $literal);
         }
         // A union holds a value of any of its members, which the literal itself tells apart: 5, 5.0, 'a', false.
-        if ($name === 'array' || $name === 'union' || class_exists($name)) {
+        if ($name === 'array' || $name === 'union' || $name === 'object' || class_exists($name)) {
             $position = 0;
             $value = $this->parseValue($literal, $position, $label);
             $this->skipSpaces($literal, $position);
@@ -571,6 +571,14 @@ final class CounterexampleReplayTest extends RuleFixtureTestCase
     private function parseValue(string $text, int &$position, string $label): mixed
     {
         $this->skipSpaces($text, $position);
+        if (substr($text, $position, 9) === '(object) ') {
+            // An object shape, printed as the stdClass PHP builds from its properties.
+            $position += 9;
+            $properties = $this->parseValue($text, $position, $label);
+            self::assertIsArray($properties, 'An object shape is printed as (object) [...]. ' . $label);
+
+            return (object) $properties;
+        }
         $character = $text[$position] ?? '';
         if ($character === '[') {
             ++$position;

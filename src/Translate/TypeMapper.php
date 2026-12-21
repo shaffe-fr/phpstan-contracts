@@ -44,7 +44,7 @@ final class TypeMapper
 
     /** How many properties a message names before it counts the rest. */
     private const LISTED_PROPERTIES = 5;
-    private const SUPPORTED_TYPES = 'int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and dates as inputs, of which only whether they are null is read';
+    private const SUPPORTED_TYPES = 'int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and, as inputs, object shapes and dates, of which only whether they are null is read';
     private const SUPPORTED_CLASSES = 'the supported types are ' . self::SUPPORTED_TYPES;
 
     public function __construct(
@@ -125,6 +125,10 @@ final class TypeMapper
         }
 
         $classNames = $type->getObjectClassNames();
+        // Only an object shape alone is modelled, not its intersection with a class, which this test tells apart.
+        if ($type instanceof \PHPStan\Type\ObjectShapeType) { // @phpstan-ignore phpstanApi.instanceofType
+            return $this->mapObjectShape($type, $description, $line, $input);
+        }
         if (count($classNames) === 1) {
             return $this->mapClass($classNames[0], $line, $input && $this->nesting === 0);
         }
@@ -198,7 +202,7 @@ final class TypeMapper
                     $line,
                 );
             }
-            if ($spec->sort->isNullable() || $spec->sort->isUnion() || $spec->sort->isArrayLike()) {
+            if ($spec->sort->isNullable() || $spec->sort->isUnion() || $spec->sort->isArrayLike() || $spec->sort->record?->objectShape === true) {
                 throw new VerificationRejected(
                     sprintf(
                         'Type %s is not supported in verified methods: a union can hold int, float, string, bool, true, false, enums and readonly data classes, not %s.',
@@ -591,6 +595,56 @@ final class TypeMapper
      * @param bool $opaqueAllowed whether the type is the whole type of a parameter or of a data class property, the only
      *                            places where a date, whose state is not modelled, is read for whether it is null
      */
+    /**
+     * `object{id: int, active: bool}` of PHPDoc, the type of a row that a query builder or json_decode() returns: a record
+     * of its properties, read only. PHP does not check the type, and an object of any class can have those properties,
+     * so it rests on an assumption, as the PHPDoc type of an array does: the object holds the declared properties, with
+     * values of their types, and reading one runs no code (no __get(), no property hook), as for a stdClass.
+     */
+    private function mapObjectShape(\PHPStan\Type\ObjectShapeType $type, string $description, int $line, bool $input): VarSpec
+    {
+        if (!$input) {
+            throw new VerificationRejected(
+                sprintf('Type %s is not supported as a return type: an object shape is only modelled as an input, as the row a query returns. Return a readonly data class or an array shape instead.', $description),
+                $line,
+            );
+        }
+        if ($type->getOptionalProperties() !== []) {
+            throw new VerificationRejected(
+                sprintf('Type %s is not supported: the optional property %s may be missing, which is not modelled. Make the property required, with a nullable type if it can be null.', $description, (string) $type->getOptionalProperties()[0]),
+                $line,
+            );
+        }
+        $specs = [];
+        foreach ($type->getProperties() as $name => $propertyType) {
+            $name = (string) $name;
+            $spec = $this->nested(fn (): VarSpec => $this->map($propertyType, $line, true));
+            if (self::acceptsIntAsFloat($spec->sort)) {
+                throw new VerificationRejected(
+                    sprintf('Type %s is not supported for an input: an object shape has no native types, so PHP does not convert an int to a float, and the property %s may hold an int. Use int (for example cents) or a data class with a native float property.', $description, $name),
+                    $line,
+                );
+            }
+            $specs[$name] = $spec;
+        }
+        if ($specs === []) {
+            throw new VerificationRejected(sprintf('Type %s is not supported: an object shape without properties has nothing to model.', $description), $line);
+        }
+        ksort($specs, SORT_STRING);
+        $sorts = array_map(static fn (VarSpec $spec): Sort => $spec->sort, $specs);
+        $canonical = implode(',', array_map(static fn (string $name, Sort $sort): string => $name . ':' . $sort->smt, array_keys($sorts), $sorts));
+        $record = new RecordSort(
+            'object{' . $canonical . '}',
+            'O_' . substr(sha1($canonical), 0, 12),
+            $sorts,
+            null,
+            'an object shape describes an object built elsewhere, such as a row of a query',
+            objectShape: true,
+        );
+
+        return new VarSpec(Sort::record($record), fields: $specs, description: $description);
+    }
+
     public function mapClass(string $className, int $line, bool $opaqueAllowed = false): VarSpec
     {
         $enum = $this->enums->find($className);

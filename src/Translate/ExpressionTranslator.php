@@ -455,6 +455,9 @@ final class ExpressionTranslator
         $literals = $plain->isUnion() ? array_map(static fn (UnionMember $member): bool => $member->literal !== null, $plain->union->members ?? []) : [false];
         $decisions = [];
         foreach ($members as $position => $member) {
+            if ($member->record?->objectShape === true) {
+                throw $this->reject($expr, sprintf('%s instanceof %s is not supported: an object shape can be an object of any class.', $subject, $written));
+            }
             $memberClass = $literals[$position] ? null : self::classNameOf($member);
             if ($memberClass === null || !$this->lookups->hasClass($memberClass)) {
                 $decisions[$position] = false;
@@ -2923,6 +2926,7 @@ final class ExpressionTranslator
         $className = match (true) {
             $receiver->sort->enum !== null => $receiver->sort->enum->className,
             $receiver->sort->record?->opaque !== null => throw $this->reject($expr, $receiver->sort->record->opaque),
+            $receiver->sort->record?->objectShape === true => throw $this->reject($expr, sprintf('Method calls are not supported on an object shape (%s): its class is not known, so the method that runs is not either. Read its properties, or declare a readonly data class.', $receiver->sort->describe())),
             $receiver->sort->record !== null => $receiver->sort->record->className,
             $receiver->sort->isNullable() => throw $this->reject($expr, sprintf('$%s may be null here; check it first.', $this->describeSubject($expr->var))),
             default => throw $this->reject($expr, sprintf('Method calls are only supported on enums and data classes, not on a %s.', $receiver->sort->describe())),
@@ -2993,7 +2997,9 @@ final class ExpressionTranslator
             }
             if (!isset($object->sort->record->fields[$property])) {
                 throw $this->reject($expr, $object->sort->record->unmodelled[$property]
-                    ?? sprintf('%s has no property $%s.', $object->sort->record->shortName(), $property));
+                    ?? ($object->sort->record->objectShape
+                        ? sprintf('The object shape of $%s has no property $%s: declare it in the object{...} type, or PHP raises the warning "Undefined property" and yields null.', $this->describeSubject($expr->var), $property)
+                        : sprintf('%s has no property $%s.', $object->sort->record->shortName(), $property)));
             }
             $this->rejectShadowedProperty($expr, $object->sort->record->className, $property, '->');
 
@@ -3042,6 +3048,16 @@ final class ExpressionTranslator
     private function rejectShadowedProperty(PropertyFetch|NullsafePropertyFetch $expr, string $className, string $property, string $operator): void
     {
         $scope = $this->classes->declaringClass();
+        if ($scope !== null && str_starts_with($className, 'object{')) {
+            // The object can be of any class, including the calling class, whose private or protected property PHP would read.
+            for ($class = $scope->getNativeReflection(); $class !== false; $class = $class->getParentClass()) {
+                if ($class->hasProperty($property) && !$class->getProperty($property)->isPublic()) {
+                    throw $this->reject($expr, sprintf('$%s%s%s is not supported here: %s has a property $%s that is not public, and PHP reads it instead when the object is an instance of %s. Rename the property, or read the object from a class without it.', $this->describeSubject($expr->var), $operator, $property, $class->getName(), $property, $class->getName()));
+                }
+            }
+
+            return;
+        }
         if ($scope === null || $scope->getName() === $className || !$this->lookups->hasClass($className)) {
             return;
         }

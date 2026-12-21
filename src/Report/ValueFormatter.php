@@ -140,7 +140,13 @@ final class ValueFormatter
             /** @var string|list<mixed>|null $value */
             $value = $raw[$position++] ?? null;
             $fieldTerm = $term === '' ? '' : sprintf('(%s %s)', $sort->record->accessor((string) $name), $term);
-            $parts[] = sprintf('%s: %s', $name, $this->format($fieldSort, $value, $fieldTerm, $probes));
+            $formatted = $this->format($fieldSort, $value, $fieldTerm, $probes);
+            $parts[] = $sort->record->objectShape ? sprintf('%s => %s', var_export((string) $name, true), $formatted) : sprintf('%s: %s', $name, $formatted);
+        }
+
+        if ($sort->record->objectShape) {
+            // A stdClass with these properties, written as PHP builds one.
+            return sprintf('(object) [%s]', implode(', ', $parts));
         }
 
         return sprintf('%s(%s)', $sort->record->shortName(), implode(', ', $parts));

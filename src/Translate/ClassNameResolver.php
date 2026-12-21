@@ -180,7 +180,9 @@ final class ClassNameResolver
                 break;
             case SortKind::Record:
                 if ($sort->record !== null) {
-                    $classes[$sort->record->shortName()] = $sort->record->className;
+                    if (!$sort->record->objectShape) {
+                        $classes[$sort->record->shortName()] = $sort->record->className;
+                    }
                     foreach ($sort->record->fields as $field) {
                         self::collect($field, $classes);
                     }
