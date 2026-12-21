@@ -502,6 +502,9 @@ final class Encoding
      * unrolled `$bound` times. The obligations added until {@see self::leaveIteration()} are
      * stamped with it, and the loops inside it count towards the size of the unrolling.
      */
+    /** @var array<int, true> the lines of the foreach loops over a map */
+    private array $mapLoops = [];
+
     /** @var array<string, true> the fields of records that the method or its contracts read, as "record sort|field" */
     private array $fieldReads = [];
 
@@ -516,6 +519,16 @@ final class Encoding
     public function fieldReads(): array
     {
         return $this->fieldReads;
+    }
+
+    public function noteMapLoop(int $line): void
+    {
+        $this->mapLoops[$line] = true;
+    }
+
+    public function isMapLoop(int $line): bool
+    {
+        return isset($this->mapLoops[$line]);
     }
 
     public function enterIteration(int $line, int $iteration, int $bound): void

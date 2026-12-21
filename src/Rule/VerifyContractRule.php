@@ -274,7 +274,7 @@ final class VerifyContractRule implements Rule
         foreach ($encoding->obligations as $position => $obligation) {
             $check = $cursor++;
             $result = $results[$check];
-            $description = $this->inIteration($this->describeObligation($obligation), $obligation);
+            $description = $this->inIteration($this->describeObligation($obligation), $obligation, $encoding);
             $identifier = 'contracts.' . $obligation->kind->value;
             if ($reported[$position] !== true) {
                 // A copy that is not reported says nothing unless it holds: a failure of it is hidden behind the reported copy.
@@ -429,7 +429,7 @@ final class VerifyContractRule implements Rule
      * Where in a loop the reported copy of an obligation failed: `in iteration 3 (key 2) of the
      * foreach at line 12`, the innermost loop first.
      */
-    private function inIteration(string $description, Obligation $obligation): string
+    private function inIteration(string $description, Obligation $obligation, Encoding $encoding): string
     {
         // A loop bound is about the list, not about an iteration.
         if ($obligation->iterations === [] || $obligation->kind === ObligationKind::LoopBound) {
@@ -439,7 +439,10 @@ final class VerifyContractRule implements Rule
         $where = array_map(
             static fn (array $iteration): string => $iteration[0] < 0
                 ? sprintf('at the key %d of the all() or count_if() at line %d', $iteration[1], -$iteration[0])
-                : sprintf('in iteration %d (key %d) of the foreach at line %d', $iteration[1] + 1, $iteration[1], $iteration[0]),
+                : ($encoding->isMapLoop($iteration[0])
+                    // The key of a map is not known from the iteration: the counterexample shows the map.
+                    ? sprintf('in iteration %d of the foreach at line %d', $iteration[1] + 1, $iteration[0])
+                    : sprintf('in iteration %d (key %d) of the foreach at line %d', $iteration[1] + 1, $iteration[1], $iteration[0])),
             array_reverse($obligation->iterations),
         );
 

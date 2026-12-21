@@ -610,6 +610,9 @@ final class StatementTranslator
 
         $line = $loop->getStartLine();
         $isMap = $list->sort->isMap();
+        if ($isMap) {
+            $this->encoding->noteMapLoop($line);
+        }
         $length = $isMap ? Smt::mapLength($list) : Smt::listLength($list);
         if ($this->encoding->enclosingBounds() === []) {
             $this->encoding->noteSplitLength($length->smt, $bound, $this->printer->prettyPrintExpr($loop->expr));
