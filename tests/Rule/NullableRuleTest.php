@@ -7,10 +7,24 @@ namespace PhpstanContracts\Tests\Rule;
 use PhpstanContracts\Tests\Fixtures\LiteralNullables;
 use PhpstanContracts\Tests\Fixtures\MatchNarrowing;
 use PhpstanContracts\Tests\Fixtures\NullableFixture;
+use PhpstanContracts\Tests\Fixtures\NullsafeNarrowing;
 use PhpstanContracts\Tests\Support\RuleFixtureTestCase;
 
 final class NullableRuleTest extends RuleFixtureTestCase
 {
+    public function testANullsafeReadThatIsNotNullNarrowsTheObject(): void
+    {
+        $this->assertOutcomes([
+            NullsafeNarrowing::class => [
+                'threshold' => [],
+                'twoLevels' => [],
+                'isset' => [],
+                'theObjectIsNotNull' => [],
+                'theOtherBranchStaysNullable' => ['contracts.unsupported: $trace may be null here'],
+                'narrowedThresholdBroken' => ['contracts.ensuresViolated: Counterexample: $trace = Trace(threshold: -'],
+            ],
+        ]);
+    }
     public function testNullableRules(): void
     {
         $this->assertOutcomes([

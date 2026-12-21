@@ -586,7 +586,7 @@ PHP code checks for null and then uses the value. The prover follows the same ch
 | `$x = 5;` on a nullable variable | the rest of the path |
 | `implies($x !== null, ...)` in a contract | the conclusion |
 
-Narrowing also works for fields: after `$cart->coupon !== null`, the expression `$cart->coupon->minimumCents` is accepted. A reassignment of the variable forgets what was known about it.
+Narrowing also works for fields: after `$cart->coupon !== null`, the expression `$cart->coupon->minimumCents` is accepted. After `$trace?->threshold !== null` or `isset($trace?->threshold)`, both `$trace` and `$trace->threshold` are known not to be null, through every `?->` of the chain. A reassignment of the variable forgets what was known about it.
 
 Without a check, the operation is rejected, and the message says what to do:
 

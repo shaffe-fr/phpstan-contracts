@@ -3197,6 +3197,13 @@ final class ExpressionTranslator
      */
     private function markNonNull(Expr $subject, array $env): array
     {
+        if ($subject instanceof NullsafePropertyFetch) {
+            // `$t?->x` is not null only when `$t` is not null and `$t->x` is not null.
+            $env = $this->markNonNull($subject->var, $env);
+
+            return $this->markNonNull(new PropertyFetch(self::withoutNullsafe($subject->var), $subject->name, $subject->getAttributes()), $env);
+        }
+
         $path = $this->pathOf($subject);
         $current = $path === null ? null : $this->viewOf($subject, $path, $env);
         if ($path === null || $current === null || !$current->sort->isNullable()) {
@@ -3206,6 +3213,18 @@ final class ExpressionTranslator
         $env[$path] = $this->encoding->define('nn', Smt::unwrap($current));
 
         return $env;
+    }
+
+    /**
+     * The same chain of property reads with `?->` written `->`, once every object of the chain is known not to be null.
+     */
+    private static function withoutNullsafe(Expr $expr): Expr
+    {
+        return match (true) {
+            $expr instanceof NullsafePropertyFetch => new PropertyFetch(self::withoutNullsafe($expr->var), $expr->name, $expr->getAttributes()),
+            $expr instanceof PropertyFetch => new PropertyFetch(self::withoutNullsafe($expr->var), $expr->name, $expr->getAttributes()),
+            default => $expr,
+        };
     }
 
     /**
