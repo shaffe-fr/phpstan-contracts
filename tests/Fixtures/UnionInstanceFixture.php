@@ -402,6 +402,27 @@ final class UnionInstanceFixture
     {
         return new Kg($value);
     }
+
+    /**
+     * PHP compares the objects of two lists by identity, so two lists of distinct objects are never identical.
+     *
+     * @param list<Kg|int> $a
+     * @param list<Kg|int> $b
+     */
+    #[Ensures('$result === false')]
+    public static function listsOfAUnionWithAnObjectMember(array $a, array $b): bool
+    {
+        return $a === $b;
+    }
+
+    /**
+     * @param list<Kg|int> $items
+     */
+    #[Ensures('$result === false')]
+    public static function inArrayOfAUnionWithAnObjectMember(array $items, Kg|int $needle): bool
+    {
+        return in_array($needle, $items, true);
+    }
 }
 
 interface Measure

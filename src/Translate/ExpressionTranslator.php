@@ -1124,8 +1124,11 @@ final class ExpressionTranslator
         if ($plain->isShape()) {
             throw $this->reject($expr, $this->shapeIdentityRefusal());
         }
-        if ($plain->kind === SortKind::Record) {
-            throw $this->reject($expr, 'Lists of objects cannot be compared with ===: objects are compared by identity; compare the fields of the elements.');
+        $members = $plain->isUnion() ? array_map(static fn (UnionMember $member): Sort => $member->sort, $plain->union->members ?? []) : [$plain];
+        foreach ($members as $member) {
+            if ($member->kind === SortKind::Record) {
+                throw $this->reject($expr, 'Lists of objects cannot be compared with ===: objects are compared by identity; compare the fields of the elements.');
+            }
         }
 
         return Smt::listIdentical($this->encoding->define('list', $left), $this->encoding->define('list', $right));
@@ -2175,7 +2178,10 @@ final class ExpressionTranslator
         $contains = $list->sort->isMap() ? Smt::mapContains(...) : Smt::listContains(...);
 
         $plain = $element->isNullable() && $element->inner !== null ? $element->inner : $element;
-        if ($plain->kind === SortKind::Record || $plain->isShape()) {
+        $objects = $plain->isUnion()
+            ? array_filter($plain->union->members ?? [], static fn (UnionMember $member): bool => $member->sort->kind === SortKind::Record)
+            : [];
+        if ($plain->kind === SortKind::Record || $plain->isShape() || $objects !== []) {
             throw $this->reject($call, sprintf(
                 'in_array() on a list of %s compares them by identity with strict: true and property by property without it, which is not modelled; compare a field instead.',
                 $plain->isShape() ? 'array shapes' : 'objects',

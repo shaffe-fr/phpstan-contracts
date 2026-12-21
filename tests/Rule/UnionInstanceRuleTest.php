@@ -57,6 +57,8 @@ final class UnionInstanceRuleTest extends RuleFixtureTestCase
                 'selfIsTheDeclaringClass' => ['contracts.unsupported: self is not a member of the type Kg|Lb, so $mass instanceof self is always false; remove the check.'],
                 'aCallTakesAUnion' => [],
                 'aCallReturnsAUnion' => [],
+                'listsOfAUnionWithAnObjectMember' => ['contracts.unsupported: Lists of objects cannot be compared with ===: objects are compared by identity; compare the fields of the elements.'],
+                'inArrayOfAUnionWithAnObjectMember' => ['contracts.unsupported: in_array() on a list of objects compares them by identity with strict: true and property by property without it, which is not modelled; compare a field instead.'],
                 // Every float is a counterexample, as above.
                 'aCallReturnsAUnionAndTheContractFails' => ['contracts.ensuresViolated: => $result = Kg(value: '],
                 'aCallReturnsAUnionThatIsNarrowed' => [],
