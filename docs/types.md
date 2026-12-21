@@ -781,8 +781,8 @@ Counterexample: $this = StockLine(onHand: 0, reserved: 1000000) => $result = -10
 A constructor that validates its arguments cannot be modelled, so the class can be received as a parameter but not built with `new`. The prover would otherwise skip a possible exception.
 
 ```
-Rejected.php:133: Cannot instantiate Percentage: its constructor contains logic, which is not verified.
-Rejected.php:140: Type PhpstanContracts\Examples\Counter is not supported: the supported types are int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and dates as inputs, of which only whether they are null is read. Property PhpstanContracts\Examples\Counter::$count must be public and readonly: only immutable data classes are supported.
+Rejected.php:155: Cannot instantiate Percentage: its constructor contains logic, which is not verified.
+Rejected.php:162: Type PhpstanContracts\Examples\Counter is not supported: the supported types are int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and dates as inputs, of which only whether they are null is read. Property PhpstanContracts\Examples\Counter::$count must be public and readonly: only immutable data classes are supported.
 ```
 
 `new` works for a class declared in another file. [`RefundPolicy.php`](../examples/RealWorld/RefundPolicy.php) builds a `Refund` declared in [`Refund.php`](../examples/RealWorld/Refund.php): the proof reads the constructor where it is declared, and is redone when that file changes. If the constructor gains logic, the callers are rejected instead of staying green, with the reason:

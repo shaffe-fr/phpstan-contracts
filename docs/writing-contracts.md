@@ -483,7 +483,7 @@ CrossFileFixture.php:102: The call to PhpstanContracts\Tests\Fixtures\CrossFile\
 `Enum::cases()` and the other methods that PHP provides have no body to translate. They are rejected with what to write instead:
 
 ```
-Rejected.php:180: PhpstanContracts\Examples\RealWorld\ShippingZone::cases() is built into PHP, so there is no body to translate; write the cases you need as a list, such as [ShippingZone::Domestic, ShippingZone::Europe, ...].
+Rejected.php:202: PhpstanContracts\Examples\RealWorld\ShippingZone::cases() is built into PHP, so there is no body to translate; write the cases you need as a list, such as [ShippingZone::Domestic, ShippingZone::Europe, ...].
 ```
 
 A class that is declared twice in its file, such as both branches of an `if (PHP_VERSION_ID < 80300)`, is rejected, because PHPStan reflects the first declaration and PHP runs the one the condition picks. Recursion is not supported, and the callee's own `#[Ensures]` are never assumed: that is [contract-based verification](limits-and-roadmap.md#roadmap), which is not done yet.
