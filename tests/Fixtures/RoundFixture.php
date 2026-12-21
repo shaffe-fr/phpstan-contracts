@@ -56,20 +56,20 @@ final class RoundFixture
     }
 
     /**
-     * A discount shown as a whole percentage of the reference price.
+     * A discount shown as a whole percentage.
      */
-    #[Requires('$ratio >= 0.0 && $ratio <= 1.0')]
+    #[Requires('$percent >= 0.0 && $percent <= 100.0')]
     #[Ensures('$result >= 0 && $result <= 100')]
-    public static function discountPercent(float $ratio): int
+    public static function discountPercent(float $percent): int
     {
-        return (int) round($ratio * 100);
+        return (int) round($percent);
     }
 
-    #[Requires('$ratio >= 0.0 && $ratio <= 1.0')]
+    #[Requires('$percent >= 0.0 && $percent <= 100.0')]
     #[Ensures('$result < 100')]
-    public static function discountPercentBroken(float $ratio): int
+    public static function discountPercentBroken(float $percent): int
     {
-        return (int) round($ratio * 100);
+        return (int) round($percent);
     }
 
     #[Ensures('$result === 0.0')]

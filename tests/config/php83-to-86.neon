@@ -1,0 +1,5 @@
+parameters:
+	# Includes PHP 8.6, which is not released.
+	phpVersion:
+		min: 80300
+		max: 80699

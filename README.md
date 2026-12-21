@@ -125,7 +125,7 @@ A longer body does not need a longer contract: every branch, and every loop iter
 - **Calls** to methods of the same file or another one. The called method's body is checked in place, so it needs no contract.
 - **System constants** such as `PHP_EOL` and `DIRECTORY_SEPARATOR`, proven for Linux, macOS and Windows.
 
-Not yet: `while`, `for` and `do` loops, recursion, `try`/`catch`, mutable objects, calls through an interface, `array_map()`, `round()` outside PHP 8.4 and 8.5, most string functions, comparing dates. Code outside this subset is reported as `contracts.unsupported`, never skipped. See [Supported types](docs/types.md), [The supported PHP subset](docs/writing-contracts.md#the-supported-php-subset) and [Limits and roadmap](docs/limits-and-roadmap.md).
+Not yet: `while`, `for` and `do` loops, recursion, `try`/`catch`, mutable objects, calls through an interface, `array_map()`, `round()` outside PHP 8.3 to 8.5, most string functions, comparing dates. Code outside this subset is reported as `contracts.unsupported`, never skipped. See [Supported types](docs/types.md), [The supported PHP subset](docs/writing-contracts.md#the-supported-php-subset) and [Limits and roadmap](docs/limits-and-roadmap.md).
 
 ## Good fit, not a fit
 

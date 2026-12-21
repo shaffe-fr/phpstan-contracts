@@ -1,0 +1,9 @@
+parameters:
+	# PHP 8.3 only: the algorithm of round() that first rounds to 15 significant digits.
+	phpVersion:
+		min: 80300
+		max: 80399
+	contracts:
+		timeoutMs: 60000
+		cacheDirectory: null
+		methodBudgetMs: 600000

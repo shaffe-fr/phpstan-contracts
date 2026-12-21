@@ -111,8 +111,11 @@ final class Encoding
     private ?int $phpVersionMin = null;
     private ?int $phpVersionMax = null;
 
-    /** Whether the PHP that runs the code has the round() of php-src #22461, when the versions allow both. */
-    private ?Term $roundFix = null;
+    /** Which algorithm of round() ({@see PhpRound}) the PHP that runs the code has, when the versions allow several. */
+    public ?NamedSymbol $roundAlgorithm = null;
+
+    /** The command count when {@see self::$roundAlgorithm} was declared. */
+    private int $roundAlgorithmBoundary = 0;
 
     public function __construct()
     {
@@ -135,11 +138,20 @@ final class Encoding
     }
 
     /**
-     * One unknown for the whole method: every call to round() runs on the same PHP.
+     * One unknown for the whole method, one of $algorithms: every call to round() runs on the same PHP.
+     *
+     * @param non-empty-list<PhpRound::PHP*> $algorithms
      */
-    public function roundFix(): Term
+    public function roundAlgorithm(array $algorithms): Term
     {
-        return $this->roundFix ??= $this->fresh('round_fix', Sort::bool());
+        if ($this->roundAlgorithm === null) {
+            $symbol = $this->fresh('round_php', Sort::int());
+            $this->assert(Smt::any(...array_map(static fn (int $algorithm): Term => Smt::eq($symbol, Smt::int($algorithm)), $algorithms)));
+            $this->roundAlgorithm = new NamedSymbol($symbol->smt, 'round', Sort::int());
+            $this->roundAlgorithmBoundary = count($this->commands);
+        }
+
+        return Smt::symbol($this->roundAlgorithm->smtName, Sort::int());
     }
 
     /**
@@ -682,6 +694,9 @@ final class Encoding
                 $terms[] = $marker->smtName;
             }
         }
+        if ($this->roundAlgorithm !== null && $this->roundAlgorithmBoundary <= $commandBoundary) {
+            $terms[] = $this->roundAlgorithm->smtName;
+        }
 
         return $terms;
     }
@@ -710,6 +725,7 @@ final class Encoding
             ...$this->inputs,
             ...($this->result === null ? [] : [$this->result]),
             ...$this->returnMarkers,
+            ...($this->roundAlgorithm === null ? [] : [$this->roundAlgorithm]),
         ];
     }
 }

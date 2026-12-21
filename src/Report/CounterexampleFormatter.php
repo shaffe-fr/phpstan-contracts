@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhpstanContracts\Report;
 
 use PhpstanContracts\Translate\Encoding;
+use PhpstanContracts\Translate\PhpRound;
 
 final class CounterexampleFormatter
 {
@@ -31,6 +32,10 @@ final class CounterexampleFormatter
         );
 
         $text = $inputs === [] ? 'no parameters' : implode(', ', $inputs);
+        $round = $encoding->roundAlgorithm === null ? null : PhpRound::describe((int) $this->values->format($encoding->roundAlgorithm->sort, $values[$encoding->roundAlgorithm->smtName] ?? null));
+        if ($round !== null) {
+            $text .= ', on ' . $round;
+        }
 
         if (!$withResult || $encoding->result === null) {
             return $text;

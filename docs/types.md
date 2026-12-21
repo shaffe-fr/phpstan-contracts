@@ -44,13 +44,13 @@ A `float` is modelled exactly as an IEEE 754 binary64 number with round-to-neare
 | `/` | PHP throws on a zero divisor, so each division carries a `contracts.divisionByZero` check. `0.0` and `-0.0` both count. |
 | `< <= > >= == === != !==` | IEEE comparisons: `NAN === NAN` is false, `0.0 === -0.0` is true. |
 | `abs()`, `floor()`, `ceil()`, `sqrt()` | |
-| `round($x)`, `round($x, 2)` | When the code runs on PHP 8.4 or 8.5 only, as PHPStan reads it from `phpVersion` or from the `php` constraint of `composer.json` (such as `"php": "8.4.*"`), with the default rounding mode and a precision that is an integer literal from 0 to 15. See [round()](#round) below. |
+| `round($x)`, `round($x, 2)` | When the code runs on PHP 8.3, 8.4 or 8.5, as PHPStan reads it from `phpVersion` or from the `php` constraint of `composer.json` (such as `"php": "8.4.*"`), with the default rounding mode and a precision that is an integer literal from 0 to 15 (0 to 7 with PHP 8.3). See [round()](#round) below. |
 | `is_nan()`, `is_infinite()`, `is_finite()` | The way to exclude `NAN` and infinities in a contract. |
 | `(float) $int`, `(int) $float` | `(int)` truncates toward zero and carries a `contracts.invalidCast` check: for `NAN`, infinities and values outside the `int` range, PHP 8.3 and 8.4 wrap the value or return 0, and PHP 8.5 also raises a warning. |
 
 An `int` mixed with a `float` is converted to a `float` first, as PHP does. `$int === $float` is rejected, because it is always false in PHP.
 
-Not supported: `round()` with a rounding mode, a precision that is not a literal, or on PHP versions other than 8.4 and 8.5, `min()` and `max()` on floats (the ordering of `NAN` is not modelled), `**`, `%`, `fmod()`, `fdiv()`, trigonometric, exponential and logarithmic functions.
+Not supported: `round()` with a rounding mode, a precision that is not a literal, or on PHP versions other than 8.3, 8.4 and 8.5, `min()` and `max()` on floats (the ordering of `NAN` is not modelled), `**`, `%`, `fmod()`, `fdiv()`, trigonometric, exponential and logarithmic functions.
 
 **A `float` must be native.** PHP converts an `int` to a `float` only for a parameter or a property whose native type is `float` or `?float`. A parameter or a property that is `float` in PHPDoc only, such as `mixed $x` with `@param float $x`, keeps an `int` that a caller passes, and PHPStan accepts that call, so it is rejected rather than modelled as a float (see the messages in [Writing contracts](writing-contracts.md#types)).
 
@@ -90,12 +90,18 @@ public static function magnitudeOfNumber(float $x): float
 
 ### round()
 
-`round()` is the one float function whose result depends on the PHP version: PHP 8.4 replaced its algorithm, and PHP 8.4.26 and 8.5.11 changed it again for large integral values with a precision of 0 ([php-src #22461](https://github.com/php/php-src/pull/22461)). The extension reproduces the C code of `_php_math_round()` in PHP 8.4.0 to 8.5.14, operation by operation in binary64, and accepts `round()` only when every PHP version the code can run on is an 8.4 or 8.5 release. When the versions include releases on both sides of #22461, as `"php": "8.4.*"` does, the proof holds for both. A future release that changes `round()` again is outside what the proof covers, as for any other built-in function.
+`round()` is the one float function whose result depends on the PHP version. The C code of `_php_math_round()` has three algorithms over the releases that exist today (8.3.0 to 8.3.38, 8.4.0 to 8.4.29, 8.5.0 to 8.5.14), and the extension reproduces each one operation by operation in binary64:
 
-The versions are the ones PHPStan analyses for: its `phpVersion` parameter, or the `php` constraint of `composer.json`. A wider range is rejected, with the versions it found:
+| PHP versions | Algorithm |
+|---|---|
+| 8.3.0 to 8.3.38 | the value is first rounded to 15 significant digits, then to the precision: `round(0.49999999999999994)` is `1.0` |
+| 8.4.0 to 8.4.25, 8.5.0 to 8.5.10 | the error of the scaling is corrected instead: `round(0.49999999999999994)` is `0.0` |
+| 8.4.26 and later, 8.5.11 and later | the same, and an integral value is returned as it is with a precision of 0 ([php-src #22461](https://github.com/php/php-src/pull/22461)): `round(4503599627370498.0)` is no longer `4503599627370500.0` |
+
+The versions are the ones PHPStan analyses for: its `phpVersion` parameter, or the `php` constraint of `composer.json`. A proof holds for every algorithm of those versions, and a counterexample that holds for one of them only says so, such as `no parameters, on PHP 8.3 => $result = 1.0`. A later patch release of 8.3, 8.4 or 8.5 is assumed to keep the algorithm of the latest one, as #22461 shows a patch release can change it; a version that is not released, such as 8.6, is not known, so a range without an upper bound, such as `^8.3`, is rejected:
 
 ```
-round() is only supported when the code runs on PHP 8.4 or 8.5, whose round() the extension reproduces: its result changed in PHP 8.4, and an unknown later version can change it again. The code here can run on PHP 8.3.0 to 8.5.99. Require "php": "8.4.*" (or "~8.4.0 || ~8.5.0") in composer.json, or set phpVersion in the PHPStan configuration.
+round() is only supported when the code runs on PHP 8.3, 8.4 or 8.5, whose round() the extension reproduces release by release: its result changed in PHP 8.4 and again in PHP 8.4.26 and 8.5.11, and a version that is not released yet can change it again. The code here can run on PHP 8.3.0 to 8.6.99. Give the PHP versions an upper bound in composer.json, such as "php": "~8.3.0 || ~8.4.0 || ~8.5.0" or "8.4.*", or set phpVersion in the PHPStan configuration.
 ```
 
 A percentage with two decimals, and a whole percentage, are proven within their range:
@@ -110,17 +116,19 @@ public static function removalPercent(float $ratio): float
 ```
 
 ```php
-#[Requires('$ratio >= 0.0 && $ratio <= 1.0')]
+#[Requires('$percent >= 0.0 && $percent <= 100.0')]
 #[Ensures('$result >= 0 && $result <= 100')]
-public static function discountPercent(float $ratio): int
+public static function discountPercent(float $percent): int
 {
-    return (int) round($ratio * 100);
+    return (int) round($percent);
 }
 ```
 
-Computing the ratio in the same method, as `round((float) $removalCount / $liveCount * 100, 2)`, divides two variables in floating point, which Z3 did not settle within 30 seconds: compute the ratio in a separate method, or pass it in.
+The cost depends on the versions. Measured for `removalPercent()` with the default `timeoutMs` of 10000 ms: 4.7 s for 8.4 and 8.5 (both algorithms of 8.4 in one question), 12 s for 8.3 alone, which needs a `timeoutMs` above 12000, and `unknown` within the default budget for 8.3 to 8.5 together, where Z3 reasons about the three algorithms in one question. `discountPercent()` takes 25 s on 8.4 alone, so it needs a `timeoutMs` above 25000, and `(int) round($ratio * 100)` more than the default `methodBudgetMs` of 60 s. Computing the ratio in the same method, as `round((float) $removalCount / $liveCount * 100, 2)`, divides two variables in floating point, which Z3 did not settle within 30 seconds: compute the ratio in a separate method, or pass it in.
 
-The rounding modes (`PHP_ROUND_HALF_EVEN`, `RoundingMode::...`), a precision that is not a literal, a negative precision and a precision above 15 are rejected.
+The rounding modes (`PHP_ROUND_HALF_EVEN`, `RoundingMode::...`), a precision that is not a literal, a negative precision and a precision above 15 are rejected, and so is a precision above 7 when the code can run on PHP 8.3: for a value below 1e-8, PHP 8.3 computes `log10()` and `pow()` of the C library, whose last bit can differ from one system to another, and up to 7 places such a value rounds to a zero whatever they return.
+
+PHPStan itself does not tell the versions of `round()` apart: it only infers that the result lies between `floor()` and `ceil()` of the value, which is true of every version.
 ### Real floating-point bugs
 
 The `0.1 + 0.2` kind of surprise is only the start. Addition is not associative, so regrouping a sum changes it:

@@ -435,52 +435,129 @@ final class SemanticsTest extends TestCase
     }
 
     /**
-     * round() is the _php_math_round() of php-src 8.4 and 8.5, with and without the early return of #22461. The
-     * reference below follows the C code; it is checked against the round() of the PHP that runs the test when
-     * that PHP is one of those versions, and the terms of {@see PhpRound} are checked against it on both variants.
+     * round() is the _php_math_round() of php-src 8.3, 8.4 and 8.5, in its three algorithms. The references below
+     * follow the C code; they are checked against the round() of the PHP that runs the test, for the algorithm of
+     * its version, and the terms of {@see PhpRound} are checked against them for every algorithm.
      */
-    public function testRoundIsTheRoundOfPhp84And85(): void
+    public function testRoundIsTheRoundOfPhp83To85(): void
     {
         $values = [
             ...self::floatValues(),
-            0.285, 1.005, 2.675, 9.995, 5.055, 1234.5678, -0.3, 0.3, -2.5, 2.5, 1.4999999999999998, 0.49999999999999994,
-            -0.49999999999999994, 4503599627370497.0, 4503599627370498.0, -4503599627370498.0, 1e15 + 0.5, 1e16, 12.345, -12.345,
+            0.285, 1.005, 2.675, 9.995, 5.055, 1.955, 1234.5678, -0.3, 0.3, -2.5, 2.5, 1.4999999999999998, 0.49999999999999994,
+            -0.49999999999999994, 4503599627370497.0, 4503599627370498.0, -4503599627370498.0, 1e15 + 0.5, 1e14 + 0.5, 1e16, 12.345, -12.345,
+            1e-9, -1e-9, 3e-8, 1e-8, 9.999999999999999e-9, 1e22, 1.0000000000000002e22, 9.999999999999998e21, 0.045, 1.0000000000000002,
         ];
-        $places = [0, 1, 2, 3, PhpRound::MAX_PLACES];
+        for ($exponent = -8; $exponent <= 22; ++$exponent) {
+            $power = (float) ('1e' . $exponent);
+            array_push($values, $power, -$power, $power * (1 + PHP_FLOAT_EPSILON), $power * (1 - PHP_FLOAT_EPSILON / 2), $power * 2.5);
+        }
+        $places = [0, 1, 2, 3, 7, 8, PhpRound::MAX_PLACES];
+        $algorithms = [PhpRound::PHP83 => PhpRound::MAX_PLACES_83, PhpRound::PHP84 => PhpRound::MAX_PLACES, PhpRound::PHP84_FIXED => PhpRound::MAX_PLACES];
 
-        $id = PHP_VERSION_ID;
-        $runningFix = ($id >= 80426 && $id < 80500) || ($id >= 80511 && $id < 80600) ? true : (($id >= 80400 && $id < 80426) || ($id >= 80500 && $id < 80511) ? false : null);
-        if ($runningFix !== null) {
+        $running = PhpRound::algorithms(PHP_VERSION_ID, PHP_VERSION_ID);
+        if ($running !== null) {
             foreach ($values as $value) {
                 foreach ($places as $place) {
-                    self::assertSame(Z3Evaluator::phpFloatBits(round($value, $place)), Z3Evaluator::phpFloatBits(self::referenceRound($value, $place, $runningFix)), sprintf('round(%s, %d)', var_export($value, true), $place));
+                    if ($running[0] === PhpRound::PHP83 && $place > PhpRound::MAX_PLACES_83 && abs($value) < 1e-8) {
+                        continue;
+                    }
+                    self::assertSame(Z3Evaluator::phpFloatBits(round($value, $place)), Z3Evaluator::phpFloatBits(self::referenceRound($running[0], $value, $place)), sprintf('round(%s, %d)', var_export($value, true), $place));
                 }
             }
         }
-        self::assertNotSame(self::referenceRound(4503599627370498.0, 0, true), self::referenceRound(4503599627370498.0, 0, false), 'the two variants differ on a large integral value');
+        self::assertNotSame(self::referenceRound(PhpRound::PHP84_FIXED, 4503599627370498.0, 0), self::referenceRound(PhpRound::PHP84, 4503599627370498.0, 0), 'the two algorithms of 8.4 differ on a large integral value');
+        self::assertNotSame(self::referenceRound(PhpRound::PHP83, 0.285, 2), self::referenceRound(PhpRound::PHP84, 0.285, 2) + 1.0, 'the reference of 8.3 runs');
 
-        $terms = [];
-        $expected = [];
-        foreach ([true, false] as $fix) {
+        $cases = [];
+        foreach ($algorithms as $algorithm => $highest) {
             foreach ($values as $value) {
                 foreach ($places as $place) {
-                    $terms[] = PhpRound::term(Smt::floatLiteral($value), $place, Smt::bool($fix))->smt;
-                    $expected[] = Z3Evaluator::phpFloatBits(self::referenceRound($value, $place, $fix));
+                    if ($place <= $highest) {
+                        $cases[] = [$algorithm, $value, $place];
+                    }
                 }
             }
         }
 
-        $actual = array_map(Z3Evaluator::floatBits(...), $this->z3->evaluate($terms));
-
-        $this->assertSameResults($terms, $expected, $actual);
+        // The terms of 8.3 are long: they are built and evaluated a few at a time, to stay within memory.
+        foreach (array_chunk($cases, 100) as $chunk) {
+            $terms = array_map(static fn (array $case): string => PhpRound::term($case[0], Smt::floatLiteral($case[1]), $case[2])->smt, $chunk);
+            $expected = array_map(static fn (array $case): string => Z3Evaluator::phpFloatBits(self::referenceRound($case[0], $case[1], $case[2])), $chunk);
+            $this->assertSameResults($terms, $expected, array_map(Z3Evaluator::floatBits(...), $this->z3->evaluate($terms)));
+        }
     }
 
     /**
-     * _php_math_round(value, places, PHP_ROUND_HALF_UP) of ext/standard/math.c, php-src 8.4 and 8.5.
+     * Each PHP version picks one algorithm, up to the versions that are not released.
      */
-    private static function referenceRound(float $value, int $places, bool $keepsIntegral): float
+    public function testRoundAlgorithmsByPhpVersion(): void
     {
-        $negative = static function (float $x): bool {
+        self::assertSame([PhpRound::PHP83], PhpRound::algorithms(80300, 80399));
+        self::assertSame([PhpRound::PHP84, PhpRound::PHP84_FIXED], PhpRound::algorithms(80400, 80499));
+        self::assertSame([PhpRound::PHP84], PhpRound::algorithms(80400, 80425));
+        self::assertSame([PhpRound::PHP84_FIXED], PhpRound::algorithms(80426, 80499));
+        self::assertSame([PhpRound::PHP84_FIXED], PhpRound::algorithms(80511, 80599));
+        self::assertSame([PhpRound::PHP84, PhpRound::PHP84_FIXED], PhpRound::algorithms(80426, 80599), '8.5.0 to 8.5.10 come before the fix');
+        self::assertSame([PhpRound::PHP84, PhpRound::PHP84_FIXED], PhpRound::algorithms(80426, 80510));
+        self::assertSame([PhpRound::PHP83, PhpRound::PHP84, PhpRound::PHP84_FIXED], PhpRound::algorithms(80300, 80599));
+        self::assertNull(PhpRound::algorithms(80300, 89999));
+        self::assertNull(PhpRound::algorithms(80200, 80399));
+        self::assertNull(PhpRound::algorithms(null, 80399));
+    }
+
+    /**
+     * _php_math_round(value, places, PHP_ROUND_HALF_UP) of ext/standard/math.c, as each algorithm computes it.
+     */
+    private static function referenceRound(int $algorithm, float $value, int $places): float
+    {
+        return $algorithm === PhpRound::PHP83 ? self::referenceRound83($value, $places) : self::referenceRound84($value, $places, $algorithm === PhpRound::PHP84_FIXED);
+    }
+
+    /**
+     * php-src 8.3: php_intlog10abs() is a binary search in the powers of ten from 1e-8 to 1e22, and calls log10() outside.
+     */
+    private static function referenceRound83(float $value, int $places): float
+    {
+        $power = static fn (int $exponent): float => (float) ('1e' . $exponent);
+        $helper = static fn (float $x): float => $x >= 0.0 ? floor($x + 0.5) : ceil($x - 0.5);
+        if (!is_finite($value) || $value == 0.0) {
+            return $value;
+        }
+        $absolute = abs($value);
+        if ($absolute < 1e-8 || $absolute > 1e22) {
+            $log = (int) floor(log10($absolute));
+        } else {
+            $table = array_map($power, range(-8, 22));
+            $log = 15;
+            foreach ([8, 4, 2, 1] as $step) {
+                $log += $absolute < $table[$log] ? -$step : $step;
+            }
+            if ($absolute < $table[$log]) {
+                --$log;
+            }
+            $log -= 8;
+        }
+        $precisionPlaces = 14 - $log;
+        $f1 = $power($places);
+        if ($precisionPlaces > $places && $precisionPlaces - 15 < $places) {
+            $f2 = $precisionPlaces <= 22 ? $power($precisionPlaces) : 10.0 ** $precisionPlaces;
+            $tmp = $helper($value * $f2) / $power($precisionPlaces - $places);
+        } else {
+            $tmp = $value * $f1;
+            if (abs($tmp) >= 1e15) {
+                return $value;
+            }
+        }
+        $tmp = $helper($tmp);
+
+        return $places > 0 ? $tmp / $f1 : $tmp * $f1;
+    }
+
+    /**
+     * php-src 8.4 and 8.5, with or without the early return of #22461.
+     */
+    private static function referenceRound84(float $value, int $places, bool $keepsIntegral): float
+    {        $negative = static function (float $x): bool {
             $bits = unpack('J', pack('E', $x));
 
             return is_array($bits) && (((int) $bits[1]) & PHP_INT_MIN) !== 0;

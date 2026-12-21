@@ -7,7 +7,7 @@ namespace PhpstanContracts\Tests\Fixtures;
 use PhpstanContracts\Attribute\Ensures;
 
 /**
- * Analysed for PHP 8.3 to 8.5 (tests/config/php83-to-85.neon): the round() of 8.3 is not modelled.
+ * Analysed for PHP 8.3 to 8.6 (tests/config/php83-to-86.neon): 8.6 is not released, so its round() is not known.
  */
 final class RoundUnknownVersion
 {

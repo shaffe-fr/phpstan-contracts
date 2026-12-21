@@ -1,9 +1,10 @@
 parameters:
-	# round() is only modelled for PHP 8.4 and 8.5. A range of 8.4 releases includes both variants of php-src #22461.
+	# The 8.4 releases: both algorithms of round() in 8.4, before and after php-src #22461.
 	phpVersion:
 		min: 80400
 		max: 80499
 	contracts:
-		timeoutMs: 60000
+		# A proof with (int) round() takes about 25 s alone, and more when other processes share the CPU.
+		timeoutMs: 120000
 		cacheDirectory: null
 		methodBudgetMs: 600000

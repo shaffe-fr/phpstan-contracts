@@ -1,5 +1,9 @@
 parameters:
-	# Includes PHP 8.3, whose round() is not the one of 8.4.
+	# The three algorithms of round(): 8.3, 8.4 before php-src #22461, and after it.
 	phpVersion:
 		min: 80300
 		max: 80599
+	contracts:
+		timeoutMs: 60000
+		cacheDirectory: null
+		methodBudgetMs: 600000
