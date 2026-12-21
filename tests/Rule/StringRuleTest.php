@@ -31,7 +31,9 @@ final class StringRuleTest extends RuleFixtureTestCase
 
                 'looseEqualityOfStringsIsRejected' => ['contracts.unsupported: Strings compared with =='],
                 'substrIsNotSupported' => ['contracts.unsupported: Call to substr()'],
-                'orderingStringsIsRejected' => ['contracts.unsupported: Expected a number'],
+                'sortingAsAStatement' => ['contracts.unsupported: A call whose result is not used is not supported as a statement'],
+                'sortingInPlace' => ['contracts.unsupported: Call to sort() is not part of the verified subset: of the array functions'],
+                'orderingStringsIsRejected' => ['contracts.unsupported: Strings cannot be ordered with <: PHP compares two strings as numbers when both look like numbers, and byte by byte otherwise, which is not modelled. Compare ints instead, such as timestamps for dates or the position of a value in a list.'],
             ],
         ]);
     }

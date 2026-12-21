@@ -183,6 +183,13 @@ final class StatementTranslator
             return $state->withReached(Smt::bool(false));
         }
 
+        if ($expr instanceof Expr\FuncCall || $expr instanceof Expr\StaticCall || $expr instanceof Expr\MethodCall) {
+            // A function outside the subset, such as usort(), says why it is refused; the method is refused either way.
+            $this->expressions->translate($expr, $state->view(), $state->reached);
+
+            throw $this->expressions->reject($expr, 'A call whose result is not used is not supported as a statement: in a verified method it can only compute a value. Assign its result, or remove the call.');
+        }
+
         throw $this->expressions->reject(
             $expr,
             'Only assignments to local variables are allowed as statements; calls and other expressions may have side effects.',

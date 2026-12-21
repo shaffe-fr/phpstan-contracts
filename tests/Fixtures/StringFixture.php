@@ -116,4 +116,23 @@ final class StringFixture
     {
         return $a < $b;
     }
+
+    #[Pure]
+    public static function sortingAsAStatement(string $a): int
+    {
+        strlen($a);
+
+        return 1;
+    }
+
+    /**
+     * @param list<int> $items
+     */
+    #[Pure]
+    public static function sortingInPlace(array $items): int
+    {
+        sort($items);
+
+        return 1;
+    }
 }

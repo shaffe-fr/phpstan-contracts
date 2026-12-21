@@ -167,6 +167,7 @@ A contract on a method without a body, in an interface or on an abstract method,
 | an argument of a factory that does not fit its parameter | `Argument $value of FactoryRangeException::atLeast() is float, but the parameter is int.` |
 | an exception class with its own constructor | `Cannot throw InvalidWebId: its constructor is not the one of Exception or Error, so it can run code that is not verified.` |
 | `$x++` on a string, null or bool variable (`"a"++` is `"b"`, not `"a" + 1`) | `Increment and decrement are only supported on an int or a float variable, not on a string.` |
+| a call as a statement, such as `strlen($x);` (a function outside the subset, such as `usort()`, gets its own message) | `A call whose result is not used is not supported as a statement: in a verified method it can only compute a value. Assign its result, or remove the call.` |
 | `echo`, `global`, `static`, `unset` | `Side effects and global or static state are forbidden in verified methods.` |
 | assignment to a property or a variable variable | `Only assignments to local variables are allowed (no property, array or dynamic writes); appending is supported on a list built in the method ($list = []; $list[] = $value), or write $list = [...$list, $value].` |
 | `$list[$i] = $x`, `$list[$i] += $x` | `Only appending to a list ($list[] = $value) is supported: writing $list[$i] can add a key out of order, which turns the list into another kind of array.` |
@@ -192,6 +193,7 @@ Everything in the table in [the contract language](#the-contract-language) works
 
 | Rejected | Message |
 |---|---|
+| `$a < $b` on two strings | `Strings cannot be ordered with <: PHP compares two strings as numbers when both look like numbers, and byte by byte otherwise, which is not modelled. Compare ints instead, such as timestamps for dates or the position of a value in a list.` |
 | `$a / $b` on two ints | `The "/" operator on two ints yields an int when the division is exact and a float otherwise, which is not modelled: use intdiv() for a whole quotient, or convert one operand, as in (float) $a / $b, for a ratio.` |
 | `$a ** $b`, `<=>`, bitwise operators | `Operator "**" is not part of the verified subset.` |
 | `$a ?: $b` | `The short ternary "?:" relies on truthiness; write the condition explicitly.` |

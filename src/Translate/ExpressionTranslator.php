@@ -868,7 +868,10 @@ final class ExpressionTranslator
         }
         if ($left->sort->isString() && $right->sort->isString()) {
             // Two strings are not a conversion to a number: PHP compares them numerically only when both look like numbers.
-            throw $this->reject($expr, $this->expected('a number (int or float)', $left, $expr->left, ['int', 'float']));
+            throw $this->reject($expr, sprintf(
+                'Strings cannot be ordered with %s: PHP compares two strings as numbers when both look like numbers, and byte by byte otherwise, which is not modelled. Compare ints instead, such as timestamps for dates or the position of a value in a list.',
+                $operator,
+            ));
         }
         $this->requireNumber($expr->left, $left, sprintf('A string operand of "%s"', $operator));
         $this->requireNumber($expr->right, $right, sprintf('A string operand of "%s"', $operator));
