@@ -57,6 +57,7 @@ Available in contracts:
 | `intdiv($a, $b)`, `min($a, $b)`, `max($a, $b)`, `abs($a)` | `abs($result - $x) <= 5000` |
 | `strlen()`, `str_starts_with()`, `str_ends_with()`, `str_contains()` | `strlen($result) <= 20` |
 | `floor()`, `ceil()`, `sqrt()`, `is_nan()`, `is_infinite()`, `is_finite()`, `(int)`, `(float)` | `is_finite($result)` |
+| `round($x)`, `round($x, 2)`, when the code runs on PHP 8.4 or 8.5 only, see [round()](types.md#round) | `$result === round($total, 2)` |
 | comparisons `< <= > >= == === != !== <>` | `$result >= 0` |
 | `&&`, `\|\|`, `!`, `and`, `or` | `$a > 0 && $b > 0` |
 | `cond ? a : b` | `$flexible ? $paid : 0` |
@@ -204,7 +205,10 @@ Everything in the table in [the contract language](#the-contract-language) works
 | a float or a bool in `.` or in an interpolation | `Converting a float to a string is not supported: only strings and ints can be concatenated or interpolated.` |
 | `(string)` of a float, a bool or a nullable value | `(string) of a float is not supported: only ints and strings are converted.` |
 | `min()` or `max()` on floats | `min() and max() are only supported on ints: PHP orders NaN and mixed int/float arguments in a way that is not modelled.` |
-| `round()` and any function other than those listed | `Call to round() is not part of the verified subset: purity cannot be established.` |
+| any function other than those listed, such as `fmod()` | `Call to fmod() is not part of the verified subset: purity cannot be established.` |
+| `round()` with a rounding mode | `round() is only supported with one or two arguments: the default rounding mode, half away from zero, is the only one modelled.` |
+| `round($x, $places)` with a precision that is not an integer literal from 0 to 15 | ``The precision of round() must be an integer literal from 0 to 15, not `$places`.`` |
+| `round()` in code that can run on another PHP version than 8.4 and 8.5 | `round() is only supported when the code runs on PHP 8.4 or 8.5, whose round() the extension reproduces: ...` (see [round()](types.md#round)) |
 | an unqualified call to a supported function, such as `abs()` or `in_array()`, in a namespace that declares a function of that name | `Call to PhpstanContracts\Tests\Fixtures\Shadowing\abs() is not part of the verified subset: purity cannot be established.` |
 | an unqualified supported constant, such as `PHP_INT_MAX`, `NAN` or `PHP_EOL`, in a namespace that declares a constant of that name | `Constant PhpstanContracts\Tests\Fixtures\Shadowing\PHP_INT_MAX is not part of the verified subset: PHP reads it instead of the built-in constant. Write \PHP_INT_MAX to read the built-in constant.` |
 | a name that no constant has, including a supported one written in another case, such as `php_int_max` | `Constant php_int_max is not part of the verified subset: no constant of that name is known. Fix the name: constant names are case-sensitive, except true, false and null.` |

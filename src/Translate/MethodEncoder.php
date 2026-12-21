@@ -18,6 +18,7 @@ use PhpParser\NodeFinder;
 use PHPStan\Analyser\Scope;
 use PHPStan\Node\InClassMethodNode;
 use PHPStan\Reflection\ClassReflection;
+use PHPStan\Type\IntegerRangeType;
 use PHPStan\Type\VerbosityLevel;
 
 /**
@@ -44,6 +45,7 @@ final class MethodEncoder
     {
         $method = $node->getOriginalNode();
         $encoding = new Encoding();
+        $encoding->setPhpVersions(...self::phpVersions($scope));
         // PHP has compiled the files of the verified class and its ancestors, and declared those classes.
         $loaded = LoadedFiles::of($scope->getClassReflection());
 
@@ -346,6 +348,26 @@ final class MethodEncoder
             'Class %s has no instance property, so $this has no state to model: use it only as the receiver of a call, such as $this->helper(). Comparing it, passing it as an argument and reading a property of it are not supported.',
             $class,
         );
+    }
+
+    /**
+     * The PHP versions the code can run on, as PHPStan reads them from its phpVersion parameter or the php
+     * constraint of composer.json.
+     *
+     * @return array{int|null, int|null}
+     */
+    private static function phpVersions(Scope $scope): array
+    {
+        $type = $scope->getPhpVersion()->getType();
+        if ($type instanceof IntegerRangeType) {
+            return [$type->getMin(), $type->getMax()];
+        }
+        $values = array_filter($type->getConstantScalarValues(), is_int(...));
+        if ($values === []) {
+            return [null, null];
+        }
+
+        return [min($values), max($values)];
     }
 
     /**

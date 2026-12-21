@@ -63,6 +63,10 @@ final class ExpressionTranslator
     private const STRING_TO_NUMBER = 'PHP\'s conversion of numeric strings (leading and trailing whitespace, exponents, \'12abc\' read as 12, rounding of the decimal digits) is not modelled. Convert the string where it enters the application, and give the verified method an int|float parameter, such as normalizeRate(int|float $rate).';
 
     /** @var array<string, 'int'|'float'|'string'|'bool'> */
+    /** The PHP_VERSION_IDs whose round() is reproduced: php-src 8.4.0 to 8.5.14, with and without the fix of #22461. */
+    private const ROUND_SINCE = 80400;
+    private const ROUND_UNTIL = 80599;
+
     private const TYPE_PREDICATES = ['is_int' => 'int', 'is_float' => 'float', 'is_string' => 'string', 'is_bool' => 'bool'];
 
     private const IN_ARRAY_HAYSTACK = 'in_array() is only supported on a list<T>, or on a list literal such as [self::A, self::B] or a class constant holding one.';
@@ -1877,6 +1881,9 @@ final class ExpressionTranslator
         if ($name === 'array_key_exists') {
             return $this->arrayKeyExists($call, $arguments, $env, $pc);
         }
+        if ($name === 'round') {
+            return $this->round($call, $arguments, $env, $pc);
+        }
         if ($this->isArrayFunction($name) || (in_array($name, ['min', 'max'], true) && count($arguments) === 1)) {
             throw $this->reject($call, sprintf('Call to %s() is not part of the verified subset: of the array functions, only count(), in_array(), array_key_exists() and array_sum() are supported. Visit the elements with foreach instead.', $name));
         }
@@ -1978,6 +1985,81 @@ final class ExpressionTranslator
         }
 
         return array_map(fn (Expr $argument): Term => $this->translate($argument, $env, $pc), $arguments);
+    }
+
+    /**
+     * @param list<Expr> $arguments
+     * @param array<string, Term> $env
+     */
+    private function round(FuncCall $call, array $arguments, array $env, Term $pc): Term
+    {
+        if (count($arguments) === 0 || count($arguments) > 2) {
+            throw $this->reject($call, 'round() is only supported with one or two arguments: the default rounding mode, half away from zero, is the only one modelled.');
+        }
+        $places = 0;
+        if (count($arguments) === 2) {
+            $precision = $arguments[1];
+            if (!$precision instanceof Int_ || $precision->value > PhpRound::MAX_PLACES) {
+                throw $this->reject($call, sprintf('The precision of round() must be an integer literal from 0 to %d, not `%s`.', PhpRound::MAX_PLACES, $this->printer->prettyPrintExpr($precision)));
+            }
+            $places = $precision->value;
+        }
+
+        [$min, $max] = $this->encoding->phpVersions();
+        if ($min === null || $max === null || $min < self::ROUND_SINCE || $max > self::ROUND_UNTIL) {
+            throw $this->reject($call, sprintf(
+                'round() is only supported when the code runs on PHP 8.4 or 8.5, whose round() the extension reproduces: its result changed in PHP 8.4, and an unknown later version can change it again. The code here can run on PHP %s. Require "php": "8.4.*" (or "~8.4.0 || ~8.5.0") in composer.json, or set phpVersion in the PHPStan configuration.',
+                self::versionRange($min, $max),
+            ));
+        }
+
+        $value = $this->translate($arguments[0], $env, $pc);
+        $this->requireNumber($arguments[0], $value, 'round() of a string');
+
+        return $this->roundValue($call, $value, $places);
+    }
+
+    /**
+     * _php_math_round() of php-src 8.4 and 8.5 for the default mode, PHP_ROUND_HALF_UP, and a precision from
+     * 0 to 15, operation by operation in binary64. An int with such a precision is returned as a float, untouched.
+     */
+    private function roundValue(FuncCall $call, Term $value, int $places): Term
+    {
+        if ($value->sort->isUnion()) {
+            return $this->lift([$value], Smt::bool(true), fn (array $members): Term => $this->roundValue($call, $members[0], $places));
+        }
+        if (!$value->sort->isFloat()) {
+            return $this->encoding->define('f', Smt::intToFloat($value));
+        }
+
+        $v = $this->encoding->define('r', $value);
+
+        return $this->encoding->define('f', PhpRound::term($v, $places, $places === 0 ? $this->roundHasFix() : Smt::bool(true)));
+    }
+
+    /**
+     * Whether the PHP that runs the code returns an integral value as it is with precision 0: true from PHP 8.4.26
+     * and 8.5.11 on, false before, and unknown when the PHP versions of the analysis include both.
+     */
+    private function roundHasFix(): Term
+    {
+        [$min, $max] = $this->encoding->phpVersions();
+        $fixedFrom = static fn (int $version): bool => $version >= 80500 ? $version >= 80511 : $version >= 80426;
+        if ($min !== null && $max !== null) {
+            // Within one minor version the fix holds from one release on, so both ends decide it for the versions between.
+            if (intdiv($min, 100) === intdiv($max, 100) && $fixedFrom($min) === $fixedFrom($max)) {
+                return Smt::bool($fixedFrom($min));
+            }
+        }
+
+        return $this->encoding->roundFix();
+    }
+
+    private static function versionRange(?int $min, ?int $max): string
+    {
+        $format = static fn (int $id): string => sprintf('%d.%d.%d', intdiv($id, 10000), intdiv($id, 100) % 100, $id % 100);
+
+        return sprintf('%s to %s', $min === null ? 'any version' : $format($min), $max === null ? 'any later version' : $format($max));
     }
 
     /**

@@ -39,7 +39,6 @@ final class FloatRuleTest extends RuleFixtureTestCase
                 'floatDivisionByZero' => ['contracts.divisionByZero: `$a / $b`'],
                 'castOfNanOrOutOfRange' => ['contracts.invalidCast: `(int) $x` loses the value for NaN, infinities and values outside the int range: PHP 8.3 and 8.4 wrap it or return 0, and PHP 8.5 also raises a warning.'],
 
-                'roundIsRejected' => ['contracts.unsupported: Call to round()'],
                 'aFloatIsNeverIdenticalToAnInt' => ['contracts.unsupported: always false in PHP'],
                 'minOfFloatsIsRejected' => ['contracts.unsupported: min() and max() are only supported on ints'],
                 'moduloOfFloatsIsRejected' => ['contracts.unsupported: converts its operands to int'],

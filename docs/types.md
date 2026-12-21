@@ -44,12 +44,13 @@ A `float` is modelled exactly as an IEEE 754 binary64 number with round-to-neare
 | `/` | PHP throws on a zero divisor, so each division carries a `contracts.divisionByZero` check. `0.0` and `-0.0` both count. |
 | `< <= > >= == === != !==` | IEEE comparisons: `NAN === NAN` is false, `0.0 === -0.0` is true. |
 | `abs()`, `floor()`, `ceil()`, `sqrt()` | |
+| `round($x)`, `round($x, 2)` | When the code runs on PHP 8.4 or 8.5 only, as PHPStan reads it from `phpVersion` or from the `php` constraint of `composer.json` (such as `"php": "8.4.*"`), with the default rounding mode and a precision that is an integer literal from 0 to 15. See [round()](#round) below. |
 | `is_nan()`, `is_infinite()`, `is_finite()` | The way to exclude `NAN` and infinities in a contract. |
 | `(float) $int`, `(int) $float` | `(int)` truncates toward zero and carries a `contracts.invalidCast` check: for `NAN`, infinities and values outside the `int` range, PHP 8.3 and 8.4 wrap the value or return 0, and PHP 8.5 also raises a warning. |
 
 An `int` mixed with a `float` is converted to a `float` first, as PHP does. `$int === $float` is rejected, because it is always false in PHP.
 
-Not supported: `round()` (its results changed between PHP versions), `min()` and `max()` on floats (the ordering of `NAN` is not modelled), `**`, `%`, `fmod()`, `fdiv()`, trigonometric, exponential and logarithmic functions.
+Not supported: `round()` with a rounding mode, a precision that is not a literal, or on PHP versions other than 8.4 and 8.5, `min()` and `max()` on floats (the ordering of `NAN` is not modelled), `**`, `%`, `fmod()`, `fdiv()`, trigonometric, exponential and logarithmic functions.
 
 **A `float` must be native.** PHP converts an `int` to a `float` only for a parameter or a property whose native type is `float` or `?float`. A parameter or a property that is `float` in PHPDoc only, such as `mixed $x` with `@param float $x`, keeps an `int` that a caller passes, and PHPStan accepts that call, so it is rejected rather than modelled as a float (see the messages in [Writing contracts](writing-contracts.md#types)).
 
@@ -87,6 +88,39 @@ public static function magnitudeOfNumber(float $x): float
 
 **Contracts on floats are IEEE too.** Unlike `int`, a contract cannot use the mathematical reals: `$result === $a + ($b + $c)` is computed in floating point. That is what makes the next example possible.
 
+### round()
+
+`round()` is the one float function whose result depends on the PHP version: PHP 8.4 replaced its algorithm, and PHP 8.4.26 and 8.5.11 changed it again for large integral values with a precision of 0 ([php-src #22461](https://github.com/php/php-src/pull/22461)). The extension reproduces the C code of `_php_math_round()` in PHP 8.4.0 to 8.5.14, operation by operation in binary64, and accepts `round()` only when every PHP version the code can run on is an 8.4 or 8.5 release. When the versions include releases on both sides of #22461, as `"php": "8.4.*"` does, the proof holds for both. A future release that changes `round()` again is outside what the proof covers, as for any other built-in function.
+
+The versions are the ones PHPStan analyses for: its `phpVersion` parameter, or the `php` constraint of `composer.json`. A wider range is rejected, with the versions it found:
+
+```
+round() is only supported when the code runs on PHP 8.4 or 8.5, whose round() the extension reproduces: its result changed in PHP 8.4, and an unknown later version can change it again. The code here can run on PHP 8.3.0 to 8.5.99. Require "php": "8.4.*" (or "~8.4.0 || ~8.5.0") in composer.json, or set phpVersion in the PHPStan configuration.
+```
+
+A percentage with two decimals, and a whole percentage, are proven within their range:
+
+```php
+#[Requires('$ratio >= 0.0 && $ratio <= 1.0')]
+#[Ensures('$result >= 0.0 && $result <= 100.0')]
+public static function removalPercent(float $ratio): float
+{
+    return round($ratio * 100, 2);
+}
+```
+
+```php
+#[Requires('$ratio >= 0.0 && $ratio <= 1.0')]
+#[Ensures('$result >= 0 && $result <= 100')]
+public static function discountPercent(float $ratio): int
+{
+    return (int) round($ratio * 100);
+}
+```
+
+Computing the ratio in the same method, as `round((float) $removalCount / $liveCount * 100, 2)`, divides two variables in floating point, which Z3 did not settle within 30 seconds: compute the ratio in a separate method, or pass it in.
+
+The rounding modes (`PHP_ROUND_HALF_EVEN`, `RoundingMode::...`), a precision that is not a literal, a negative precision and a precision above 15 are rejected.
 ### Real floating-point bugs
 
 The `0.1 + 0.2` kind of surprise is only the start. Addition is not associative, so regrouping a sum changes it:

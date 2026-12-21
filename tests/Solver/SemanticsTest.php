@@ -15,6 +15,7 @@ use PhpstanContracts\Solver\ScriptRenderer;
 use PhpstanContracts\Translate\ContainerWidening;
 use PhpstanContracts\Translate\DomainBuilder;
 use PhpstanContracts\Translate\Encoding;
+use PhpstanContracts\Translate\PhpRound;
 use PhpstanContracts\Translate\ListConcat;
 use PhpstanContracts\Translate\StringFact;
 use PhpstanContracts\Translate\UnionLift;
@@ -431,6 +432,87 @@ final class SemanticsTest extends TestCase
         }
 
         return $corpus;
+    }
+
+    /**
+     * round() is the _php_math_round() of php-src 8.4 and 8.5, with and without the early return of #22461. The
+     * reference below follows the C code; it is checked against the round() of the PHP that runs the test when
+     * that PHP is one of those versions, and the terms of {@see PhpRound} are checked against it on both variants.
+     */
+    public function testRoundIsTheRoundOfPhp84And85(): void
+    {
+        $values = [
+            ...self::floatValues(),
+            0.285, 1.005, 2.675, 9.995, 5.055, 1234.5678, -0.3, 0.3, -2.5, 2.5, 1.4999999999999998, 0.49999999999999994,
+            -0.49999999999999994, 4503599627370497.0, 4503599627370498.0, -4503599627370498.0, 1e15 + 0.5, 1e16, 12.345, -12.345,
+        ];
+        $places = [0, 1, 2, 3, PhpRound::MAX_PLACES];
+
+        $id = PHP_VERSION_ID;
+        $runningFix = ($id >= 80426 && $id < 80500) || ($id >= 80511 && $id < 80600) ? true : (($id >= 80400 && $id < 80426) || ($id >= 80500 && $id < 80511) ? false : null);
+        if ($runningFix !== null) {
+            foreach ($values as $value) {
+                foreach ($places as $place) {
+                    self::assertSame(Z3Evaluator::phpFloatBits(round($value, $place)), Z3Evaluator::phpFloatBits(self::referenceRound($value, $place, $runningFix)), sprintf('round(%s, %d)', var_export($value, true), $place));
+                }
+            }
+        }
+        self::assertNotSame(self::referenceRound(4503599627370498.0, 0, true), self::referenceRound(4503599627370498.0, 0, false), 'the two variants differ on a large integral value');
+
+        $terms = [];
+        $expected = [];
+        foreach ([true, false] as $fix) {
+            foreach ($values as $value) {
+                foreach ($places as $place) {
+                    $terms[] = PhpRound::term(Smt::floatLiteral($value), $place, Smt::bool($fix))->smt;
+                    $expected[] = Z3Evaluator::phpFloatBits(self::referenceRound($value, $place, $fix));
+                }
+            }
+        }
+
+        $actual = array_map(Z3Evaluator::floatBits(...), $this->z3->evaluate($terms));
+
+        $this->assertSameResults($terms, $expected, $actual);
+    }
+
+    /**
+     * _php_math_round(value, places, PHP_ROUND_HALF_UP) of ext/standard/math.c, php-src 8.4 and 8.5.
+     */
+    private static function referenceRound(float $value, int $places, bool $keepsIntegral): float
+    {
+        $negative = static function (float $x): bool {
+            $bits = unpack('J', pack('E', $x));
+
+            return is_array($bits) && (((int) $bits[1]) & PHP_INT_MIN) !== 0;
+        };
+        $copysign = static fn (float $magnitude, float $sign): float => $negative($sign) ? -$magnitude : $magnitude;
+
+        if (!is_finite($value) || $value == 0.0) {
+            return $value;
+        }
+        if ($keepsIntegral && $places === 0 && $value == ($value < 0.0 ? ceil($value) : floor($value))) {
+            return $value;
+        }
+        $exponent = (float) (10 ** $places);
+        if ($value >= 0.0) {
+            $tmp = floor($places > 0 ? $value * $exponent : $value / $exponent);
+            $tmp2 = $tmp + 1.0;
+        } else {
+            $tmp = ceil($places > 0 ? $value * $exponent : $value / $exponent);
+            $tmp2 = $tmp - 1.0;
+        }
+        if (($places > 0 ? $tmp2 / $exponent : $tmp2 * $exponent) == $value) {
+            $tmp = $tmp2;
+        }
+        if (abs($tmp) >= 1e16) {
+            return $value;
+        }
+        $edge = $places > 0 ? abs(($tmp + $copysign(0.5, $tmp)) / $exponent) : abs(($tmp + $copysign(0.5, $tmp)) * $exponent);
+        if (abs($value) >= $edge) {
+            $tmp += $copysign(1.0, $tmp);
+        }
+
+        return $places > 0 ? $tmp / $exponent : $tmp * $exponent;
     }
 
     /**

@@ -255,7 +255,7 @@ final class Smt
     }
 
     /**
-     * @param 'RTN'|'RTP' $mode RTN rounds toward negative infinity (floor), RTP toward positive (ceil)
+     * @param 'RTN'|'RTP'|'RTZ' $mode RTN rounds toward negative infinity (floor), RTP toward positive (ceil), RTZ toward zero (trunc)
      */
     public static function fpRound(string $mode, Term $term): Term
     {
@@ -271,7 +271,7 @@ final class Smt
     }
 
     /**
-     * @param 'fp.isNaN'|'fp.isInfinite'|'fp.isZero' $function
+     * @param 'fp.isNaN'|'fp.isInfinite'|'fp.isZero'|'fp.isNegative' $function
      */
     public static function fpIs(string $function, Term $term): Term
     {

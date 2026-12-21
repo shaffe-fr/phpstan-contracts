@@ -1,0 +1,5 @@
+parameters:
+	# Includes PHP 8.3, whose round() is not the one of 8.4.
+	phpVersion:
+		min: 80300
+		max: 80599

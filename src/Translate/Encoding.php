@@ -107,10 +107,39 @@ final class Encoding
     /** @var array<string, list<string>> the keys, in the order written, of the array shapes that are exactly a literal, by SMT text */
     private array $closed = [];
 
+    /** The lowest and highest PHP_VERSION_ID the analysed code can run on, null when unbounded. */
+    private ?int $phpVersionMin = null;
+    private ?int $phpVersionMax = null;
+
+    /** Whether the PHP that runs the code has the round() of php-src #22461, when the versions allow both. */
+    private ?Term $roundFix = null;
+
     public function __construct()
     {
         $this->mapKeys = new MapKeys(new DomainBuilder());
         $this->intervals = new IntervalProver();
+    }
+
+    public function setPhpVersions(?int $min, ?int $max): void
+    {
+        $this->phpVersionMin = $min;
+        $this->phpVersionMax = $max;
+    }
+
+    /**
+     * @return array{int|null, int|null}
+     */
+    public function phpVersions(): array
+    {
+        return [$this->phpVersionMin, $this->phpVersionMax];
+    }
+
+    /**
+     * One unknown for the whole method: every call to round() runs on the same PHP.
+     */
+    public function roundFix(): Term
+    {
+        return $this->roundFix ??= $this->fresh('round_fix', Sort::bool());
     }
 
     /**

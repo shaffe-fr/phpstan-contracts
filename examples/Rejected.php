@@ -87,11 +87,11 @@ final class Rejected
         return $sum;
     }
 
-    /** round() is rejected: its result changed between PHP versions. */
+    /** round() is only modelled with the default rounding mode, half away from zero. */
     #[Pure]
     public static function rounding(float $amount): float
     {
-        return round($amount);
+        return round($amount, 0, PHP_ROUND_HALF_EVEN);
     }
 
     /**

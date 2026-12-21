@@ -120,12 +120,6 @@ final class FloatFixture
     }
 
     #[Pure]
-    public static function roundIsRejected(float $x): float
-    {
-        return round($x);
-    }
-
-    #[Pure]
     public static function aFloatIsNeverIdenticalToAnInt(int $i): bool
     {
         return $i === 1.0;
