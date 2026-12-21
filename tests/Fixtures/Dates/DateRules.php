@@ -137,6 +137,12 @@ final class DateRules
         return $at instanceof \DateTimeImmutable;
     }
 
+    #[Ensures('$result === false')]
+    public static function instanceOfAClassOfAnInterface(Stamp $at): bool
+    {
+        return $at instanceof \DateTime;
+    }
+
     #[Ensures('$result === 1')]
     public static function matchOnADate(\DateTimeImmutable $at, \DateTimeImmutable $other): int
     {

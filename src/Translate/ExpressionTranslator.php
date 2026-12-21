@@ -454,11 +454,12 @@ final class ExpressionTranslator
                 InstanceCheck::isImplementable($target->getName(), $target->isInterface()),
                 $target->is($class->getName()),
             );
+            if ($member->record?->opaque !== null && $decision !== InstanceCheck::Always) {
+                // The declared type of a date can be an interface that a class of either kind implements.
+                throw $this->reject($expr, sprintf('%s instanceof %s depends on the class of the date, which is not modelled: %s', $subject, $written, $member->record->opaque));
+            }
             if ($decision === InstanceCheck::Undecided) {
                 $short = substr($class->getName(), (int) strrpos('\\' . $class->getName(), '\\'));
-                if ($member->record?->opaque !== null) {
-                    throw $this->reject($expr, sprintf('%s instanceof %s depends on the class of the date, which is not modelled: %s', $subject, $written, $member->record->opaque));
-                }
 
                 throw $this->reject($expr, sprintf(
                     '%s instanceof %s cannot be decided from the type %s: %s is not final, so a subclass of %s could also be an instance of %s. Make %s final, or compare with a member of the union.',

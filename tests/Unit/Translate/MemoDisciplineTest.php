@@ -57,6 +57,7 @@ final class MemoDisciplineTest extends TestCase
         'PhpstanContracts\Translate\ConstantEvaluator::$touched' => 'in-progress state, emptied when the evaluation that filled it ends',
         'PhpstanContracts\Translate\ConstantEvaluator::$heights' => 'in-progress state, emptied when the evaluation that filled it ends; it shapes only the stack-guard refusal, which is never stored',
         'PhpstanContracts\Translate\TypeMapper::$building' => 'in-progress state, emptied when the record that filled it is built; it shapes only the recursion rejection, which is never stored',
+        'PhpstanContracts\Translate\TypeMapper::$nesting' => 'in-progress state, restored when the type that raised it is mapped and reset to 0 while a record is built; it decides only whether a date is accepted, which does not depend on the platform',
         'PhpstanContracts\Translate\FileCheck::$edgesInProgress' => 'in-progress state, emptied when the edges that filled it are computed',
         'PhpstanContracts\Translate\InitializerInterpreter::$nodes' => 'the node counter of the evaluation budget; its refusal depends only on the text of the initializer, so it is the same on every platform',
         'PhpstanContracts\Translate\TypeMapper::$recursion' => 'the latest rejection of the mapping in progress, set when it is thrown and compared by identity with the rejection caught, so a value of an earlier mapping never matches',

@@ -580,7 +580,7 @@ final class TypeMapper
         if (self::isDate($class)) {
             if (!$opaqueAllowed) {
                 throw new VerificationRejected(
-                    sprintf('Type %s is not supported here: a date is only modelled as a parameter or a property of a data class, of type %1$s or ?%1$s, and only whether it is null can be read. Pass what the rule needs, such as a bool or an int, instead.', $class->getDisplayName()),
+                    sprintf('Type %s is not supported here: a date is only modelled as a parameter of the verified method or a property of a data class, of type %1$s or ?%1$s, and only whether it is null can be read. Pass what the rule needs, such as a bool or an int, instead.', $class->getDisplayName()),
                     $line,
                 );
             }
