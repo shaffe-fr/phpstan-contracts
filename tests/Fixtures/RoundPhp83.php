@@ -33,4 +33,16 @@ final class RoundPhp83
     {
         return round(0.49999999999999994);
     }
+
+    #[Ensures('$result === 3.0')]
+    public static function enumModeOnPhp83(): float
+    {
+        return round(2.5, 0, \RoundingMode::HalfAwayFromZero);
+    }
+
+    #[Ensures('$result === 3.0')]
+    public static function constantModeOnPhp83(): float
+    {
+        return round(2.5, 0, \PHP_ROUND_HALF_UP);
+    }
 }

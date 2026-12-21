@@ -1987,8 +1987,8 @@ final class ExpressionTranslator
      */
     private function round(FuncCall $call, array $arguments, array $env, Term $pc): Term
     {
-        if (count($arguments) === 0 || count($arguments) > 2) {
-            throw $this->reject($call, 'round() is only supported with one or two arguments: the default rounding mode, half away from zero, is the only one modelled.');
+        if (count($arguments) === 0 || count($arguments) > 3) {
+            throw $this->reject($call, 'round() takes one to three arguments.');
         }
 
         [$min, $max] = $this->encoding->phpVersions();
@@ -2002,7 +2002,7 @@ final class ExpressionTranslator
 
         $places = 0;
         $highest = in_array(PhpRound::PHP83, $algorithms, true) ? PhpRound::MAX_PLACES_83 : PhpRound::MAX_PLACES;
-        if (count($arguments) === 2) {
+        if (count($arguments) >= 2) {
             $precision = $arguments[1];
             if (!$precision instanceof Int_ || $precision->value > $highest) {
                 throw $this->reject($call, sprintf(
@@ -2015,12 +2015,40 @@ final class ExpressionTranslator
             $places = $precision->value;
         }
 
+        if (count($arguments) === 3) {
+            $this->requireDefaultRoundingMode($arguments[2], $min);
+        }
+
         $value = $this->translate($arguments[0], $env, $pc);
         $this->requireNumber($arguments[0], $value, 'round() of a string');
 
         return $this->roundValue($call, $value, $places, $algorithms);
     }
 
+    /**
+     * The third argument of round() is accepted when it names the default mode, half away from zero, which every
+     * version computes as without it: PHP_ROUND_HALF_UP, or RoundingMode::HalfAwayFromZero, which exists from PHP 8.4.
+     */
+    private function requireDefaultRoundingMode(Expr $mode, ?int $minVersion): void
+    {
+        $namespace = $this->classes->namespace();
+        if ($mode instanceof ConstFetch && GlobalNames::globalName($mode->name, $namespace) === 'PHP_ROUND_HALF_UP' && GlobalNames::isGlobalConstant($this->lookups, $namespace, $mode->name)) {
+            return;
+        }
+        if ($mode instanceof ClassConstFetch && $mode->class instanceof Name && $mode->name instanceof Identifier && $mode->name->toString() === 'HalfAwayFromZero'
+            && strtolower(ltrim($this->classes->resolve($mode->class, $this->lineOf($mode)), '\\')) === 'roundingmode') {
+            if ($minVersion === null || $minVersion < 80400) {
+                throw $this->reject($mode, 'RoundingMode exists from PHP 8.4 on, and the code can run on PHP 8.3, where it is another class or none. Write PHP_ROUND_HALF_UP, or leave the mode out: it is the default.');
+            }
+
+            return;
+        }
+
+        throw $this->reject($mode, sprintf(
+            'The rounding mode `%s` of round() is not supported: only the default mode, half away from zero, is modelled. Leave the mode out, or write PHP_ROUND_HALF_UP or RoundingMode::HalfAwayFromZero.',
+            $this->printer->prettyPrintExpr($mode),
+        ));
+    }
     /**
      * round() of the PHP versions the code can run on. An int with a precision from 0 on is returned as a float,
      * untouched, by every version. When the versions have several algorithms, one unknown of the method picks one.

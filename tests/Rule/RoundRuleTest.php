@@ -22,6 +22,9 @@ final class RoundRuleTest extends RuleFixtureTestCase
                 'negativeHalfAwayFromZero' => [],
                 'decimalPlaces' => [],
                 'anIntIsOnlyConverted' => [],
+                'explicitDefaultMode' => [],
+                'explicitDefaultConstant' => [],
+                'anotherEnumMode' => ['contracts.unsupported: The rounding mode `\RoundingMode::HalfEven` of round() is not supported'],
                 'removalPercent' => [],
                 'discountPercent' => [],
 
@@ -29,7 +32,7 @@ final class RoundRuleTest extends RuleFixtureTestCase
                 'discountPercentBroken' => ['contracts.ensuresViolated: Counterexample:'],
 
                 'variablePrecision' => ['contracts.unsupported: The precision of round() must be an integer literal from 0 to 15, not `$places`.'],
-                'roundingMode' => ['contracts.unsupported: round() is only supported with one or two arguments: the default rounding mode, half away from zero, is the only one modelled.'],
+                'roundingMode' => ['contracts.unsupported: The rounding mode `PHP_ROUND_HALF_EVEN` of round() is not supported: only the default mode, half away from zero, is modelled. Leave the mode out, or write PHP_ROUND_HALF_UP or RoundingMode::HalfAwayFromZero.'],
                 'tooManyPlaces' => ['contracts.unsupported: The precision of round() must be an integer literal from 0 to 15, not `16`.'],
             ],
         ]);

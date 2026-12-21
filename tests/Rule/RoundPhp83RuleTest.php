@@ -20,6 +20,8 @@ final class RoundPhp83RuleTest extends RuleFixtureTestCase
             RoundPhp83::class => [
                 'removalPercent' => [],
                 'nearlyAHalf' => [],
+                'constantModeOnPhp83' => [],
+                'enumModeOnPhp83' => ['contracts.unsupported: RoundingMode exists from PHP 8.4 on, and the code can run on PHP 8.3'],
                 'nearlyAHalfBroken' => ['contracts.ensuresViolated: Counterexample: no parameters => $result = 1.0'],
             ],
         ]);

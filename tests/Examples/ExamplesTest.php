@@ -268,7 +268,7 @@ final class ExamplesTest extends RuleFixtureTestCase
                 'missingReturn' => ['contracts.missingReturn'],
                 'partialMatch' => ['contracts.unhandledMatch'],
                 'loop' => ['contracts.unsupported: Only foreach over a list is supported: a while, do or for loop needs a termination argument'],
-                'rounding' => ['contracts.unsupported: round() is only supported with one or two arguments: the default rounding mode, half away from zero, is the only one modelled.'],
+                'rounding' => ['contracts.unsupported: The rounding mode `PHP_ROUND_HALF_EVEN` of round() is not supported: only the default mode, half away from zero, is modelled. Leave the mode out, or write PHP_ROUND_HALF_UP or RoundingMode::HalfAwayFromZero.'],
                 'normalizeRate' => ['contracts.unsupported: Expected a number (int or float) but got float|string'],
                 'append' => ['contracts.unsupported: Appending ($totals[] = $value) to an array<string, int> is not supported'],
                 'array' => ['contracts.unsupported: Type array<int|string, int> is not supported in verified methods'],

@@ -206,7 +206,7 @@ Everything in the table in [the contract language](#the-contract-language) works
 | `(string)` of a float, a bool or a nullable value | `(string) of a float is not supported: only ints and strings are converted.` |
 | `min()` or `max()` on floats | `min() and max() are only supported on ints: PHP orders NaN and mixed int/float arguments in a way that is not modelled.` |
 | any function other than those listed, such as `fmod()` | `Call to fmod() is not part of the verified subset: purity cannot be established.` |
-| `round()` with a rounding mode | `round() is only supported with one or two arguments: the default rounding mode, half away from zero, is the only one modelled.` |
+| `round()` with a rounding mode other than the default | ``The rounding mode `PHP_ROUND_HALF_EVEN` of round() is not supported: only the default mode, half away from zero, is modelled. Leave the mode out, or write PHP_ROUND_HALF_UP or RoundingMode::HalfAwayFromZero.`` |
 | `round($x, $places)` with a precision that is not an integer literal from 0 to 15, or above 7 when the code can run on PHP 8.3 | ``The precision of round() must be an integer literal from 0 to 15, not `$places`.`` |
 | `round()` in code that can run on a PHP version other than 8.3, 8.4 and 8.5, or with no upper bound | `round() is only supported when the code runs on PHP 8.3, 8.4 or 8.5, whose round() the extension reproduces release by release: ...` (see [round()](types.md#round)) |
 | an unqualified call to a supported function, such as `abs()` or `in_array()`, in a namespace that declares a function of that name | `Call to PhpstanContracts\Tests\Fixtures\Shadowing\abs() is not part of the verified subset: purity cannot be established.` |

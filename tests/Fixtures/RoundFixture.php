@@ -78,6 +78,24 @@ final class RoundFixture
         return round($value, $places);
     }
 
+    #[Ensures('$result === 3.0')]
+    public static function explicitDefaultMode(): float
+    {
+        return round(2.5, 0, \RoundingMode::HalfAwayFromZero);
+    }
+
+    #[Ensures('$result === -3.0')]
+    public static function explicitDefaultConstant(): float
+    {
+        return round(-2.5, 0, PHP_ROUND_HALF_UP);
+    }
+
+    #[Ensures('$result === 0.0')]
+    public static function anotherEnumMode(float $value): float
+    {
+        return round($value, 0, \RoundingMode::HalfEven);
+    }
+
     #[Ensures('$result === 0.0')]
     public static function roundingMode(float $value): float
     {
