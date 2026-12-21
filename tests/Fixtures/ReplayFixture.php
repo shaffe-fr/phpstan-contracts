@@ -19,6 +19,39 @@ final class ReplayFixture
     private const array REPLAY_FACTORS = ['kg' => 1000.0, 'g' => 1.0];
 
     /**
+     * @param array<int, int<0, 100>> $stock
+     */
+    #[Requires('count($stock) <= 3')]
+    #[Ensures('$result <= 100')]
+    public static function totalOfAMap(array $stock): int
+    {
+        $total = 0;
+        foreach ($stock as $quantity) {
+            $total += $quantity;
+        }
+
+        return $total;
+    }
+
+    /**
+     * The first key whose quantity is zero, in the order of the keys.
+     *
+     * @param array<int, int<0, 5>> $stock
+     */
+    #[Requires('count($stock) <= 3')]
+    #[Ensures('$result === -1')]
+    public static function firstKeyOutOfStock(array $stock): int
+    {
+        foreach ($stock as $sku => $quantity) {
+            if ($quantity === 0) {
+                return $sku;
+            }
+        }
+
+        return -1;
+    }
+
+    /**
      * @param list<int<0, 1000000>> $lineTotals
      * @param int<0, 100> $percent
      * @return list<int>

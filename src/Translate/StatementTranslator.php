@@ -609,7 +609,8 @@ final class StatementTranslator
         }
 
         $line = $loop->getStartLine();
-        $length = Smt::listLength($list);
+        $isMap = $list->sort->isMap();
+        $length = $isMap ? Smt::mapLength($list) : Smt::listLength($list);
         if ($this->encoding->enclosingBounds() === []) {
             $this->encoding->noteSplitLength($length->smt, $bound, $this->printer->prettyPrintExpr($loop->expr));
         }
@@ -620,12 +621,35 @@ final class StatementTranslator
             $more = $this->encoding->define('more', Smt::compare('<', Smt::int($k), $length));
             $exits[] = $this->branch($current, Smt::not($more));
             $inside = $this->branch($current, $more);
-            if ($keyName !== null) {
-                $inside = $this->bind($keyName, Smt::int($k), $inside, $loop);
-            }
-            $inside = $this->bind($valueName, Smt::listItem($list, Smt::int($k)), $inside, $loop);
-
+            // From here, what the iteration requires is stamped with it, so its copies are reported once.
             $this->encoding->enterIteration($line, $k, $bound);
+            if ($isMap) {
+                // The key at insertion position k, linked to every map of the method like any key it reads.
+                $key = $this->encoding->define('key', Smt::mapKeyAt($list, Smt::int($k)));
+                $this->encoding->registerKey($key);
+                if ($keyName !== null && $key->sort->isString()) {
+                    // PHP stores a key such as '5' as the int 5, and foreach gives it back as an int.
+                    $this->encoding->require(new Obligation(
+                        ObligationKind::IntKey,
+                        $this->expressions->reportedLine($loop),
+                        $this->printer->prettyPrintExpr($loop->expr),
+                        $inside->reached,
+                        Smt::not(Smt::isIntLike($key)),
+                        $this->calls,
+                        guard: sprintf('The keys of %s can be strings that PHP stores as ints, such as \'5\', and foreach then gives $%s an int, not a string. Declare the keys non-decimal-int-string, or a union of string literals, or iterate the values only, with foreach (%s as $%s).', $this->printer->prettyPrintExpr($loop->expr), $keyName, $this->printer->prettyPrintExpr($loop->expr), $valueName),
+                    ));
+                }
+                if ($keyName !== null) {
+                    $inside = $this->bind($keyName, $key, $inside, $loop);
+                }
+                $inside = $this->bind($valueName, Smt::mapValue($list, $key), $inside, $loop);
+            } else {
+                if ($keyName !== null) {
+                    $inside = $this->bind($keyName, Smt::int($k), $inside, $loop);
+                }
+                $inside = $this->bind($valueName, Smt::listItem($list, Smt::int($k)), $inside, $loop);
+            }
+
             $this->frames[] = ['breaks' => [], 'continues' => []];
             $frame = ['breaks' => [], 'continues' => []];
             try {
@@ -727,18 +751,18 @@ final class StatementTranslator
     private function requireIterableList(Stmt\Foreach_ $loop, Term $list): void
     {
         $sort = $list->sort;
-        if ($sort->isList()) {
+        if ($sort->isList() || $sort->isMap()) {
             return;
         }
 
         $message = match (true) {
             $sort->isEmptyList() => 'This list is always empty, so the loop never runs; remove the loop.',
             $sort->isShape() => 'foreach over an array shape is not supported: its keys are not a list and its values can have different types. Read each key, such as $totals[\'net\'].',
-            $sort->isNullable() && $sort->inner?->isList() === true => sprintf(
+            $sort->isNullable() && ($sort->inner?->isList() === true || $sort->inner?->isMap() === true) => sprintf(
                 'foreach over %s, which may be null here: PHP warns "foreach() argument must be of type array|object" and skips the loop. Check it first with !== null.',
                 $this->printer->prettyPrintExpr($loop->expr),
             ),
-            default => sprintf('foreach is only supported over a list<T>, not over %s %s.', preg_match('/^[aeiou]/', $sort->describe()) === 1 ? 'an' : 'a', $sort->describe()),
+            default => sprintf('foreach is only supported over a list<T> or an array<string, V> or array<int, V>, not over %s %s.', preg_match('/^[aeiou]/', $sort->describe()) === 1 ? 'an' : 'a', $sort->describe()),
         };
 
         throw $this->expressions->reject($loop, $message);

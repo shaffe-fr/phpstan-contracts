@@ -1258,8 +1258,23 @@ Rejected, each with a message that says what to write instead:
 | `[...$map]` | `Only a list<T> can be spread in a list literal, not `$rates` (array<string, int>): PHP keeps the keys of other arrays, which are not 0..n-1. Spread a list, or build the array with its keys.` |
 | `$a == $b`, `$a < $b` on maps | `Arrays compared with == are compared loosely, with type juggling on every element ([1] == [true], ['1e1'] == ['10']); use === on lists and maps, or compare the elements.` |
 | a map `===` a list, or two maps of different types | `array<string, int> === list<int> is not supported: a list and an array with keys are identical only when both are empty. Compare a list with a list, or compare count() and the values you need.` |
-| `foreach` over a map | `foreach is only supported over a list<T>, not over an array<string, int>.` A loop over a map is left to the loop support, and the encoding keeps the order for it. |
+| `foreach ($rates as $rate => $base)` over an `array<string, V>` whose keys are not `non-decimal-int-string` or string literals | `contracts.intKey`: `The keys of $rates can be strings that PHP stores as ints, such as '5', and foreach then gives $rate an int, not a string. Declare the keys non-decimal-int-string, or a union of string literals, or iterate the values only, with foreach ($rates as $base).` |
 
+### Iterating a map
+
+`foreach ($map as $value)` and `foreach ($map as $key => $value)` visit the keys in the order they were inserted, as PHP does, with the same bound as a loop over a list: `#[Requires('count($basesByRate) <= 4')]`, or the default of `contracts.loopUnroll`, and a `contracts.loopBound` obligation where the map can have more keys. Rounding the VAT once per rate, then adding the amounts, is proven:
+
+```php
+/**
+ * @param array<non-decimal-int-string, int<0, 100000000>> $basesByRate
+ * @param array<non-decimal-int-string, int<0, 10000>> $bpByRate
+ */
+#[Requires('count($basesByRate) <= 4')]
+#[Ensures('$result >= 0')]
+public static function vatTotal(array $basesByRate, array $bpByRate): int
+```
+
+The key is where a string-keyed map differs from its PHPDoc type. PHP stores a string key such as `'5'` as the int `5`, and `foreach` gives it back as an int, so an `array<string, V>` may hand an int to `$key`. A loop that names the key proves that no key is such a string, and fails with `contracts.intKey` otherwise. Declare the keys `non-decimal-int-string`, which `'0.2'` and `'kg'` are, or a union of string literals, or iterate the values only. An `array<int, V>` has no such case.
 ### Real map bugs
 
 A lookup by string key in a table of rates is proven when the `??` supplies the rate of an unknown country:

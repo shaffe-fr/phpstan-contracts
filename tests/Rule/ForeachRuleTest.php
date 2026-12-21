@@ -51,7 +51,7 @@ final class ForeachRuleTest extends RuleFixtureTestCase
                 'usesTheSameVariableTwice' => ['contracts.unsupported: The key and the value of this foreach are both $x; use two different variables.'],
                 'overAShape' => ['contracts.unsupported: foreach over an array shape is not supported: its keys are not a list and its values can have different types. Read each key, such as $totals[\'net\'].'],
                 'overANullableList' => ['contracts.unsupported: foreach over $amounts, which may be null here: PHP warns "foreach() argument must be of type array|object" and skips the loop. Check it first with !== null.'],
-                'overAString' => ['contracts.unsupported: foreach is only supported over a list<T>, not over a string.'],
+                'overAString' => ['contracts.unsupported: foreach is only supported over a list<T> or an array<string, V> or array<int, V>, not over a string.'],
                 'overAnEmptyLiteral' => ['contracts.unsupported: This list is always empty, so the loop never runs; remove the loop.'],
                 'filtersTheLargeAmounts' => [],
                 'mapsEachAmountToItsDouble' => [],

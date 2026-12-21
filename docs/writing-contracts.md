@@ -140,7 +140,7 @@ A contract on a method without a body, in an interface or on an abstract method,
 | `$x++;` `++$x;` `$x--;` `--$x;` | As a statement, on an `int` or a `float` variable: the same as `$x += 1` or `$x -= 1`, with the same overflow check. Inside a larger expression (`$y = $x++`), it is rejected. |
 | `if` / `elseif` / `else` | A variable assigned in only one branch is not usable after the `if`. Null checks narrow the types inside the branches. |
 | `return expr;` | Early returns are fine. |
-| `foreach ($list as $item)`, `foreach ($list as $i => $item)` | Over a `list<T>`, by value. The body can hold everything above, `break`, `continue` and `return`. See [Loops](#loops). |
+| `foreach ($list as $item)`, `foreach ($list as $i => $item)` | Over a `list<T>`, or an `array<string, V>` or `array<int, V>` in the order of its keys (see [Iterating a map](types.md#iterating-a-map)), by value. The body can hold everything above, `break`, `continue` and `return`. See [Loops](#loops). |
 | `break;`, `continue;`, `break 2;`, `continue 2;` | A literal level that does not exceed the number of `foreach` around the statement. |
 | `throw new E(...);`, `throw E::factory(...);`, and `throw` as a whole branch of `match`, `?:` or `??` whose value is returned or assigned | See [Exceptions](#exceptions). |
 
@@ -153,7 +153,7 @@ A contract on a method without a body, in an interface or on an abstract method,
 | the same variable as key and value | `The key and the value of this foreach are both $x; use two different variables.` |
 | `foreach` over an array shape | `foreach over an array shape is not supported: its keys are not a list and its values can have different types. Read each key, such as $totals['net'].` |
 | `foreach` over a nullable list | `foreach over $amounts, which may be null here: PHP warns "foreach() argument must be of type array|object" and skips the loop. Check it first with !== null.` |
-| `foreach` over anything but a list, such as a string | `foreach is only supported over a list<T>, not over a string.` |
+| `foreach` over anything but a list or a map, such as a string | `foreach is only supported over a list<T> or an array<string, V> or array<int, V>, not over a string.` |
 | `foreach` over `[]`, or over a variable that is always `[]` | `This list is always empty, so the loop never runs; remove the loop.` |
 | `break 3;` with fewer loops around it, `continue 2;` in a single loop | `break 3 leaves more loops than enclose it here (1).` |
 | `break $n;` | `break needs a literal level, such as break 2.` |

@@ -375,7 +375,7 @@ final class VerifyContractRule implements Rule
                 $obligation->expression,
             ),
             ObligationKind::LoopBound => $this->describeLoopBound($obligation),
-            ObligationKind::IntKey => sprintf(
+            ObligationKind::IntKey => $obligation->guard ?? sprintf(
                 '`%s` can use a key that PHP converts to an int, such as \'0\': the array would then have an int key, not only string keys. Declare the key non-decimal-int-string, check it with `!is_numeric()`, or use literal keys.',
                 $obligation->expression,
             ),
