@@ -58,12 +58,13 @@ final class DomainBuilderTest extends TestCase
         );
     }
 
-    public function testStringsAreBytesOnInputsOnly(): void
+    public function testAStringNeedsNoConstraintToBeBytes(): void
     {
+        // Every character of a script is in 0..255 (`:encoding ascii`), so a byte string needs no assertion.
         $s = Smt::symbol('s', Sort::string());
         $spec = new VarSpec(Sort::string());
 
-        self::assertSame('(str.in_re s (re.* (re.range "\u{0}" "\u{ff}")))', $this->domains->constraint($spec, $s, true)->smt);
+        self::assertTrue($this->domains->constraint($spec, $s, true)->isTrue());
         self::assertTrue($this->domains->constraint($spec, $s, false)->isTrue());
     }
 

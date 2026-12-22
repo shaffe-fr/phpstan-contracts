@@ -130,7 +130,7 @@ final class ArrayEncodingTest extends TestCase
         $domains = new DomainBuilder();
 
         self::assertSame(
-            sprintf('(and (and (>= (%1$s_0 s@1) 0) (<= (%1$s_0 s@1) 10)) (or (= (%1$s_1 s@1) none_Opt_String) (and (str.in_re (val_Opt_String (%1$s_1 s@1)) (re.* (re.range "\u{0}" "\u{ff}"))) (> (str.len (val_Opt_String (%1$s_1 s@1))) 0))))', $name),
+            sprintf('(and (and (>= (%1$s_0 s@1) 0) (<= (%1$s_0 s@1) 10)) (or (= (%1$s_1 s@1) none_Opt_String) (> (str.len (val_Opt_String (%1$s_1 s@1))) 0)))', $name),
             $domains->constraint($spec, $term, true)->smt,
         );
     }

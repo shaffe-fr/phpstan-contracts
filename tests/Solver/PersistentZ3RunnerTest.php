@@ -188,6 +188,22 @@ final class PersistentZ3RunnerTest extends TestCase
         self::assertSame($procAfterFirst, $procProperty->getValue($runner), 'solver2_timeout is restored without destroying the persistent process');
     }
 
+    public function testTheByteEncodingIsUndoneForTheNextScriptWithoutRestartingZ3(): void
+    {
+        $runner = new PersistentZ3Runner($this->requireZ3(), 10_000);
+        $procProperty = new \ReflectionProperty(PersistentZ3Runner::class, 'proc');
+        $aboveByte = "(declare-const s String)\n(assert (> (str.to_code s) 255))\n(echo \"@@0\")\n(check-sat)\n";
+
+        $ascii = $runner->run("(set-option :produce-models true)\n(set-option :encoding ascii)\n" . $aboveByte, 1);
+        self::assertSame(Verdict::Unsat, $ascii[0]->verdict, 'under :encoding ascii no character is above 255');
+        $procAfterFirst = $procProperty->getValue($runner);
+        self::assertNotNull($procAfterFirst);
+
+        $unicode = $runner->run("(set-option :produce-models true)\n" . $aboveByte, 1);
+        self::assertSame(Verdict::Sat, $unicode[0]->verdict, 'a script that does not set the encoding gets the default one back');
+        self::assertSame($procAfterFirst, $procProperty->getValue($runner), 'the encoding is restored without destroying the persistent process');
+    }
+
     public function testTheRunBudgetRefusesTheQuestionsThatComeAfterItIsSpent(): void
     {
         $budget = new RunBudget(1);

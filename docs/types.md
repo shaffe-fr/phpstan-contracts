@@ -246,7 +246,7 @@ The usual workarounds are to multiply by a constant instead of dividing or multi
 
 ## string
 
-A PHP string is a sequence of bytes, and the prover models it as exactly that: every character of a string input is in `0..255`. `strlen()` counts bytes, so `strlen('€')` is 3, which is what PHP returns.
+A PHP string is a sequence of bytes, and the prover models it as exactly that: every character of a string is in `0..255`. `strlen()` counts bytes, so `strlen('€')` is 3, which is what PHP returns.
 
 | Supported | Notes |
 |---|---|

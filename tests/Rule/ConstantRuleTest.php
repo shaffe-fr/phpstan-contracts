@@ -133,11 +133,11 @@ final class ConstantRuleTest extends RuleFixtureTestCase
             ConstantTables::class => [
                 'factorOfAKnownUnit' => [],
                 'factorOfAnUnknownUnit' => ['contracts.undefinedKey: `self::FACTORS[$unit]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists($unit, self::FACTORS)` or `isset(self::FACTORS[$unit])`, or state the range with #[Requires]. Counterexample: $unit = \'oz\'.'],
-                'factorOfAnyString' => ['contracts.undefinedKey: `self::FACTORS[$unit]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists($unit, self::FACTORS)` or `isset(self::FACTORS[$unit])`, or state the range with #[Requires]. Counterexample: $unit = \'k\'.'],
+                'factorOfAnyString' => ['contracts.undefinedKey: `self::FACTORS[$unit]` can read a key that does not exist: PHP raises the warning "Undefined array key" and yields null. Guard the read with `array_key_exists($unit, self::FACTORS)` or `isset(self::FACTORS[$unit])`, or state the range with #[Requires]. Counterexample: $unit = \'\'.'],
                 'factorOfALiteralKey' => [],
                 'factorOfAMissingLiteralKey' => ['contracts.unsupported: array{kg: float, g: float, lb: float} has no key \'oz\'; its keys are \'g\', \'kg\' and \'lb\'.'],
                 'factorWithADefault' => [],
-                'factorWithADefaultBroken' => ['contracts.ensuresViolated: Postcondition #[Ensures(\'$result >= 2.0\')] can be violated. Counterexample: $unit = \'k\' => $result = 1.0 (return at line 120).'],
+                'factorWithADefaultBroken' => ['contracts.ensuresViolated: Postcondition #[Ensures(\'$result >= 2.0\')] can be violated. Counterexample: $unit = \'\' => $result = 1.0 (return at line 120).'],
                 'factorAfterIsset' => [],
                 'factorAfterArrayKeyExists' => [],
                 'countsTheTable' => [],

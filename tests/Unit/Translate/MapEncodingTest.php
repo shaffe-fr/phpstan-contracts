@@ -68,16 +68,12 @@ final class MapEncodingTest extends TestCase
         ), $domain);
     }
 
-    public function testTheKeysAMapInputPrintsAreBytesWhichNoQuantifierSays(): void
+    public function testTheStringKeysOfAMapInputNeedNoByteConstraint(): void
     {
+        // Every character of a script is in 0..255 (`:encoding ascii`): a key printed in a counterexample is bytes without an assertion.
         $domain = (new DomainBuilder())->constraint(self::inputSpec(), Smt::symbol('m@1', self::stringMap()), true)->smt;
 
-        for ($index = 0; $index < ProbePlanner::MAX_ELEMENTS; ++$index) {
-            self::assertStringContainsString(sprintf('(or (not (< %1$d (Map_S_Int_len m@1))) (str.in_re (select (Map_S_Int_keys m@1) %1$d) (re.* (re.range "\u{0}" "\u{ff}"))))', $index), $domain);
-        }
-        // The quantified part has no byte constraint on the keys: that is what Z3 does not decide.
-        $quantified = substr($domain, (int) strpos($domain, '(forall'), (int) strpos($domain, ':pattern'));
-        self::assertStringNotContainsString('re.range', $quantified);
+        self::assertStringNotContainsString('str.in_re', $domain);
     }
 
     public function testAnIntKeyedMapNeedsNoByteConstraint(): void

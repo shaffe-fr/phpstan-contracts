@@ -48,7 +48,6 @@ final class DomainBuilder
                 ? Smt::inRange($term, $spec->min ?? PHP_INT_MIN, $spec->max ?? PHP_INT_MAX)
                 : Smt::bool(true),
             SortKind::String => Smt::all(
-                $isInput ? Smt::isByteString($term) : Smt::bool(true),
                 $spec->nonEmpty ? Smt::compare('>', Smt::length($term), Smt::int(0)) : Smt::bool(true),
                 ...array_map(static fn (StringFact $fact): Term => $fact->holds($term), $spec->facts),
             ),
@@ -82,11 +81,8 @@ final class DomainBuilder
     }
 
     /**
-     * The domain of a key of a map. A string key is not constrained to bytes: a key is only compared with
-     * the keys that the method writes or reads and with those of other maps, so renaming the other keys of a
-     * model to byte strings changes nothing observable, and a quantifier over all strings is what Z3 does
-     * not decide (see the design of the map encoding). The keys that a counterexample prints are
-     * constrained by {@see self::mapConstraint()} instead.
+     * The domain of a key of a map. Every string of a script is a byte string (see {@see \PhpstanContracts\Solver\ScriptRenderer}),
+     * so a string key needs no constraint of its own beyond its type.
      */
     public function keyConstraint(VarSpec $spec, Term $key, bool $isInput): Term
     {
@@ -186,17 +182,6 @@ final class DomainBuilder
         ];
         $entries = Smt::forall($position->smt, Smt::implies(Smt::hasKey($term, $position), Smt::all(...$parts)), [$key]);
 
-        // What a counterexample prints is constrained to bytes, for the positions it shows.
-        $printed = [];
-        if ($isInput && $spec->sort->key?->isString() === true) {
-            for ($index = 0; $index < ProbePlanner::MAX_ELEMENTS; ++$index) {
-                $printed[] = Smt::implies(
-                    Smt::compare('<', Smt::int($index), $length),
-                    Smt::isByteString(Smt::mapKeyAt($term, Smt::int($index))),
-                );
-            }
-        }
-
-        return Smt::all($bounds, $nonEmpty, $entries, ...$printed);
+        return Smt::all($bounds, $nonEmpty, $entries);
     }
 }

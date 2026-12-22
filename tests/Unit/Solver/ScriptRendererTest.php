@@ -238,6 +238,13 @@ final class ScriptRendererTest extends TestCase
         self::assertStringStartsWith("(set-option :produce-models true)\n", $script);
     }
 
+    public function testEveryScriptLimitsTheCharactersOfStringsToBytes(): void
+    {
+        $script = $this->renderer->render((new Encoding()));
+
+        self::assertStringStartsWith("(set-option :produce-models true)\n(set-option :encoding ascii)\n", $script);
+    }
+
     public function testABoundedCheckKeepsTheListsShortAndAssumesTheEarlierObligations(): void
     {
         $list = Sort::list(Sort::int());

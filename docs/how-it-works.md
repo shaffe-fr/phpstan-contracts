@@ -266,7 +266,7 @@ After the body and the postconditions, one more check asks whether the returned 
 | `(float) $int` | `((_ to_fp 11 53) RNE (to_real x))` |
 | `(int) $float` | `(sbv_to_int ((_ fp.to_sbv 64) RTZ x))`, truncating toward zero, behind a `contracts.invalidCast` check |
 | `floor`, `ceil`, `sqrt`, `abs` | `fp.roundToIntegral RTN`, `fp.roundToIntegral RTP`, `fp.sqrt`, `fp.abs` |
-| `string` | `String`, with the assumption that every character of an input is in `0..255`, so that a character is a byte |
+| `string` | `String` over Z3's 8-bit alphabet (`:encoding ascii`): every character is in `0..255`, so that a character is a byte |
 | string literal | the same bytes, written with `\u{..}` escapes for anything that is not printable ASCII |
 | `strlen`, `.`, `str_starts_with`, `str_ends_with`, `str_contains` | `str.len`, `str.++`, `str.prefixof`, `str.suffixof`, `str.contains` |
 | an int in `.`, in an interpolation, or in `(string)` | `php_int_to_string`: `str.from_int`, with a `-` in front for a negative value |

@@ -233,14 +233,6 @@ final class SmtTest extends TestCase
         self::assertSame('((_ to_fp 11 53) RNE (to_real n))', Smt::intToFloat(Smt::symbol('n', Sort::int()))->smt);
     }
 
-    public function testByteStringConstraint(): void
-    {
-        $term = Smt::isByteString(Smt::symbol('s', Sort::string()));
-
-        self::assertSame('(str.in_re s (re.* (re.range "\u{0}" "\u{ff}")))', $term->smt);
-        self::assertInstanceOf(Term::class, $term);
-    }
-
     public function testListTerms(): void
     {
         $list = Sort::list(Sort::int());

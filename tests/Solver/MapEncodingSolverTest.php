@@ -119,7 +119,7 @@ final class MapEncodingSolverTest extends TestCase
         $map = Sort::map(Sort::string(), Sort::string());
         $spec = new VarSpec($map, element: new VarSpec(Sort::string(), nonEmpty: true), key: new VarSpec(Sort::string()));
         $results = $this->check($map, $spec, static fn (Encoding $e, Term $m, Term $k): array => [
-            Smt::implies(Smt::mapHasKey($m, $k), Smt::isByteString(Smt::mapValue($m, $k))),
+            Smt::implies(Smt::mapHasKey($m, $k), new Term(sprintf('(<= (str.to_code (str.at %s 0)) 255)', Smt::mapValue($m, $k)->smt), Sort::bool())),
             Smt::implies(Smt::mapHasKey($m, $k), Smt::compare('>', Smt::length(Smt::mapValue($m, $k)), Smt::int(0))),
             Smt::implies(Smt::mapHasKey($m, $k), Smt::not(new Term(sprintf('(str.prefixof "EUR" %s)', Smt::mapValue($m, $k)->smt), Sort::bool()))),
         ]);

@@ -261,7 +261,7 @@ final class EncodingTest extends TestCase
         $more = $encoding->define('more', Smt::compare('<', Smt::int(0), Smt::listLength($iterated)));
         $encoding->assertInputElement($element, $item, $more);
         $commands = $encoding->commands();
-        self::assertSame(sprintf('(assert (or (not %s) (and (str.in_re %s (re.* (re.range "\u{0}" "\u{ff}"))) (> (str.len %s) 0))))', $more->smt, $item->smt, $item->smt), end($commands));
+        self::assertSame(sprintf('(assert (or (not %s) (> (str.len %s) 0)))', $more->smt, $item->smt), end($commands));
     }
 
     public function testTwoClassesCannotShareASort(): void

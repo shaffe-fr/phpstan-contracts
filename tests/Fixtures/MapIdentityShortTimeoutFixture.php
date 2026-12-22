@@ -7,9 +7,10 @@ use PhpstanContracts\Attribute\Ensures;
 use PhpstanContracts\Attribute\Requires;
 
 /**
- * `===` between two input maps: a false answer can come back `unknown`, which is reported, never taken as a proof.
+ * `===` between two input maps, under a 2 s timeout: with no assertion that the string keys are bytes (see
+ * {@see \PhpstanContracts\Solver\ScriptRenderer}), Z3 decides it.
  */
-final class MapIdentityUnknownFixture
+final class MapIdentityShortTimeoutFixture
 {
     /**
      * @param array<string, int<0, 100>> $rates

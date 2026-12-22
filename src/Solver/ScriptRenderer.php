@@ -38,6 +38,12 @@ final class ScriptRenderer
         (define-fun php_numeric ((s String)) Bool (str.in_re s php_numeric_re))
         SMT;
 
+    /**
+     * PHP strings are byte strings: under `:encoding ascii` the characters of Z3 strings are 0..255, so every string
+     * of a model is one PHP can hold, with no constraint to assert.
+     */
+    private const HEADER = ['(set-option :produce-models true)', '(set-option :encoding ascii)'];
+
     /** The sum of the first `n` cells of an array, for `array_sum()` over a `list<int>`. */
     private const LIST_SUM = '(define-fun-rec sum_List_Int ((a (Array Int Int)) (n Int)) Int (ite (<= n 0) 0 (+ (sum_List_Int a (- n 1)) (select a (- n 1)))))';
 
@@ -68,7 +74,7 @@ final class ScriptRenderer
      */
     public function render(Encoding $encoding, array $skipped = []): string
     {
-        $lines = ['(set-option :produce-models true)'];
+        $lines = [...self::HEADER];
         if ($encoding->needsSolverFallback) {
             $lines[] = sprintf(self::SOLVER_FALLBACK, min(1000, max(100, intdiv($this->timeoutMs, 4))));
         }
@@ -183,7 +189,7 @@ final class ScriptRenderer
             ? max($encoding->assumptionBoundary() ?? 0, $encoding->obligationBoundary($check - 1))
             : $totalCommands;
 
-        $lines = ['(set-option :produce-models true)', ...$this->declarations($encoding), self::PRELUDE, ...array_slice($commands, 0, $targetBoundary)];
+        $lines = [...self::HEADER, ...$this->declarations($encoding), self::PRELUDE, ...array_slice($commands, 0, $targetBoundary)];
 
         // Check 0 is the satisfiability of the assumptions, so the check n is the violation n - 1.
         $violations = $this->violations($encoding);
@@ -231,7 +237,7 @@ final class ScriptRenderer
             $encoding,
             $check,
             $case,
-            ['(set-option :produce-models true)', ...$this->declarations($encoding), self::PRELUDE],
+            [...self::HEADER, ...$this->declarations($encoding), self::PRELUDE],
             $encoding->commands(),
             $this->violations($encoding),
         );
@@ -245,7 +251,7 @@ final class ScriptRenderer
      */
     public function renderAllSingleChecks(Encoding $encoding): array
     {
-        $header = ['(set-option :produce-models true)', ...$this->declarations($encoding), self::PRELUDE];
+        $header = [...self::HEADER, ...$this->declarations($encoding), self::PRELUDE];
         $commands = $encoding->commands();
         $violations = $this->violations($encoding);
         $count = $this->checkCount($encoding);

@@ -319,17 +319,6 @@ final class Smt
     }
 
     /**
-     * PHP strings are byte strings: every character of an input is in 0..255.
-     */
-    public static function isByteString(Term $term): Term
-    {
-        return new Term(
-            sprintf('(str.in_re %s (re.* (re.range "\u{0}" "\u{ff}")))', $term->smt),
-            Sort::bool(),
-        );
-    }
-
-    /**
      * `(string) (int) $s === $s`: the decimal form of an int. It is also the test PHP applies to turn a string array key into an int.
      */
     public static function isIntLike(Term $term): Term
