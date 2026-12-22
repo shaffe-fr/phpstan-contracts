@@ -47,7 +47,7 @@ final class TypeMapper
 
     /** How many properties a message names before it counts the rest. */
     private const LISTED_PROPERTIES = 5;
-    private const SUPPORTED_TYPES = 'int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and, as inputs, object shapes and dates, of which only whether they are null is read';
+    private const SUPPORTED_TYPES = 'int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and, as inputs, object shapes and dates, of which only whether they are null and their order are read';
     private const SUPPORTED_CLASSES = 'the supported types are ' . self::SUPPORTED_TYPES;
 
     public function __construct(
@@ -717,7 +717,7 @@ final class TypeMapper
         if (self::isDate($class)) {
             if (!$opaqueAllowed) {
                 throw new VerificationRejected(
-                    sprintf('Type %s is not supported here: a date is only modelled as a parameter of the verified method or a property of a data class, of type %1$s or ?%1$s, and only whether it is null can be read. Pass what the rule needs, such as a bool or an int, instead.', $class->getDisplayName()),
+                    sprintf('Type %s is not supported here: a date is only modelled as a parameter of the verified method or a property of a data class, of type %1$s or ?%1$s, and only whether it is null and how it compares with another date can be read. Pass what the rule needs, such as a bool or an int, instead.', $class->getDisplayName()),
                     $line,
                 );
             }
@@ -743,16 +743,22 @@ final class TypeMapper
     }
 
     /**
-     * A date is a value with no state in the model: only whether it is null is known, which is exact for
-     * `=== null`, `!== null`, `is_null()` and `isset()`. Every read of its state is rejected with the reason.
+     * A date is an instant and nothing else in the model: whether it is null is known, which is exact for `=== null`,
+     * `!== null`, `is_null()` and `isset()`, and its place among the other dates, which is all that `<`, `<=`, `>`, `>=`, `==`
+     * and `!=` compare: PHP orders two dates of any class and time zone by timestamp, then by microseconds, and no class
+     * can change that. Every other read of its state is rejected with the reason.
+     *
+     * The instant is an int, and only the order of the instants is ever read. So a run is described by any ints in the
+     * order of its dates, and the seconds of the years 1 to 9999 are enough of them: 3 * 10^11, more dates than fit in memory.
+     * That range leaves out no run, and gives counterexamples that are dates.
      */
     private static function date(ClassReflection $class): VarSpec
     {
         $name = $class->getDisplayName();
-        $reason = sprintf('%s is a date, and the proof only knows whether it is null: its value, its methods and its properties are not modelled. Compare it with null, or pass what the rule needs, such as a bool or an int, instead.', $name);
-        $record = new RecordSort($class->getName(), 'D_' . SmtName::of($class->getName()), [], null, $reason, opaque: $reason);
+        $reason = sprintf('%s is a date, and the proof only knows whether it is null and whether it is before or after another date: its value, its methods and its properties are not modelled. Compare it with null, or with another date using <, <=, >, >=, == or !=, or pass what the rule needs, such as a bool or an int, instead.', $name);
+        $record = new RecordSort($class->getName(), 'D_' . SmtName::of($class->getName()), [RecordSort::INSTANT => Sort::int()], null, $reason, opaque: $reason);
 
-        return new VarSpec(Sort::record($record), description: $name);
+        return new VarSpec(Sort::record($record), fields: [RecordSort::INSTANT => new VarSpec(Sort::int(), min: RecordSort::FIRST_INSTANT, max: RecordSort::LAST_INSTANT)], description: $name);
     }
 
     private function buildRecord(ClassReflection $class, int $line): VarSpec

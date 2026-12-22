@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhpstanContracts\Report;
 
+use PhpstanContracts\Smt\RecordSort;
 use PhpstanContracts\Smt\Sort;
 use PhpstanContracts\Smt\SortKind;
 use PhpstanContracts\Translate\ProbePlanner;
@@ -144,8 +145,16 @@ final class ValueFormatter
     private function record(Sort $sort, string|array $raw, string $term, array $probes): string
     {
         if ($sort->record?->opaque !== null) {
-            // Any non-null value reproduces it: the proof reads nothing but whether the value is null.
             $short = $sort->record->shortName();
+            if (isset($this->reads[$sort->smt . '|' . RecordSort::INSTANT]) && is_array($raw)) {
+                // Only the order of the dates counts: counted in seconds, their instants are dates in that order.
+                /** @var string|list<mixed> $instant */
+                $instant = $raw[1] ?? '?';
+
+                return sprintf('%s(%s)', $short, self::date($this->integer($instant)));
+            }
+
+            // Any non-null value reproduces it: the proof reads nothing but whether the value is null.
 
             return (preg_match('/^[AEIOU]/i', $short) === 1 ? 'an ' : 'a ') . $short;
         }
@@ -178,6 +187,13 @@ final class ValueFormatter
         }
 
         return sprintf('%s(%s)', $sort->record->shortName(), implode(', ', $parts));
+    }
+
+    private static function date(string $seconds): string
+    {
+        return is_numeric($seconds) && (int) $seconds >= RecordSort::FIRST_INSTANT && (int) $seconds <= RecordSort::LAST_INSTANT
+            ? gmdate('Y-m-d H:i:s', (int) $seconds) . ' UTC'
+            : '@' . $seconds;
     }
 
     /**

@@ -8,6 +8,7 @@ use LogicException;
 use PhpstanContracts\Exception\VerificationRejected;
 use PhpstanContracts\Smt\EnumSort;
 use PhpstanContracts\Smt\ShapeSort;
+use PhpstanContracts\Smt\RecordSort;
 use PhpstanContracts\Smt\Smt;
 use PhpstanContracts\Smt\Sort;
 use PhpstanContracts\Smt\SortKind;
@@ -937,6 +938,10 @@ final class ExpressionTranslator
                 $operator,
             ));
         }
+        $dates = $this->instants($expr, $left, $right);
+        if ($dates !== null) {
+            return Smt::compare($operator, ...$dates);
+        }
         $this->requireNumber($expr->left, $left, sprintf('A string operand of "%s"', $operator));
         $this->requireNumber($expr->right, $right, sprintf('A string operand of "%s"', $operator));
 
@@ -952,6 +957,35 @@ final class ExpressionTranslator
         [$left, $right] = $this->promote($left, $right);
 
         return Smt::fpCompare(self::FLOAT_ORDER[$operator], $left, $right);
+    }
+
+    /**
+     * The instants of two dates, which PHP compares whatever their classes and time zones, or null when neither is a date.
+     *
+     * @return array{Term, Term}|null
+     */
+    private function instants(Expr $expr, Term $left, Term $right): ?array
+    {
+        $refusal = null;
+        $instants = [];
+        foreach ([$left, $right] as $operand) {
+            $opaque = ($operand->sort->isNullable() && $operand->sort->inner !== null ? $operand->sort->inner : $operand->sort)->record?->opaque;
+            $refusal ??= $opaque;
+            if ($opaque !== null && !$operand->sort->isNullable()) {
+                $this->encoding->noteFieldRead($operand->sort->smt, RecordSort::INSTANT);
+                $instants[] = Smt::field($operand, RecordSort::INSTANT);
+            }
+        }
+        if ($refusal === null) {
+            return null;
+        }
+        if (count($instants) !== 2) {
+            throw $this->reject($expr, $left->sort->isNullable() || $right->sort->isNullable() || $left->sort->isNull() || $right->sort->isNull()
+                ? 'A date that may be null cannot be compared with another one: PHP converts null and the date to bools. Check it first with `!== null`.'
+                : sprintf('A date is only compared with another date, not %s with %s: %s', $left->sort->describe(), $right->sort->describe(), $refusal));
+        }
+
+        return [$instants[0], $instants[1]];
     }
 
     private function strictOperands(BinaryOp $expr, Term $left, Term $right): Term
@@ -1286,6 +1320,10 @@ final class ExpressionTranslator
      */
     private function looseEquals(Expr $expr, Term $left, Term $right): Term
     {
+        $dates = $left->sort->isNull() || $right->sort->isNull() ? null : $this->instants($expr, $left, $right);
+        if ($dates !== null) {
+            return Smt::eq(...$dates);
+        }
         if (($left->sort->isUnion() || $right->sort->isUnion()) && $this->numericOperand($left) && $this->numericOperand($right)) {
             return $this->lift([$left, $right], Smt::bool(true), fn (array $members): Term => $this->looseEquals($expr, $members[0], $members[1]));
         }

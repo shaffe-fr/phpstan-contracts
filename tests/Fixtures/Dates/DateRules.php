@@ -69,6 +69,90 @@ final class DateRules
         return $a < $b;
     }
 
+    #[Ensures('$result === !($until < $now)')]
+    #[Ensures('$result === ($now <= $until)')]
+    #[Ensures('$result === ($now < $until || $now == $until)')]
+    #[Ensures('implies($now != $until && $result, $until > $now)')]
+    public static function isStillValid(\DateTimeImmutable $until, \DateTimeInterface $now): bool
+    {
+        return $until >= $now;
+    }
+
+    /** The bounds of a period, each of which can be open. */
+    #[Requires('$from === null || $to === null || $from <= $to')]
+    #[Ensures('implies($from !== null && $at < $from, !$result)')]
+    #[Ensures('implies($from === null && $to === null, $result)')]
+    #[Ensures('implies($to !== null && $from !== null && $at == $from && $from != $to, $result)')]
+    public static function isWithin(?LaterDate $from, ?\DateTime $to, \DateTimeInterface $at): bool
+    {
+        if ($from !== null && $from > $at) {
+            return false;
+        }
+
+        return $to === null || $at < $to;
+    }
+
+    #[Ensures('implies($a < $b && $b < $c, $result)')]
+    public static function isTransitive(\DateTimeImmutable $a, \DateTimeImmutable $b, LaterDate $c): bool
+    {
+        return $a < $c;
+    }
+
+    #[Ensures('$result === ($until >= $now)')]
+    public static function isStillValidBroken(\DateTimeImmutable $until, \DateTimeImmutable $now): bool
+    {
+        return $until > $now;
+    }
+
+    #[Ensures('$result === ($context->firstValidatedOrderAt !== null && $context->firstValidatedOrderAt < $now)')]
+    public static function propertyBroken(CustomerContext $context, \DateTimeImmutable $now): bool
+    {
+        return $context->firstValidatedOrderAt !== null;
+    }
+
+    /** @param list<CustomerContext> $contexts */
+    #[Requires('count($contexts) <= 3')]
+    #[Ensures('$result === null || $result->firstValidatedOrderAt !== null')]
+    #[Ensures('implies(count($contexts) === 1 && $contexts[0]->firstValidatedOrderAt !== null, $result !== null)')]
+    public static function earliest(array $contexts): ?CustomerContext
+    {
+        $first = null;
+        foreach ($contexts as $context) {
+            if ($context->firstValidatedOrderAt === null) {
+                continue;
+            }
+            if ($first === null || $first->firstValidatedOrderAt === null || $context->firstValidatedOrderAt < $first->firstValidatedOrderAt) {
+                $first = $context;
+            }
+        }
+
+        return $first;
+    }
+
+    #[Ensures('$result === true')]
+    public static function comparedWithANullable(\DateTimeImmutable $a, ?\DateTimeImmutable $b): bool
+    {
+        return $a < $b;
+    }
+
+    #[Ensures('$result === true')]
+    public static function looselyComparedWithANullable(\DateTimeImmutable $a, ?\DateTimeImmutable $b): bool
+    {
+        return $a == $b;
+    }
+
+    #[Ensures('$result === true')]
+    public static function comparedWithAnInt(\DateTimeImmutable $a, int $b): bool
+    {
+        return $a < $b;
+    }
+
+    #[Ensures('$result === true')]
+    public static function comparedWithAnotherObject(\DateTimeImmutable $a, CustomerContext $b): bool
+    {
+        return $a == $b;
+    }
+
     #[Ensures('$result === true')]
     public static function identity(\DateTimeImmutable $a, \DateTimeImmutable $b): bool
     {

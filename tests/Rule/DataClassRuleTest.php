@@ -58,7 +58,7 @@ final class DataClassRuleTest extends RuleFixtureTestCase
                 'buildsAnObjectWithAnUnmodelledProperty' => ['contracts.unsupported: Cannot instantiate PartlyMutable: its constructor sets $tags, which is not modelled'],
                 'nullsafeReadOfAMutableProperty' => ['contracts.unsupported: Property PhpstanContracts\Tests\Fixtures\PartlyMutable::$count must be public and readonly'],
                 'issetOfAMutableProperty' => ['contracts.unsupported: Property PhpstanContracts\Tests\Fixtures\PartlyMutable::$count must be public and readonly'],
-                'onlyAPropertyOfAnUnsupportedType' => ['contracts.unsupported: Type PhpstanContracts\Tests\Fixtures\OnlyTags is not supported: the supported types are int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and, as inputs, object shapes and dates, of which only whether they are null is read. None of the public readonly properties of PhpstanContracts\Tests\Fixtures\OnlyTags can be modelled: $tags (array<int|string, string>): Type array<int|string, string> is not supported'],
+                'onlyAPropertyOfAnUnsupportedType' => ['contracts.unsupported: Type PhpstanContracts\Tests\Fixtures\OnlyTags is not supported: the supported types are int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and, as inputs, object shapes and dates, of which only whether they are null and their order are read. None of the public readonly properties of PhpstanContracts\Tests\Fixtures\OnlyTags can be modelled: $tags (array<int|string, string>): Type array<int|string, string> is not supported'],
                 'holdsARecursiveClass' => ['contracts.unsupported: Class PhpstanContracts\Tests\Fixtures\Recursive refers to itself; recursive types are not supported.'],
             ],
             PriceContext::class => [
@@ -76,7 +76,7 @@ final class DataClassRuleTest extends RuleFixtureTestCase
      */
     public function testAClassWithNoModelledPropertyNamesTheTypesThatAreNotSupported(): void
     {
-        $unsupported = 'the supported types are int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and, as inputs, object shapes and dates, of which only whether they are null is read.';
+        $unsupported = 'the supported types are int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and, as inputs, object shapes and dates, of which only whether they are null and their order are read.';
         $model = 'Type PhpstanContracts\Tests\Fixtures\ModelLike is not supported: Property PhpstanContracts\Tests\Fixtures\ModelLike::$attributes must be public and readonly: only immutable data classes are supported';
         $this->assertOutcomes([
             DataDiagnostics::class => [

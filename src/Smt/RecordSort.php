@@ -10,11 +10,18 @@ namespace PhpstanContracts\Smt;
  */
 final readonly class RecordSort
 {
+    /** The field that orders the dates. No code can read it: it is not a property of the class. */
+    public const INSTANT = 'instant';
+
+    /** The seconds from 1970 to the first second of the year 1, and to the last one of the year 9999. */
+    public const FIRST_INSTANT = -62_135_596_800;
+    public const LAST_INSTANT = 253_402_300_799;
+
     /**
      * @param array<string, Sort> $fields field name => sort
      * @param list<string>|null $constructorOrder constructor parameter names, or null when `new` is not supported
      * @param array<string, string> $unmodelled properties left out of the model => why reading them is rejected
-     * @param string|null $opaque why nothing but whether the value is null can be read, for a value whose state is not modelled at all
+     * @param string|null $opaque for a date, why nothing but whether it is null and its order can be read; its only field is {@see self::INSTANT}
      * @param bool $objectShape whether the record is an object{...} of PHPDoc, a plain object whose class is not known
      */
     public function __construct(
