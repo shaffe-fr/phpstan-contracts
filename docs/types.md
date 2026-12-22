@@ -925,7 +925,7 @@ Counterexample: $context = CustomerContext(firstValidatedOrderAt: a DateTimeImmu
 | a date as a return type, in a list, a map, a shape or a union, `new \DateTimeImmutable()`, `$this` in a method of a date class, or a parameter of a called method | `Type DateTimeImmutable is not supported here: a date is only modelled as a parameter of the verified method or a property of a data class, of type DateTimeImmutable or ?DateTimeImmutable, and only whether it is null can be read. Pass what the rule needs, such as a bool or an int, instead.` In a union, the message is the one of [union types](#union-types). |
 A comparison of two dates, such as `$a < $b` or `isBefore()`, needs a model of the instant, the time zone and the comparison rules of PHP, and is not supported yet. Compare timestamps instead: pass `$date->getTimestamp()` as an `int` to the verified method.
 ## Object shapes
-`object{allow_custom_price: int<0, 1>, used: int}` in PHPDoc, the type of a row that a query builder or `json_decode()` returns, is accepted as an input: a parameter, an element of a list, or a property of a data class. Its properties are read with `->` and `?->`, and modelled like the fields of a data class:
+`object{allow_custom_price: int<0, 1>, used: int}` in PHPDoc, the type of a row that a query builder or `json_decode()` returns, is accepted as an input: a parameter, an element of a list, or a property of a data class, and as a parameter of a called method (see below). Its properties are read with `->` and `?->`, and modelled like the fields of a data class:
 ```php
 /**
  * @param object{allow_custom_price: int<0, 1>, allow_quantity_price: int<0, 1>} $code
@@ -936,14 +936,27 @@ public static function cumulationFailure(object $code, bool $hasCustomPrice, boo
 ```
 A counterexample prints the object as PHP builds it: `$code = (object) ['allow_custom_price' => 1, 'allow_quantity_price' => 0]`.
 
+A called method whose body the proof translates can take the object as a parameter of type `object` with an object shape in PHPDoc, the same shape or one with fewer properties of the same types. PHP passes the same object, so the called method reads the values the caller would; its PHPDoc ranges, such as `int<0, 1>`, are not assumed, as for any parameter of a called method. A method can then be cut in two, the rule for one row proven on its own and the caller proven with it:
+```php
+/**
+ * @param object{allow_custom_price: int<0, 1>, allow_quantity_price: int<0, 1>, label: string, id: int} $code
+ */
+#[Ensures('implies($code->allow_custom_price === 1 && $code->allow_quantity_price === 1, $result === null)')]
+public static function widerShape(object $code, bool $hasCustomPrice, bool $hasQuantityPrice): ?RowFailure
+{
+    return ObjectShapeCallee::failureOfTwoProperties($code, $hasCustomPrice, $hasQuantityPrice);
+}
+```
+
 PHP checks none of this type, and an object of any class can have these properties, so the proof rests on an assumption, as for the PHPDoc type of an array: the object holds the declared properties, with values of their types, and reading one runs no code, as for a `stdClass` (no `__get()`, no property hook). A row of a database driver that returns ints as strings breaks it: declare what the driver returns. The method only reads the object, and nothing else runs during the call, so it cannot change.
 | Rejected | Message |
 |---|---|
-| an object shape as a return type, or as a parameter of a called method | `Type object{amount: int} is only supported where it enters the verified method: as one of its parameters, an element of a list or a property of a data class it receives, as the row a query returns. Return a readonly data class or an array shape, or pass the properties the called method needs.` |
+| an object shape as a return type | `Type object{amount: int} is only supported where it enters the verified method: as one of its parameters or a parameter of a method it calls, an element of a list or a property of a data class it receives, as the row a query returns. Return a readonly data class or an array shape, or pass the properties the called method needs.` |
 | an optional property, `object{label?: string}` | `Type object{amount: int, label?: string} is not supported: the optional property label may be missing, which is not modelled. Make the property required, with a nullable type if it can be null.` |
 | a `float` property | `Type object{rate: float} is not supported for an input: an object shape has no native types, so PHP does not convert an int to a float, and the property rate may hold an int. Use int (for example cents) or a data class with a native float property.` |
+| an argument without a property that the parameter declares, or with another type for it | `Argument $code of ObjectShapeCallee::failureOfTwoProperties() is an object shape without the property $allow_quantity_price, which the parameter declares.` or `... has the property $allow_quantity_price of type ?int, but the parameter declares it int; declare it with the same type.` |
 | a property the shape does not declare | `The object shape of $row has no property $other: declare it in the object{...} type, or PHP raises the warning "Undefined property" and yields null.` |
-| a property that the calling class declares as private or protected | `$row->hidden is not supported here: ... has a property $hidden that is not public, and PHP reads it instead when the object is an instance of .... Rename the property, or read the object from a class without it.` |
+| a property that the calling class, or the class of a called method that reads the object, declares as private or protected | `$row->hidden is not supported here: ... has a property $hidden that is not public, and PHP reads it instead when the object is an instance of .... Rename the property, or read the object from a class without it.` |
 | `$a === $b`, `instanceof`, a method call, an object shape in a union | Each with its reason: objects compare by identity, and the class of the object is not known. |
 ## Services without state
 A `final` class with no instance property, of any visibility, inherited and from a trait included, holds no data, so `$this` has nothing to model. It is accepted as the receiver of a call to another method, in its file or in a parent class of another file, which is how such services are written: a public method that delegates to private helpers. Static properties and class constants are not state.
@@ -1082,7 +1095,7 @@ public static function withLine(array $amounts, int $amount): array
 Searching a list with `in_array($sku, $blockedSkus, true)` is proven against `implies(count($blockedSkus) === 0, !$result)` in [`OrderLines.php`](../examples/RealWorld/OrderLines.php).
 Visiting every element is a loop: the total of an order, a discount split over its lines, the first line above a limit. [Loops](writing-contracts.md#loops) shows how they are proven, with [`OrderTotals.php`](../examples/RealWorld/OrderTotals.php) and [`DiscountSplit.php`](../examples/RealWorld/DiscountSplit.php), including the refuted version of each.
 
-A counterexample prints a list as the PHP literal one would write, `[10000001]`. A list longer than ten elements is printed as `a list of 28224 elements starting with [...]`, but the prover first looks for a shorter one, so this form is rare.
+A counterexample prints a list as the PHP literal one would write, `[10000001]`. A list longer than ten elements is printed as `a list of 28224 elements starting with [3, ...]`, with its first element only, but the prover first looks for a shorter one, so this form is rare.
 
 ## Array shapes
 
@@ -1378,4 +1391,4 @@ public static function summaryBroken(float $kilograms, string $label): array
 `$result[$label] = $kilograms / 0.45359237` can use a key that PHP converts to an int, such as '0': the array would then have an int key, not only string keys. Declare the key non-decimal-int-string, check it with `!is_numeric()`, or use literal keys. Counterexample: $kilograms = NAN, $label = '1'.
 ```
 
-A counterexample prints a map as the PHP literal in its order, `['kg' => 1.0, 'g' => 0.001]` or `[5 => 'a', -1 => 'b']`, and a string key that is int-like as the int that PHP holds, `[1 => 'x']`, which is what `var_export()` shows. A map of more than ten entries is printed as `an array of 28224 entries starting with [...]`, after a bounded re-run that looks for a shorter one.
+A counterexample prints a map as the PHP literal in its order, `['kg' => 1.0, 'g' => 0.001]` or `[5 => 'a', -1 => 'b']`, and a string key that is int-like as the int that PHP holds, `[1 => 'x']`, which is what `var_export()` shows. A map of more than ten entries is printed as `an array of 28224 entries starting with ['a' => 1, ...]`, with its first entry only, after a bounded re-run that looks for a shorter one.

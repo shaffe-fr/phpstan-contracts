@@ -443,7 +443,7 @@ final class MethodInliner
                     $label,
                 ), $line);
             }
-            $sort = $this->types->map($parameter->getType(), $line)->sort;
+            $sort = $this->types->mapCalleeParameter($parameter->getType(), $line)->sort;
             try {
                 $native = $this->types->map($parameter->getNativeType(), $line)->sort;
             } catch (VerificationRejected) {
@@ -455,6 +455,10 @@ final class MethodInliner
             $nativeNullable = TypeCombinator::containsNull($nativeType);
             $inner = $sort->isNullable() && $sort->inner !== null ? $sort->inner : $sort;
             if ($native === null && ($inner->isShape() || $inner->isList() || $inner->isMap()) && $nativeNullable === $sort->isNullable() && TypeCombinator::removeNull($nativeType)->isArray()->yes()) {
+                $native = $sort;
+            }
+            // Nor an object: the native type `object` (or `?object`) lets an object shape of PHPDoc through as it is.
+            if ($native === null && $inner->record?->objectShape === true && $nativeNullable === $sort->isNullable() && TypeCombinator::removeNull($nativeType)->isObject()->yes() && TypeCombinator::removeNull($nativeType)->getObjectClassNames() === []) {
                 $native = $sort;
             }
             if ($native === null || !$native->equals($sort)) {
@@ -528,6 +532,10 @@ final class MethodInliner
         if ($target->isNullable() && $value->sort->isNull()) {
             return Smt::none($target);
         }
+        $projected = $this->projectObjectShape($value, $target, $subject, $line);
+        if ($projected !== null) {
+            return $projected;
+        }
 
         $inner = $target->isNullable() && $target->inner !== null ? $target->inner : $target;
         if (TypeMapper::acceptsIntAsFloat($inner) && $value->sort->isInt()) {
@@ -541,6 +549,44 @@ final class MethodInliner
         }
 
         throw new VerificationRejected(sprintf('%s is %s, but the parameter is %s.', $subject, $value->sort->describe(), $target->describe()), $line);
+    }
+
+    /**
+     * An object shape passed to a parameter that declares an object shape with fewer properties: PHP passes the same
+     * object, so the callee reads the same value at each property it declares. The model is the record of those
+     * properties, taken from the argument; nothing in a verified body can tell the two apart, since it writes no
+     * property and compares no object shape by identity. Null when the parameter is not an object shape.
+     */
+    private function projectObjectShape(Term $value, Sort $target, string $subject, int $line): ?Term
+    {
+        $nullable = $target->isNullable() && $target->inner !== null;
+        $inner = $nullable ? $target->inner : $target;
+        $wanted = $inner->record;
+        if ($wanted === null || !$wanted->objectShape) {
+            return null;
+        }
+        if ($value->sort->isNullable()) {
+            throw new VerificationRejected(sprintf('%s may be null, and its object shape is not the one the parameter declares: check it with `!== null` first, or declare the parameter with the same object shape.', $subject), $line);
+        }
+        $given = $value->sort->record;
+        if ($given === null || !$given->objectShape) {
+            throw new VerificationRejected(sprintf('%s is %s, but the parameter is an object shape: pass a value of that object shape.', $subject, $value->sort->describe()), $line);
+        }
+        $fields = [];
+        foreach ($wanted->fields as $name => $sort) {
+            $held = $given->fields[$name] ?? null;
+            if ($held === null) {
+                throw new VerificationRejected(sprintf('%s is an object shape without the property $%s, which the parameter declares.', $subject, $name), $line);
+            }
+            if (!$held->equals($sort)) {
+                throw new VerificationRejected(sprintf('%s has the property $%s of type %s, but the parameter declares it %s; declare it with the same type.', $subject, $name, $held->describe(), $sort->describe()), $line);
+            }
+            $fields[] = Smt::field($value, $name);
+        }
+        $this->encoding->registerSort($target);
+        $row = $this->encoding->define('row', Smt::construct($inner, $fields));
+
+        return $nullable ? Smt::some($row) : $row;
     }
 
     /**

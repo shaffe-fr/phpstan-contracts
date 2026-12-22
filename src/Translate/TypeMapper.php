@@ -42,6 +42,9 @@ final class TypeMapper
     /** How many unions, lists, maps and shapes enclose the type being mapped: a date is only modelled outside them. */
     private int $nesting = 0;
 
+    /** Whether the type being mapped is the parameter of a called method, where an object shape is passed on as it is (see {@see self::mapCalleeParameter()}). */
+    private bool $calleeParameter = false;
+
     /** How many properties a message names before it counts the rest. */
     private const LISTED_PROPERTIES = 5;
     private const SUPPORTED_TYPES = 'int, bool, float, string, enums, readonly data classes, lists, array shapes with string keys, array<string, V>, array<int, V>, unions of these types, nullable versions of these, and, as inputs, object shapes and dates, of which only whether they are null is read';
@@ -53,6 +56,21 @@ final class TypeMapper
         private readonly SourceFiles $sources,
         private readonly PhpDocReads $phpDocs,
     ) {
+    }
+
+    /**
+     * The type of a parameter of a method that the verified method calls, whose body is translated in its place. An
+     * object shape is accepted there: the argument is a value of the caller, which the callee reads as the caller
+     * would, since a verified body writes no property and cannot return an object shape or compare it by identity.
+     */
+    public function mapCalleeParameter(Type $type, int $line): VarSpec
+    {
+        $this->calleeParameter = true;
+        try {
+            return $this->map($type, $line);
+        } finally {
+            $this->calleeParameter = false;
+        }
     }
 
     /**
@@ -604,6 +622,24 @@ final class TypeMapper
      *                            places where a date, whose state is not modelled, is read for whether it is null
      */
     /**
+     * The PHPDoc of an object shape for a message, with its first properties and the count of the others: a row of a
+     * query can have dozens.
+     */
+    private static function shortObjectShape(\PHPStan\Type\ObjectShapeType $type, string $description): string
+    {
+        $properties = $type->getProperties();
+        if (count($properties) <= self::LISTED_PROPERTIES) {
+            return $description;
+        }
+        $listed = [];
+        foreach (array_slice($properties, 0, self::LISTED_PROPERTIES, true) as $name => $propertyType) {
+            $listed[] = $name . ': ' . $propertyType->describe(VerbosityLevel::typeOnly());
+        }
+
+        return sprintf('object{%s, ...} (%d properties)', implode(', ', $listed), count($properties));
+    }
+
+    /**
      * `object{id: int, active: bool}` of PHPDoc, the type of a row that a query builder or json_decode() returns: a record
      * of its properties, read only. PHP does not check the type, and an object of any class can have those properties,
      * so it rests on an assumption, as the PHPDoc type of an array does: the object holds the declared properties, with
@@ -611,9 +647,10 @@ final class TypeMapper
      */
     private function mapObjectShape(\PHPStan\Type\ObjectShapeType $type, string $description, int $line, bool $input): VarSpec
     {
-        if (!$input) {
+        $description = self::shortObjectShape($type, $description);
+        if (!$input && !$this->calleeParameter) {
             throw new VerificationRejected(
-                sprintf('Type %s is only supported where it enters the verified method: as one of its parameters, an element of a list or a property of a data class it receives, as the row a query returns. Return a readonly data class or an array shape, or pass the properties the called method needs.', $description),
+                sprintf('Type %s is only supported where it enters the verified method: as one of its parameters or a parameter of a method it calls, an element of a list or a property of a data class it receives, as the row a query returns. Return a readonly data class or an array shape, or pass the properties the called method needs.', $description),
                 $line,
             );
         }
