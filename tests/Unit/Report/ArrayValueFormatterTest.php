@@ -104,7 +104,7 @@ final class ArrayValueFormatterTest extends TestCase
         }
 
         self::assertSame(
-            'a list of 28224 elements starting with [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]',
+            'a list of 28224 elements starting with [3, ...]',
             $this->formatter->format($sort, $raw, 'l@1', $probes),
         );
     }

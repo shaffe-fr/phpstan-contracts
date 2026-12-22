@@ -600,7 +600,7 @@ public static function totalBroken(array $lines): int
 ```
 OrderTotals.php:42: The proof unrolls this foreach up to 10 iterations, and $lines can have more. This is a limit of the proof, not a bug in the code.
 If the real maximum is known, add #[Requires('count($lines) <= 50')]; otherwise raise contracts.loopUnroll.
-Counterexample: $lines = a list of 11 elements starting with [OrderLine(quantity: 1000, unitCents: 999997), OrderLine(quantity: 1000, unitCents: 999996), ...].
+Counterexample: $lines = a list of 11 elements starting with [OrderLine(quantity: 1000, unitCents: 999997), ...].
 ```
 
 This diagnostic is a limit of the proof and not a bug in the code: PHP runs the method fine on that list, and the extension only tells you that the proof does not cover it. There are two ways out:

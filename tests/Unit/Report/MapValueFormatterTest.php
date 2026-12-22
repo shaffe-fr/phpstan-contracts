@@ -121,8 +121,7 @@ final class MapValueFormatterTest extends TestCase
         }
         $text = $this->formatter->format($sort, $raw, 'm@1', self::probes($sort, 'm@1', $keys, $values));
 
-        self::assertStringStartsWith("an array of 28224 entries starting with ['k0' => 1, 'k1' => 1, ", $text);
-        self::assertStringEndsWith("'k9' => 1]", $text);
+        self::assertSame("an array of 28224 entries starting with ['k0' => 1, ...]", $text);
         self::assertTrue((new CounterexampleFormatter($this->formatter))->isTruncated($text));
         self::assertFalse((new CounterexampleFormatter($this->formatter))->isTruncated("['a' => 1]"));
     }

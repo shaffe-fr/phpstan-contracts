@@ -246,8 +246,9 @@ final class ValueFormatter
     }
 
     /**
-     * `[51, 3]`, or `a list of 28224 elements starting with [3, 3, ...]` when the list is
-     * longer than what is probed: that form is not a PHP literal.
+     * `[51, 3]`, or `a list of 28224 elements starting with [3, ...]` when the list is
+     * longer than what is probed: that form is not a PHP literal, so it shows the first element only. It is kept
+     * mostly for a loop bound, where only the length matters, and ten copies of an element would only hide it.
      *
      * @param string|list<mixed> $raw
      * @param array<string, string|list<mixed>> $probes
@@ -272,7 +273,7 @@ final class ValueFormatter
         }
 
         if ((int) $length > ProbePlanner::MAX_ELEMENTS) {
-            return sprintf('a list of %s%s%s]', $length, self::LONG_LIST, implode(', ', $shown));
+            return sprintf('a list of %s%s%s, ...]', $length, self::LONG_LIST, $shown[0]);
         }
 
         return '[' . implode(', ', $shown) . ']';
@@ -281,8 +282,8 @@ final class ValueFormatter
     /**
      * `['kg' => 1.0, 'g' => 0.001]`, the entries in insertion order, which is part of the value: `===` compares
      * it. A string key that PHP turns into an int (`'1'`) is printed as that int, as `var_export` shows it. A map
-     * with more entries than are probed prints `an array of 28224 entries starting with ['a' => 1]`, which is
-     * not a PHP literal.
+     * with more entries than are probed prints `an array of 28224 entries starting with ['a' => 1, ...]`, which is
+     * not a PHP literal, with its first entry only, as for a list.
      *
      * @param string|list<mixed> $raw
      * @param array<string, string|list<mixed>> $probes
@@ -309,7 +310,7 @@ final class ValueFormatter
         }
 
         if ((int) $count > ProbePlanner::MAX_ELEMENTS) {
-            return sprintf('an array of %s%s%s]', $count, self::LONG_MAP, implode(', ', $shown));
+            return sprintf('an array of %s%s%s, ...]', $count, self::LONG_MAP, $shown[0]);
         }
 
         return '[' . implode(', ', $shown) . ']';
