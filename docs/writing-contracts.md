@@ -230,7 +230,7 @@ Everything in the table in [the contract language](#the-contract-language) works
 | Rejected | Message |
 |---|---|
 | `$a < $b` on two strings | `Strings cannot be ordered with <: PHP compares two strings as numbers when both look like numbers, and byte by byte otherwise, which is not modelled. Compare ints instead, such as timestamps for dates or the position of a value in a list.` |
-| `$a / $b` on two ints | `The "/" operator on two ints yields an int when the division is exact and a float otherwise, which is not modelled: use intdiv() for a whole quotient, or convert one operand, as in (float) $a / $b, for a ratio.` |
+| `$a / $b` on two ints | `The "/" operator on two ints yields an int when the division is exact and a float otherwise, which is not modelled: use intdiv() for a whole quotient, cast it at once, as in (int) ceil($a / $b) or (int) floor($a / $b), to round it, or convert one operand, as in (float) $a / $b, for a ratio.` |
 | `$a ** $b`, `<=>`, bitwise operators | `Operator "**" is not part of the verified subset.` |
 | `$a ?: $b` | `The short ternary "?:" relies on truthiness; write the condition explicitly.` |
 | `if ($x)` on a float, a string, a nullable value or a union (in the body, an `int` is accepted: it is true when it is not `0`) | `Expected a bool expression but got ?int (implicit truthiness is not supported).` |
@@ -1138,11 +1138,12 @@ Besides your contracts, every checked method must satisfy a set of safety condit
 | Condition | Raised when | Identifier |
 |---|---|---|
 | No integer overflow | `+`, `-`, `*`, unary `-`, `abs()` or `intdiv()` can leave `PHP_INT_MIN..PHP_INT_MAX` | `contracts.overflow` |
-| No division by zero | the divisor of `intdiv()`, `%` or a float `/` can be `0` | `contracts.divisionByZero` |
+| No division by zero | the divisor of `intdiv()`, `%` or `/` can be `0` | `contracts.divisionByZero` |
 | No unhandled match | a `match` without `default` can receive a value that no arm covers | `contracts.unhandledMatch` |
 | Every path returns | some path reaches the end of the method without `return` | `contracts.missingReturn` |
 | Valid enum value | `Status::from($v)` can receive a value that is not a backing value | `contracts.invalidEnumValue` |
 | Representable cast | `(int) $float` can receive `NAN`, an infinity, or a value outside the `int` range | `contracts.invalidCast` |
+| Exact quotient | an operand of `(int) ceil($a / $b)`, `(int) floor($a / $b)` or `(int) ($a / $b)` on two ints can be beyond `2 ** 53`, where PHP's float division can be off | `contracts.inexactQuotient` |
 | Existing key | `$list[$i]` or `$map[$key]` can read a key that does not exist: PHP warns and yields `null` | `contracts.undefinedKey` |
 | Loop bound | a `foreach` over a list that can have more elements than the proof unrolls: a limit of the proof, not a bug in the code | `contracts.loopBound` |
 | String keys only | `$map[$key] = $value` on an `array<string, V>` built in the method can use a key that PHP converts to an int, such as `'0'` | `contracts.intKey` |
@@ -1165,6 +1166,7 @@ Each condition is checked **under the path that reaches it**. In `$parts > 0 && 
 | `contracts.missingReturn` | A path ends without returning. | Return on every path. |
 | `contracts.invalidEnumValue` | `from()` can throw `ValueError`. | Use `tryFrom()` for untrusted input. |
 | `contracts.invalidCast` | `(int)` of a float that can be `NAN`, infinite or out of range: PHP 8.3 and 8.4 wrap the value or return 0, PHP 8.5 also raises a warning. | Bound the float, or exclude `NAN` and infinities with `#[Requires]`. |
+| `contracts.inexactQuotient` | Two ints divided with `/` and rounded to an int, one of which can be beyond `2 ** 53`: PHP divides them as floats, and the result can be off by one or more. | Bound the operands with a PHPDoc range or `#[Requires]`, or use `intdiv()`. |
 | `contracts.undefinedKey` | A list read `$list[$i]` or a map read `$map[$key]` whose key may not exist. | Guard the read with `$i >= 0 && $i < count($list)`, `array_key_exists($key, $map)` or `isset(...)`, or state the range with `#[Requires]`. |
 | `contracts.loopBound` | A `foreach` over a list that can have more elements than the proof unrolls, where the [proof for any length](#lists-of-any-length) failed. This is a limit of the proof, not a bug in the code. | Bound the list with `#[Requires('count($list) <= 50')]`, or raise `contracts.loopUnroll`. |
 | `contracts.intKey` | A write `$map[$key] = $value` to an array built in the method whose key can be a decimal number such as `'0'`: PHP stores it under the int key, so the array no longer has only string keys. | Declare the key `non-decimal-int-string`, check it with `!is_numeric($key)`, or use literal keys. |

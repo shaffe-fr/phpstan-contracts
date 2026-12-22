@@ -346,6 +346,25 @@ final class Smt
         );
     }
 
+    /**
+     * `$before` and `$after` hold only characters of the set, and `$trimmed` neither starts nor ends with one.
+     *
+     * @param non-empty-string $characters
+     */
+    public static function isTrimmed(Term $before, Term $trimmed, Term $after, string $characters): Term
+    {
+        $set = array_map(static fn (string $character): string => sprintf('(str.to_re %s)', self::stringLiteral($character)->smt), array_values(array_unique(str_split($characters))));
+        $one = count($set) === 1 ? $set[0] : '(re.union ' . implode(' ', $set) . ')';
+
+        return new Term(sprintf(
+            '(and (str.in_re %1$s (re.* %4$s)) (str.in_re %3$s (re.* %4$s)) (not (str.in_re %2$s (re.++ %4$s re.all))) (not (str.in_re %2$s (re.++ re.all %4$s))))',
+            $before->smt,
+            $trimmed->smt,
+            $after->smt,
+            $one,
+        ), Sort::bool());
+    }
+
     public static function concat(Term $left, Term $right): Term
     {
         return new Term(sprintf('(str.++ %s %s)', $left->smt, $right->smt), Sort::string());

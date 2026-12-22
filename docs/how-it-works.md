@@ -277,6 +277,7 @@ After the body and the postconditions, one more check asks whether the returned 
 | `string` | `String` over Z3's 8-bit alphabet (`:encoding ascii`): every character is in `0..255`, so that a character is a byte |
 | string literal | the same bytes, written with `\u{..}` escapes for anything that is not printable ASCII |
 | `strlen`, `.`, `str_starts_with`, `str_ends_with`, `str_contains` | `str.len`, `str.++`, `str.prefixof`, `str.suffixof`, `str.contains` |
+| `trim` | `t` in `s = before ++ t ++ after`, where `before` and `after` hold only stripped characters and `t` neither starts nor ends with one |
 | an int in `.`, in an interpolation, or in `(string)` | `php_int_to_string`: `str.from_int`, with a `-` in front for a negative value |
 | enum | an algebraic datatype with one constructor per case |
 | `list<T>` | a datatype with a length and an `(Array Int T)`, with a quantified domain for the range of the elements |
@@ -302,6 +303,7 @@ After the body and the postconditions, one more check asks whether the returned 
 | `?T` | a datatype `(none \| some T)` |
 | readonly data class | a datatype with one constructor and one accessor per property |
 | `intdiv($a, $b)` | `php_intdiv`: truncates toward zero, unlike SMT's `div` |
+| `(int) ceil($a / $b)`, `(int) floor($a / $b)` | `php_ceildiv`, `php_floordiv`: the exact quotient rounded up or down, behind a `contracts.inexactQuotient` check |
 | `$a % $b` | `php_mod`: the sign follows the dividend, unlike SMT's `mod` |
 | `match` | a chain of `ite` plus an exhaustiveness obligation |
 | `min($a, $b)`, `max($a, $b)`, `abs($a)` on ints | `ite` |

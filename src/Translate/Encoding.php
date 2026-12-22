@@ -125,6 +125,9 @@ final class Encoding
     /** Which algorithm of round() ({@see PhpRound}) the PHP that runs the code has, when the versions allow several. */
     public ?NamedSymbol $roundAlgorithm = null;
 
+    /** @var array<string, Term> the result of trim() by the characters it strips and its subject */
+    private array $trimmed = [];
+
     /** The command count when {@see self::$roundAlgorithm} was declared. */
     private int $roundAlgorithmBoundary = 0;
 
@@ -179,6 +182,29 @@ final class Encoding
         }
 
         return Smt::symbol($this->roundAlgorithm->smtName, Sort::int());
+    }
+
+    /**
+     * trim($subject, $characters): the one string that is left when characters of the set are taken from both ends of
+     * the subject until neither end is one. Every string has exactly one, so naming it excludes no input.
+     */
+    public function trimmed(Term $subject, string $characters): Term
+    {
+        if ($characters === '') {
+            return $subject;
+        }
+        $subject = $this->define('s', $subject);
+        $key = $characters . '|' . $subject->smt;
+        if (!isset($this->trimmed[$key])) {
+            $before = $this->fresh('before', Sort::string());
+            $trimmed = $this->fresh('trimmed', Sort::string());
+            $after = $this->fresh('after', Sort::string());
+            $this->assert(Smt::eq($subject, Smt::concat($before, Smt::concat($trimmed, $after))));
+            $this->assert(Smt::isTrimmed($before, $trimmed, $after, $characters));
+            $this->trimmed[$key] = $trimmed;
+        }
+
+        return $this->trimmed[$key];
     }
 
     /**

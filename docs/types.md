@@ -45,6 +45,7 @@ A `float` is modelled exactly as an IEEE 754 binary64 number with round-to-neare
 | `/` | PHP throws on a zero divisor, so each division carries a `contracts.divisionByZero` check. `0.0` and `-0.0` both count. |
 | `< <= > >= == === != !==` | IEEE comparisons: `NAN === NAN` is false, `0.0 === -0.0` is true. |
 | `abs()`, `floor()`, `ceil()`, `sqrt()` | |
+| `(int) ceil($a / $b)`, `(int) floor($a / $b)`, `(int) ($a / $b)` on two ints | See [Rounding a quotient of ints](#rounding-a-quotient-of-ints) below. |
 | `round($x)`, `round($x, 2)` | When the code runs on PHP 8.3, 8.4 or 8.5, as PHPStan reads it from `phpVersion` or from the `php` constraint of `composer.json` (such as `"php": "8.4.*"`), with the default rounding mode and a precision that is an integer literal from 0 to 15 (0 to 7 with PHP 8.3). See [round()](#round) below. |
 | `is_nan()`, `is_infinite()`, `is_finite()` | The way to exclude `NAN` and infinities in a contract. |
 | `(float) $int`, `(int) $float` | `(int)` truncates toward zero and carries a `contracts.invalidCast` check: for `NAN`, infinities and values outside the `int` range, PHP 8.3 and 8.4 wrap the value or return 0, and PHP 8.5 also raises a warning. |
@@ -52,6 +53,25 @@ A `float` is modelled exactly as an IEEE 754 binary64 number with round-to-neare
 An `int` mixed with a `float` is converted to a `float` first, as PHP does. `$int === $float` is rejected, because it is always false in PHP.
 
 Not supported: `round()` with a rounding mode, a precision that is not a literal, or on PHP versions other than 8.3, 8.4 and 8.5, `min()` and `max()` on floats (the ordering of `NAN` is not modelled), `**`, `%`, `fmod()`, `fdiv()`, trigonometric, exponential and logarithmic functions.
+
+### Rounding a quotient of ints
+
+`$a / $b` on two ints is an int when the division is exact and a float otherwise, so it is refused on its own. Rounded and cast to `int` at once, it is a whole number that the proof handles as integer arithmetic, without any float:
+
+```php
+/**
+ * @param int<0, 1000000> $items
+ * @param int<1, 500> $perPage
+ */
+#[Ensures('$result * $perPage >= $items')]
+#[Ensures('$items === 0 || ($result - 1) * $perPage < $items')]
+public static function pageCount(int $items, int $perPage): int
+{
+    return (int) ceil($items / $perPage);
+}
+```
+
+`(int) floor($a / $b)` and `(int) ($a / $b)` work the same way. PHP computes the quotient as a float, which rounds to the right side of every integer as long as both operands are between `-2 ** 53` and `2 ** 53`. `contracts.inexactQuotient` reports operands that can be beyond. The cast must be written around the call: `$pages = ceil($a / $b);` keeps a float and is refused.
 
 **A `float` must be native.** PHP converts an `int` to a `float` only for a parameter or a property whose native type is `float` or `?float`. A parameter or a property that is `float` in PHPDoc only, such as `mixed $x` with `@param float $x`, keeps an `int` that a caller passes, and PHPStan accepts that call, so it is rejected rather than modelled as a float (see the messages in [Writing contracts](writing-contracts.md#types)).
 
@@ -257,10 +277,11 @@ A PHP string is a sequence of bytes, and the prover models it as exactly that: e
 | `(string) $n` | On an int or a string. |
 | `strlen()` | |
 | `str_starts_with()`, `str_ends_with()`, `str_contains()` | The needle may be empty. |
+| `trim($s)`, `trim($s, "/")` | The characters must be a string literal, without a `..` range. Without them, the code must run only on PHP versions below 8.6, or only from 8.6 on, as PHPStan reads it from `phpVersion` or from the `php` constraint of `composer.json`: PHP 8.6 added the form feed `"\f"` to the default ones. With `"php": "^8.3"`, write them: `trim($s, " \n\r\t\v\0")`. |
 | `in_array($code, ['EUR', 'USD'], true)` | Only with `strict: true`, which compares with `===`. |
 | `non-empty-string` | Adds `strlen($s) > 0` as an assumption. |
 
-Not supported: `==` and `!=` on strings (PHP compares two numeric strings as numbers, so `"1e1" == "10"`), `<` and `>`, converting a `float` or a `bool` to a string (a float is printed according to the `precision` setting), `substr()`, `strpos()`, `trim()`, case functions, `sprintf()`, `explode()`, and regular expressions.
+Not supported: `==` and `!=` on strings (PHP compares two numeric strings as numbers, so `"1e1" == "10"`), `<` and `>`, converting a `float` or a `bool` to a string (a float is printed according to the `precision` setting), `substr()`, `strpos()`, `ltrim()`, `rtrim()`, case functions, `sprintf()`, `explode()`, and regular expressions.
 
 A label built from a count is the usual place for the conversion. The version that forgets the singular is refuted:
 

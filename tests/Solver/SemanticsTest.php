@@ -53,6 +53,64 @@ final class SemanticsTest extends TestCase
         self::assertSame('9223372036854775808', Z3Evaluator::integer($quotient), 'PHP throws ArithmeticError here, which is the overflow obligation');
     }
 
+    /**
+     * PHP divides two ints as floats; within 2^53 the result, once rounded to an int, is the exact one.
+     */
+    public function testRoundedQuotientsAreThoseOfPhp(): void
+    {
+        $limit = 2 ** 53;
+        $values = [0, 1, 2, 3, 7, 10, 99, 100, 2 ** 26 - 1, 2 ** 27 + 1, 2 ** 52 - 1, 2 ** 52 + 1, intdiv($limit, 3), intdiv($limit, 3) * 3 + 1, $limit - 2, $limit - 1, $limit];
+        $values = array_values(array_unique([...$values, ...array_map(static fn (int $value): int => -$value, $values)]));
+
+        $terms = [];
+        $expected = [];
+        foreach ($values as $a) {
+            foreach ($values as $b) {
+                if ($b === 0) {
+                    continue;
+                }
+                $operands = Smt::int($a)->smt . ' ' . Smt::int($b)->smt;
+                $terms[] = "(php_ceildiv $operands)";
+                $expected[] = (string) (int) ceil($a / $b);
+                $terms[] = "(php_floordiv $operands)";
+                $expected[] = (string) (int) floor($a / $b);
+                $terms[] = "(php_intdiv $operands)";
+                $expected[] = (string) (int) ($a / $b);
+            }
+        }
+
+        $this->assertSameResults($terms, $expected, array_map(Z3Evaluator::integer(...), $this->z3->evaluate($terms)));
+    }
+
+    public function testTrimLeavesTheStringPhpLeavesAndNoOther(): void
+    {
+        $sets = [" \n\r\t\v\0", " \f\n\r\t\v\0", '/', 'ab', "\xff\""];
+        $strings = ['', ' ', "  \n", 'a', ' a ', 'a b', " \0a b\v", "\fa\f", '/a//', '//', 'abcab', 'ba', "\xffx\"", "\xc2\xa0a", '\\a'];
+        $constants = [];
+        foreach (['b', 't', 'a'] as $name) {
+            $constants[] = "(declare-const $name String)";
+        }
+        [$before, $trimmed, $after] = [Smt::symbol('b', Sort::string()), Smt::symbol('t', Sort::string()), Smt::symbol('a', Sort::string())];
+
+        $formulas = [];
+        foreach ($sets as $set) {
+            foreach ($strings as $string) {
+                $subject = Smt::stringLiteral($string);
+                $php = trim($string, $set);
+                $start = strlen($string) - strlen(ltrim($string, $set));
+                $split = [Smt::stringLiteral(substr($string, 0, $start)), Smt::stringLiteral($php), Smt::stringLiteral(substr($string, $start + strlen($php)))];
+                // What PHP leaves is a solution, and any solution is what PHP leaves.
+                $formulas[] = Smt::isTrimmed($split[0], $split[1], $split[2], $set)->smt;
+                $formulas[] = Smt::implies(
+                    Smt::all(Smt::eq($subject, Smt::concat($before, Smt::concat($trimmed, $after))), Smt::isTrimmed($before, $trimmed, $after, $set)),
+                    Smt::eq($trimmed, Smt::stringLiteral($php)),
+                )->smt;
+            }
+        }
+
+        self::assertSame(array_fill(0, count($formulas), true), $this->z3->holds($formulas, $constants));
+    }
+
     public function testFloatArithmeticIsIeeeLikePhp(): void
     {
         $terms = [];

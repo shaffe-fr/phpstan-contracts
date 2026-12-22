@@ -384,6 +384,7 @@ final class VerifyContractRule implements Rule
             ObligationKind::MissingReturn => 'Not every code path returns a value.',
             ObligationKind::InvalidEnumValue => sprintf('`%s` can throw ValueError: the value may not be a backing value of the enum. Use tryFrom() for untrusted input.', $obligation->expression),
             ObligationKind::InvalidCast => sprintf('`%s` loses the value for NaN, infinities and values outside the int range: PHP 8.3 and 8.4 wrap it or return 0, and PHP 8.5 also raises a warning.', $obligation->expression),
+            ObligationKind::InexactQuotient => sprintf('`%s` can be off by one or more: PHP divides two ints as floats, which is only exact enough while both are between -2 ** 53 and 2 ** 53. Bound them, or use intdiv().', $obligation->expression),
             ObligationKind::ReturnType => sprintf('The returned value can violate the declared return type `%s`.', $obligation->expression),
             ObligationKind::RequiresViolated => sprintf('The call to %s can violate its precondition #[Requires(\'%s\')].', $callee ?? 'the method', $obligation->expression),
             ObligationKind::UndefinedKey => sprintf(
@@ -530,6 +531,7 @@ final class VerifyContractRule implements Rule
             ObligationKind::MissingReturn => 'a return on every path',
             ObligationKind::InvalidEnumValue => sprintf('a valid backing value in `%s`', $obligation->expression),
             ObligationKind::InvalidCast => sprintf('a representable value in `%s`', $obligation->expression),
+            ObligationKind::InexactQuotient => sprintf('operands within 2 ** 53 in `%s`', $obligation->expression),
             ObligationKind::ReturnType => sprintf('the return type `%s`', $obligation->expression),
             ObligationKind::UndefinedKey => sprintf('an existing key in `%s`', $obligation->expression),
             ObligationKind::LoopBound => sprintf('the loop bound `%s`', $obligation->expression),

@@ -28,6 +28,8 @@ final class ScriptRenderer
           (ite (>= a 0)
                (ite (>= b 0) (div a b) (- (div a (- b))))
                (ite (>= b 0) (- (div (- a) b)) (div (- a) (- b)))))
+        (define-fun php_floordiv ((a Int) (b Int)) Int (ite (>= b 0) (div a b) (div (- a) (- b))))
+        (define-fun php_ceildiv ((a Int) (b Int)) Int (ite (>= b 0) (- (div (- a) b)) (- (div a (- b)))))
         (define-fun php_mod ((a Int) (b Int)) Int
           (ite (>= a 0) (mod a (php_abs b)) (- (mod (- a) (php_abs b)))))
         (define-fun php_int_to_string ((n Int)) String

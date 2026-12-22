@@ -60,6 +60,9 @@ use PHPStan\Type\VerbosityLevel;
  */
 final class ExpressionTranslator
 {
+    /** 2^53: every int from its opposite to it is a float without loss. */
+    private const EXACT_FLOAT_INT = 9007199254740992;
+
     private const UNION_REFUSAL = 'a union is otherwise supported as a parameter, a return value or a property, with === and match, and in operations that every one of its members supports.';
     private const STRING_TO_NUMBER = 'PHP\'s conversion of numeric strings (leading and trailing whitespace, exponents, \'12abc\' read as 12, rounding of the decimal digits) is not modelled. Convert the string where it enters the application, and give the verified method an int|float parameter, such as normalizeRate(int|float $rate).';
 
@@ -895,7 +898,7 @@ final class ExpressionTranslator
         }
 
         if ($left->sort->isInt() && $right->sort->isInt()) {
-            throw $this->reject($expr, 'The "/" operator on two ints yields an int when the division is exact and a float otherwise, which is not modelled: use intdiv() for a whole quotient, or convert one operand, as in (float) $a / $b, for a ratio.');
+            throw $this->reject($expr, 'The "/" operator on two ints yields an int when the division is exact and a float otherwise, which is not modelled: use intdiv() for a whole quotient, cast it at once, as in (int) ceil($a / $b) or (int) floor($a / $b), to round it, or convert one operand, as in (float) $a / $b, for a ratio.');
         }
 
 
@@ -1988,6 +1991,9 @@ final class ExpressionTranslator
         if ($name === 'array_key_exists') {
             return $this->arrayKeyExists($call, $arguments, $env, $pc);
         }
+        if ($name === 'trim') {
+            return $this->trim($call, $arguments, $env, $pc);
+        }
         if ($name === 'round') {
             return $this->round($call, $arguments, $env, $pc);
         }
@@ -2327,6 +2333,42 @@ final class ExpressionTranslator
         }
 
         return $rounded;
+    }
+
+    /**
+     * trim(): the characters it strips are read from its second argument, or are the default ones of the PHP versions
+     * the code can run on. PHP 8.6 added the form feed to them.
+     *
+     * @param list<Expr> $arguments
+     * @param array<string, Term> $env
+     */
+    private function trim(FuncCall $call, array $arguments, array $env, Term $pc): Term
+    {
+        if (count($arguments) === 0 || count($arguments) > 2) {
+            throw $this->reject($call, 'trim() takes one or two arguments.');
+        }
+        if (count($arguments) === 2) {
+            if (!$arguments[1] instanceof String_) {
+                throw $this->reject($call, sprintf('The characters that trim() strips must be a string literal, not `%s`.', $this->printer->prettyPrintExpr($arguments[1])));
+            }
+            $characters = $arguments[1]->value;
+            if (str_contains($characters, '..')) {
+                throw $this->reject($call, 'trim() reads ".." in the characters to strip as a range, such as "a..z", which is not modelled. Write each character.');
+            }
+        } else {
+            [$min, $max] = $this->encoding->phpVersions();
+            $characters = match (true) {
+                $max !== null && $max < 80600 => " \n\r\t\v\0",
+                $min !== null && $min >= 80600 => " \f\n\r\t\v\0",
+                default => throw $this->reject($call, sprintf(
+                    'trim() without its second argument also strips the form feed "\f" from PHP 8.6 on, and the code here can run on PHP %s. Write the characters, as in trim($s, " \n\r\t\v\0"), or give the PHP versions an upper bound in composer.json, such as "php": "~8.3.0 || ~8.4.0 || ~8.5.0".',
+                    self::versionRange($min, $max),
+                )),
+            };
+        }
+        $subject = $this->requireString($arguments[0], $this->translate($arguments[0], $env, $pc));
+
+        return $this->encoding->trimmed($subject, $characters);
     }
 
     private static function versionRange(?int $min, ?int $max): string
@@ -3418,7 +3460,65 @@ final class ExpressionTranslator
      */
     private function castToInt(Cast\Int_ $expr, array $env, Term $pc): Term
     {
-        return $this->castOperandToInt($expr, $this->translate($expr->expr, $env, $pc), $pc);
+        return $this->roundedQuotient($expr, $env, $pc)
+            ?? $this->castOperandToInt($expr, $this->translate($expr->expr, $env, $pc), $pc);
+    }
+
+    /**
+     * `(int) ceil($a / $b)`, `(int) floor($a / $b)` and `(int) ($a / $b)`, or null for any other cast.
+     *
+     * On two ints, `/` gives an int when the division is exact and the nearest float otherwise. With both operands
+     * within 2^53, they are converted without loss, and the nearest float of an inexact quotient is on the same side of
+     * every integer as the quotient: it is at least 1 / |$b| away from it, and rounding moves it by at most
+     * |$a / $b| / 2^53. The three expressions are then the exact quotient rounded up, down and toward zero. An
+     * obligation says that the operands are within 2^53; beyond, PHP can give a neighbour of the exact value.
+     *
+     * @param array<string, Term> $env
+     */
+    private function roundedQuotient(Cast\Int_ $expr, array $env, Term $pc): ?Term
+    {
+        $division = $expr->expr;
+        $rounding = null;
+        if (
+            $division instanceof FuncCall && $division->name instanceof Name && !$division->isFirstClassCallable()
+            && count($division->args) === 1 && $division->args[0] instanceof Arg && !$division->args[0]->unpack && $division->args[0]->name === null
+        ) {
+            $rounding = GlobalNames::globalFunction($this->lookups, $this->classes->namespace(), $division->name);
+            if ($rounding !== 'ceil' && $rounding !== 'floor') {
+                return null;
+            }
+            $division = $division->args[0]->value;
+        }
+        if (!$division instanceof BinaryOp\Div) {
+            return null;
+        }
+
+        $left = $this->translate($division->left, $env, $pc);
+        $right = $this->translate($division->right, $env, $pc);
+        if (!$left->sort->isInt() || !$right->sort->isInt()) {
+            $quotient = $this->division($division, $left, $right, $pc);
+            if ($rounding !== null) {
+                $quotient = $this->encoding->define('f', Smt::fpRound($rounding === 'ceil' ? 'RTP' : 'RTN', $this->toFloat($division, $quotient, $rounding . '() of a string')));
+            }
+
+            return $this->castOperandToInt($expr, $quotient, $pc);
+        }
+
+        $this->requireNonZero($division, $right, $pc);
+        $this->obligate(ObligationKind::InexactQuotient, $expr, $pc, Smt::all(
+            Smt::inRange($left, -self::EXACT_FLOAT_INT, self::EXACT_FLOAT_INT),
+            Smt::inRange($right, -self::EXACT_FLOAT_INT, self::EXACT_FLOAT_INT),
+        ));
+        if (!$this->isConstant($right)) {
+            $this->encoding->noteNonLinear('division', $this->printer->prettyPrintExpr($expr));
+        }
+        $function = match ($rounding) {
+            'ceil' => 'php_ceildiv',
+            'floor' => 'php_floordiv',
+            null => 'php_intdiv',
+        };
+
+        return $this->encoding->define('i', Smt::call($function, Sort::int(), $left, $right));
     }
 
     private function castOperandToInt(Cast\Int_ $expr, Term $operand, Term $pc): Term
