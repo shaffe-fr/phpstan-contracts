@@ -102,8 +102,13 @@ final class Encoding
     private ?int $assumptionBoundary = null;
     private readonly MapKeys $mapKeys;
 
+    private readonly DomainBuilder $domains;
+
     /** @var array<string, true> the maps defined from maps that have their key instances, by SMT text (see {@see self::registerMap()}) */
     private array $derivedMaps = [];
+
+    /** @var array<string, VarSpec> the element type of the input lists, by SMT text of the list (see {@see self::registerInput()}) */
+    private array $inputListElements = [];
 
     private readonly IntervalProver $intervals;
 
@@ -122,7 +127,8 @@ final class Encoding
 
     public function __construct()
     {
-        $this->mapKeys = new MapKeys(new DomainBuilder());
+        $this->domains = new DomainBuilder();
+        $this->mapKeys = new MapKeys($this->domains);
         $this->intervals = new IntervalProver();
     }
 
@@ -235,13 +241,17 @@ final class Encoding
 
     /**
      * Notes the input lists of ints whose elements have both bounds, which get the range
-     * lemma of `array_sum()` (see {@see self::requireListSum()}). Looks through records
+     * lemma of `array_sum()` (see {@see self::requireListSum()}), and the type of the elements of
+     * every input list (see {@see self::inputListElement()}). Looks through records
      * and array shapes, not through nullables or nested lists.
      */
     public function registerInput(Term $term, VarSpec $spec): void
     {
         switch ($spec->sort->kind) {
             case SortKind::List:
+                if ($spec->element !== null) {
+                    $this->inputListElements[$term->smt] = $spec->element;
+                }
                 if ($spec->element !== null && $spec->element->sort->isInt() && $spec->element->min !== null && $spec->element->max !== null) {
                     $this->boundedInputLists[] = [$term, $spec->element->min, $spec->element->max];
                     $this->intervals->boundElements($term->smt, $spec->element->min, $spec->element->max);
@@ -426,8 +436,30 @@ final class Encoding
         }
         $this->commands[] = '(assert ' . Smt::eq($symbol, $value)->smt . ')';
         $this->intervals->define($symbol->smt, $value->smt);
+        if (isset($this->inputListElements[$value->smt])) {
+            $this->inputListElements[$symbol->smt] = $this->inputListElements[$value->smt];
+        }
 
         return $symbol;
+    }
+
+    /**
+     * The type of the elements of a list that comes from the caller, or null for any other list. The domain of
+     * that type holds at every key below the count of the list: it is asserted as a quantifier over the keys.
+     */
+    public function inputListElement(Term $list): ?VarSpec
+    {
+        return $this->inputListElements[$list->smt] ?? null;
+    }
+
+    /**
+     * Asserts the domain of an element of an input list on the term that holds it, where `$guard` implies that its
+     * key is below the count. It is an instance of the quantifier of the domain of the list, so it is true of every
+     * call; Z3 does not always find it on its own when the element is only read through other symbols.
+     */
+    public function assertInputElement(VarSpec $element, Term $item, Term $guard): void
+    {
+        $this->assert(Smt::implies($guard, $this->domains->constraint($element, $item, true)));
     }
 
     /**

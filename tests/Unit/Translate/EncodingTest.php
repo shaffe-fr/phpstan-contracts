@@ -244,6 +244,26 @@ final class EncodingTest extends TestCase
         return $maps;
     }
 
+    public function testTheElementTypeOfAnInputListFollowsItsDefinitions(): void
+    {
+        $lines = Sort::list(Sort::string());
+        $cart = Sort::record(new RecordSort('App\\Cart', 'R_App_Cart', ['lines' => $lines], ['lines'], null));
+        $element = new VarSpec(Sort::string(), nonEmpty: true);
+        $encoding = new Encoding();
+        $input = $encoding->declareInput('cart', $cart);
+        $encoding->registerInput($input, new VarSpec($cart, fields: ['lines' => new VarSpec($lines, element: $element)]));
+
+        $iterated = $encoding->define('iter', Smt::field($input, 'lines'));
+        self::assertSame($element, $encoding->inputListElement($iterated));
+        self::assertNull($encoding->inputListElement($encoding->fresh('other', $lines)));
+
+        $item = $encoding->define('item', Smt::listItem($iterated, Smt::int(0)));
+        $more = $encoding->define('more', Smt::compare('<', Smt::int(0), Smt::listLength($iterated)));
+        $encoding->assertInputElement($element, $item, $more);
+        $commands = $encoding->commands();
+        self::assertSame(sprintf('(assert (or (not %s) (and (str.in_re %s (re.* (re.range "\u{0}" "\u{ff}"))) (> (str.len %s) 0))))', $more->smt, $item->smt, $item->smt), end($commands));
+    }
+
     public function testTwoClassesCannotShareASort(): void
     {
         $encoding = new Encoding();

@@ -650,7 +650,13 @@ final class StatementTranslator
                 if ($keyName !== null) {
                     $inside = $this->bind($keyName, Smt::int($k), $inside, $loop);
                 }
-                $inside = $this->bind($valueName, Smt::listItem($list, Smt::int($k)), $inside, $loop);
+                $item = Smt::listItem($list, Smt::int($k));
+                $element = $this->encoding->inputListElement($list);
+                if ($element !== null) {
+                    $item = $this->encoding->define('item', $item);
+                    $this->encoding->assertInputElement($element, $item, $more);
+                }
+                $inside = $this->bind($valueName, $item, $inside, $loop);
             }
 
             $this->frames[] = ['breaks' => [], 'continues' => []];
