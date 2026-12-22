@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhpstanContracts\Solver;
 
 use PhpstanContracts\Smt\SExpr;
+use RuntimeException;
 
 /**
  * Reading a Z3 answer: the `@@N` blocks of the output, one per check of the script.
@@ -88,7 +89,12 @@ final class Z3OutputParser
             return new SolverResult($verdict);
         }
 
-        $expressions = SExpr::parse(substr($block, strlen($match[0])));
+        try {
+            $expressions = SExpr::parse(substr($block, strlen($match[0])));
+        } catch (RuntimeException $unreadable) {
+            // A model cut by the end of the process must not stop the analysis: {@see self::parse()} drops it.
+            throw new SolverFailure('Z3 printed a model that cannot be read: ' . $this->excerpt($block), 0, $unreadable);
+        }
         $values = [];
         $pairs = $expressions[0] ?? [];
         if (is_array($pairs)) {
