@@ -69,6 +69,7 @@ Available in contracts:
 | class constants holding an array of them, read as a lookup table | `self::FACTORS[$unit] ?? 1.0`, `count(self::FACTORS)`, `isset(self::FACTORS[$unit])` |
 | `$this` in a method of an enum or a readonly data class | `implies($this === StockStatus::InStock, $result)`, `$this->onHand` |
 | property reads on a data class, `new` | `$result->totalCents`, `$cart->coupon->percent` |
+| calls of methods that a verified body can call, see [Calling a method in a contract](#calling-a-method-in-a-contract) | `implies($this->isFinal(), !$result)`, `$result->rank() > $this->rank()` |
 | `in_array($x, [a, b, c])`, `in_array($x, [a, b, c], true)` over a list literal or a class constant holding one | `in_array($this, [self::Administrator, self::Validator])` |
 | `in_array($x, $list, true)` over a `list<T>` (a variable, a property or a call result) | `in_array($sku, $blockedSkus, true)` |
 | `count($list)` | `count($result) <= count($amounts) + 1` |
@@ -98,6 +99,25 @@ PHP has no implication operator, so `implies($a, $b)` is provided. It means `!$a
 **`$this` in a contract** is the object the method is called on. It cannot change during the call, so it means the same thing in `#[Requires]` and in `#[Ensures]`.
 
 **Quotes.** The contract is a single-quoted PHP string, so write the string literals inside it with double quotes: `#[Ensures('$result === "EUR"')]`.
+
+### Calling a method in a contract
+
+A contract can call a method, so that a rule that the code already names is not written a second time:
+
+```php
+#[Requires('!$this->isFinal()')]
+#[Ensures('$result->rank() === $this->rank() + 1')]
+public function next(): self
+```
+
+The call is translated from the body of the method, exactly as a [call in a body](#calls-to-other-methods), with the same rules: the method that runs must be known (a static or private method, or one of an enum, a final class or a final method), its body must be in the supported subset, and it does not need a contract of its own. A private method can be called, since a contract is read in the class that declares the method.
+
+- **The contract must have a value.** An overflow, a missing key or an unmet `#[Requires]` inside the called method is reported on the line of the contract, such as `The call to Stage::next() can violate its precondition ...`. Guard the call as in the body: `implies($x >= 0, self::half($x) <= $x)`. A method that can throw is refused.
+- **An argument is a PHP value.** Contract arithmetic is mathematical, but not in what a call receives: `self::half($x + 1)` reports `contracts.overflow` when `$x + 1` can leave the `int` range.
+- **A method cannot be called in its own contract.** `#[Ensures('$result === $this->rank()')]` on `rank()` is refused as recursive.
+- **A loop in the called method** is unrolled up to its bound, and a method with such a contract is not proven for [lists of any length](#lists-of-any-length).
+
+A postcondition that calls a helper says that the two agree. If the helper is wrong, both are: state what the helper returns in its own contract.
 
 ### Conditions over every key of a list
 
@@ -249,7 +269,7 @@ Everything in the table in [the contract language](#the-contract-language) works
 | a called method marked `#[\Deprecated]` | `PhpstanContracts\Tests\Fixtures\CallFixture::deprecated() is #[\Deprecated]: calling it triggers E_USER_DEPRECATED, which runs the error handler.` |
 | a recursive call | `Recursive calls are not supported: Tree::depth() is already being translated.` |
 | a call to, or `new` of, a class declared more than once in its file under conditions, such as both branches of `if (PHP_VERSION_ID < 80300)`, or of a class one of whose parents, interfaces or traits is: PHPStan reflects the first declaration, PHP runs the one the condition picks. A class declared once, even inside an `if`, is accepted | `PhpstanContracts\Tests\Fixtures\CrossFile\Twice::value() cannot be verified: PhpstanContracts\Tests\Fixtures\CrossFile\Twice is declared more than once in .../Twice.php, under conditions that only running the file decides, so the body that runs is not known. Call a method of a class declared once.` For `new`: `Cannot instantiate TwiceData: it is declared more than once in .../Twice.php, under conditions that only running the file decides, so the constructor that runs is not known. Build a class declared once.` Through a parent: `... TwiceKid, through which it is called, is declared more than once in ...` and `Cannot instantiate TwiceLeaf: its parent class TwiceMiddle is declared more than once in ...` |
-| a method call in a contract | `Method calls are not supported in contract expressions yet.` |
+| a call in a contract of a method that can throw | `The call to Quantity::strictlyPositive() cannot be verified: throw is not supported in a method that a contract calls: the contract would have no value on that path.` |
 | a method call on anything but an enum case or a data object | `Method calls are only supported on enums and data classes, not on a string.` |
 | `new` on a class that is not a plain data class | `Cannot instantiate Percentage: its constructor contains logic, which is not verified.` |
 | `new` on a class whose constructor is private or protected and not accessible from the verified method | `Cannot instantiate Sealed: its constructor is not accessible here.` |

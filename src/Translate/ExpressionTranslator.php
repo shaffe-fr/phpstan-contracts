@@ -84,7 +84,13 @@ final class ExpressionTranslator
     private bool $tail = false;
 
     /**
-     * @param bool $isContract contract expressions use unbounded integer semantics, so overflow is not checked
+     * Whether this translates the receiver or an argument of a call in a contract. The called method takes PHP values,
+     * so there, unlike in the rest of the contract, integer arithmetic is PHP's and must not leave the int range.
+     */
+    private bool $inCall = false;
+
+    /**
+     * @param bool $isContract contract expressions use unbounded integer semantics, so overflow is not checked, but for what they pass to a call
      * @param int|null $fixedLine line reported for contract expressions, whose own line numbers are meaningless
      * @param list<string> $calls in an inlined method, the calls that lead to it from the verified method
      * @param string|null $statelessThis the class whose `$this` is a value without state: it can only be the receiver of a call
@@ -117,6 +123,10 @@ final class ExpressionTranslator
      */
     public function recordUnfinished(Term $path): void
     {
+        if ($this->isContract) {
+            // Only the encoding for lists of any length gets here, and it is given up: the unrolled one has the answer.
+            throw new VerificationRejected('A contract that calls a method with a loop is only proven by unrolling the loop.', $this->fixedLine ?? 0);
+        }
         $this->unfinished[] = $path;
     }
 
@@ -1722,7 +1732,7 @@ final class ExpressionTranslator
         if ($this->throws === null) {
             throw $this->reject($expr, match (true) {
                 $this->isContract => 'throw cannot appear in a contract.',
-                default => 'throw is not supported here.',
+                default => 'throw is not supported in a method that a contract calls: the contract would have no value on that path.',
             });
         }
         if (!$tail) {
@@ -1997,7 +2007,7 @@ final class ExpressionTranslator
     }
 
     /**
-     * Allowlist: a variable, $result, a property chain, an element read, a constant or a literal.
+     * Allowlist: a variable, $result, a property chain, an element read, a call of a method, a constant or a literal.
      * Anything else may hold integer arithmetic (also inside match arms, array items or
      * sums of a list), whose PHP type is not modelled in a contract.
      */
@@ -2014,6 +2024,10 @@ final class ExpressionTranslator
         }
         if ($expr instanceof Expr\StaticPropertyFetch) {
             return false;
+        }
+        if ($expr instanceof Expr\MethodCall || $expr instanceof StaticCall) {
+            // The value comes from a body, where an int that would overflow is reported.
+            return true;
         }
         return $expr instanceof ConstFetch || $expr instanceof ClassConstFetch
             || $expr instanceof Int_ || $expr instanceof Float_ || $expr instanceof String_;
@@ -2957,7 +2971,7 @@ final class ExpressionTranslator
             return $this->inline($expr, $this->statelessThis, $expr->name->toString(), null, false, $env, $pc, $tail, $this->statelessThis);
         }
 
-        $receiver = $this->translate($expr->var, $env, $pc);
+        $receiver = $this->forCall(fn (): Term => $this->translate($expr->var, $env, $pc));
         $className = match (true) {
             $receiver->sort->enum !== null => $receiver->sort->enum->className,
             $receiver->sort->record?->opaque !== null => throw $this->reject($expr, $receiver->sort->record->opaque),
@@ -2981,7 +2995,7 @@ final class ExpressionTranslator
             throw $this->reject($call, 'First-class callable syntax is not supported.');
         }
 
-        return $inliner->inline(
+        return $this->forCall(fn (): Term => $inliner->inline(
             $this,
             $this->classes->declaringClass(),
             $call,
@@ -2995,14 +3009,28 @@ final class ExpressionTranslator
             $pc,
             $tail,
             $statelessThis,
-        );
+        ));
+    }
+
+    /**
+     * Translates what a call reads from here, see {@see self::$inCall}.
+     *
+     * @param \Closure(): Term $translate
+     */
+    private function forCall(\Closure $translate): Term
+    {
+        $outer = $this->inCall;
+        $this->inCall = true;
+        try {
+            return $translate();
+        } finally {
+            $this->inCall = $outer;
+        }
     }
 
     private function requireInliner(Expr $call): MethodInliner
     {
-        return $this->inliner ?? throw $this->reject($call, $this->isContract
-            ? 'Method calls are not supported in contract expressions yet.'
-            : 'Method calls and instantiations are not part of the verified subset yet: side effects cannot be ruled out.');
+        return $this->inliner ?? throw $this->reject($call, 'Method calls and instantiations are not part of the verified subset yet: side effects cannot be ruled out.');
     }
 
     /**
@@ -3627,7 +3655,7 @@ final class ExpressionTranslator
     {
         $value = $this->encoding->define('t', $value);
 
-        if (!$this->isContract) {
+        if (!$this->isContract || $this->inCall) {
             $this->obligate(ObligationKind::Overflow, $at, $pc, Smt::inRange($value, PHP_INT_MIN, PHP_INT_MAX));
         }
 
@@ -4684,7 +4712,7 @@ final class ExpressionTranslator
 
         $this->encoding->requireListSum();
         $list = $this->encoding->define('list', $subject);
-        if (!$this->isContract) {
+        if (!$this->isContract || $this->inCall) {
             $this->obligate(ObligationKind::Overflow, $call, $pc, Smt::prefixSumsInRange($list));
         }
 

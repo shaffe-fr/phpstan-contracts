@@ -648,7 +648,7 @@ final class MethodInliner
         $loopBounds = LoopBounds::of($this->contracts->read($node)->requires, $body, $this->loopUnroll, $this->maxLoopUnroll);
         $view = $entry;
         foreach ($this->contracts->read($node)->requires as $clause) {
-            $contract = (new ExpressionTranslator($this->encoding, $this->types, $this->enums, $classes, $this->lookups, $this->loaded, true, $line, $thisRefusal, null, $calls))->withLoopBounds($loopBounds);
+            $contract = (new ExpressionTranslator($this->encoding, $this->types, $this->enums, $classes, $this->lookups, $this->loaded, true, $line, $thisRefusal, $this, $calls, null, $statelessThis))->withLoopBounds($loopBounds);
             $this->encoding->require(new Obligation(
                 ObligationKind::RequiresViolated,
                 $line,

@@ -122,7 +122,7 @@ Obligations are checked in order and **a checked obligation is assumed afterward
 
 Contracts go through the same translator as the body, so a contract can never mean something different from the code it describes. Two differences:
 
-- Arithmetic in a contract is unbounded, so no overflow check is generated for it.
+- Arithmetic in a contract is unbounded, so no overflow check is generated for it, except in the receiver and the arguments of a call: the called method takes PHP values, and its body is translated in place with its own checks.
 - `$result` refers to the returned value, and parameters refer to their values on entry.
 
 The first check, `@@0`, expects `sat`. It asks whether any input satisfies the parameter types and every `#[Requires]`, and it is the only check that does not look at the body. If the answer is `unsat`, the preconditions contradict each other and every other check would pass for the wrong reason, so the extension reports `contracts.contradictoryRequires`. If the answer is `unknown`, the extension cannot tell, and it reports `contracts.unknown` on the method line next to the results of the other checks, since every proof among them may be vacuous.
