@@ -102,6 +102,9 @@ final class Encoding
     private ?int $assumptionBoundary = null;
     private readonly MapKeys $mapKeys;
 
+    /** @var array<string, true> the maps defined from maps that have their key instances, by SMT text (see {@see self::registerMap()}) */
+    private array $derivedMaps = [];
+
     private readonly IntervalProver $intervals;
 
     /** @var array<string, list<string>> the keys, in the order written, of the array shapes that are exactly a literal, by SMT text */
@@ -308,14 +311,7 @@ final class Encoding
 
     public function fresh(string $hint, Sort $sort): Term
     {
-        if ($sort->containsNull()) {
-            throw new LogicException('A value whose type contains the null literal type cannot be declared: ' . $sort->describe());
-        }
-        $this->registerSort($sort);
-
-        $name = preg_replace('/[^A-Za-z0-9_]/', '_', $hint) . '@' . ++$this->counter;
-        $this->commands[] = sprintf('(declare-const %s %s)', $name, $sort->smt);
-        $term = Smt::symbol($name, $sort);
+        $term = $this->declare($hint, $sort);
         if ($sort->isMap()) {
             $this->registerMap($term);
         }
@@ -324,14 +320,46 @@ final class Encoding
     }
 
     /**
+     * A fresh map that only fills the cells of a map literal that no PHP code reads (see {@see Smt::mapLiteral()}):
+     * it is not a PHP array, so it gets no key instance.
+     */
+    public function freshLiteralBase(Sort $map): Term
+    {
+        if (!$map->isMap()) {
+            throw new LogicException('Expected a map sort, got ' . $map->describe() . '.');
+        }
+
+        return $this->declare('base', $map);
+    }
+
+    private function declare(string $hint, Sort $sort): Term
+    {
+        if ($sort->containsNull()) {
+            throw new LogicException('A value whose type contains the null literal type cannot be declared: ' . $sort->describe());
+        }
+        $this->registerSort($sort);
+
+        $name = preg_replace('/[^A-Za-z0-9_]/', '_', $hint) . '@' . ++$this->counter;
+        $this->commands[] = sprintf('(declare-const %s %s)', $name, $sort->smt);
+
+        return Smt::symbol($name, $sort);
+    }
+
+    /**
      * Tells the encoding that a map term exists, so that the link between its keys and their
      * positions is asserted for every key term of the method (see {@see MapKeys}). `$input` is
      * the type of a map that comes from the caller, whose key and value domains then hold at
      * every key too; `$guard` is the condition under which the term is a real map (a map inside a
      * nullable is only one when the nullable is set).
+     *
+     * A map defined as a literal, a write or a choice between maps that already have their instances needs none
+     * of its own: its definition carries them over, at every key (see {@see self::define()}).
      */
     public function registerMap(Term $map, ?VarSpec $input = null, ?Term $guard = null): void
     {
+        if ($input === null && isset($this->derivedMaps[$map->smt])) {
+            return;
+        }
         foreach ($this->mapKeys->addMap($map, $input, $guard) as $instance) {
             $this->assert($instance);
         }
@@ -390,11 +418,34 @@ final class Encoding
             return $value;
         }
 
-        $symbol = $this->fresh($hint, $value->sort);
+        if ($value->sort->isMap() && $this->carriesKeyInstances($value)) {
+            $symbol = $this->declare($hint, $value->sort);
+            $this->derivedMaps[$symbol->smt] = true;
+        } else {
+            $symbol = $this->fresh($hint, $value->sort);
+        }
         $this->commands[] = '(assert ' . Smt::eq($symbol, $value)->smt . ')';
         $this->intervals->define($symbol->smt, $value->smt);
 
         return $symbol;
+    }
+
+    /**
+     * Whether a map value is built only from maps whose key instances are asserted, so that its own follow from its
+     * definition: a literal sets every position it has, and a write or a choice keeps the positions of its sources.
+     */
+    private function carriesKeyInstances(Term $value): bool
+    {
+        if ($value->mapSources === null) {
+            return false;
+        }
+        foreach ($value->mapSources as $source) {
+            if (!isset($this->derivedMaps[$source]) && !$this->mapKeys->hasMap($source)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public function assert(Term $term): void

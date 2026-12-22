@@ -3902,7 +3902,7 @@ final class ExpressionTranslator
         $map = Sort::map(Sort::int(), $valueSort);
         $keyTerms = array_map(static fn (int $key): Term => Smt::int($key), $keys);
         $coerced = array_map(fn (Term $value): Term => $this->coerce($expr, $value, $valueSort), $values);
-        $term = $this->encoding->define('map', Smt::mapLiteral($map, $keyTerms, $coerced, $this->encoding->fresh('base', $map)));
+        $term = $this->encoding->define('map', Smt::mapLiteral($map, $keyTerms, $coerced, $this->encoding->freshLiteralBase($map)));
         foreach ($keyTerms as $key) {
             $this->encoding->registerKey($key);
         }
@@ -4362,7 +4362,7 @@ final class ExpressionTranslator
         $map = Sort::map(Sort::string(), $valueSort);
         $keys = array_map(static fn (string $key): Term => Smt::stringLiteral($key), $order);
         $values = array_map(fn (Term $field): Term => $this->coerce($at, $field, $valueSort), $fields);
-        $term = $this->encoding->define('map', Smt::mapLiteral($map, $keys, $values, $this->encoding->fresh('base', $map)));
+        $term = $this->encoding->define('map', Smt::mapLiteral($map, $keys, $values, $this->encoding->freshLiteralBase($map)));
         foreach ($keys as $key) {
             $this->encoding->registerKey($key);
         }
@@ -4375,7 +4375,7 @@ final class ExpressionTranslator
      */
     private function emptyMapOf(Sort $map): Term
     {
-        return $this->encoding->define('map', Smt::emptyMapOf($map, $this->encoding->fresh('base', $map)));
+        return $this->encoding->define('map', Smt::emptyMapOf($map, $this->encoding->freshLiteralBase($map)));
     }
 
     /**

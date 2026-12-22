@@ -184,9 +184,19 @@ final class Smt
             return $else;
         }
 
+        $sources = null;
+        if ($then->sort->isMap()) {
+            $thenSources = $then->atomic ? [$then->smt] : $then->mapSources;
+            $elseSources = $else->atomic ? [$else->smt] : $else->mapSources;
+            if ($thenSources !== null && $elseSources !== null) {
+                $sources = array_values(array_unique([...$thenSources, ...$elseSources]));
+            }
+        }
+
         return new Term(
             '(ite ' . $condition->smt . ' ' . $then->smt . ' ' . $else->smt . ')',
             $then->sort,
+            mapSources: $sources,
         );
     }
 
@@ -604,7 +614,7 @@ final class Smt
             $valuesOf = sprintf('(store %s %s %s)', $valuesOf, $literal->smt, $values[$position]->smt);
         }
 
-        return new Term(sprintf('(mk_%s %d %s %s %s)', $map->smt, count($keys), $keysOf, $positions, $valuesOf), $map);
+        return new Term(sprintf('(mk_%s %d %s %s %s)', $map->smt, count($keys), $keysOf, $positions, $valuesOf), $map, mapSources: []);
     }
 
     /**
@@ -636,6 +646,7 @@ final class Smt
                 $value->smt,
             ),
             $map->sort,
+            mapSources: $map->atomic ? [$map->smt] : null,
         );
     }
 

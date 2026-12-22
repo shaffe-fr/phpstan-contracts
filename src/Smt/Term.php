@@ -18,6 +18,14 @@ final readonly class Term
          * @var list<Term>|null
          */
         public ?array $components = null,
+        /**
+         * For a map built only by {@see Smt::mapLiteral()}, {@see Smt::mapPut()} and {@see Smt::ite()} on map atoms,
+         * the SMT text of those atoms, so that the encoding knows the key instances of the map follow from theirs
+         * (see {@see \PhpstanContracts\Translate\MapKeys}). Null for any other term.
+         *
+         * @var list<string>|null
+         */
+        public ?array $mapSources = null,
     ) {
     }
 

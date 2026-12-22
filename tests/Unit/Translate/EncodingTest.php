@@ -199,6 +199,51 @@ final class EncodingTest extends TestCase
         self::assertStringNotContainsString('half@2', $lemmas[0]);
     }
 
+    public function testAMapBuiltFromMapsThatHaveTheirKeyInstancesGetsNoneOfItsOwn(): void
+    {
+        $map = Sort::map(Sort::string(), Sort::int());
+        $encoding = new Encoding();
+        $input = $encoding->declareInput('m', $map);
+        $encoding->registerMap($input);
+        $key = $encoding->define('key', Smt::symbol('k', Sort::string()));
+        $encoding->registerKey($key);
+
+        $written = $encoding->define('map', Smt::mapPut($input, $key, Smt::int(1)));
+        $literal = $encoding->define('map', Smt::mapLiteral($map, [Smt::stringLiteral('a')], [Smt::int(2)], $encoding->freshLiteralBase($map)));
+        $chosen = $encoding->define('map', Smt::ite(Smt::symbol('c', Sort::bool()), $written, $literal));
+        $encoding->registerMap($written);
+        $encoding->registerMap($chosen);
+        $encoding->registerKey(Smt::stringLiteral('b'));
+
+        self::assertSame(['m@1', 'm@1'], self::mapsWithKeyInstances($encoding), 'the input, at each of its two keys; the write, the literal, its base and the choice have none');
+    }
+
+    public function testAMapReadFromAnotherValueGetsItsKeyInstances(): void
+    {
+        $map = Sort::map(Sort::string(), Sort::int());
+        $encoding = new Encoding();
+        $lists = $encoding->declareInput('lists', Sort::list($map));
+        $element = $encoding->define('map', Smt::listItem($lists, Smt::int(0)));
+        $encoding->registerKey($encoding->define('key', Smt::symbol('k', Sort::string())));
+
+        self::assertSame([$element->smt], self::mapsWithKeyInstances($encoding), 'an element of a list of maps is not built from a map of the method');
+    }
+
+    /**
+     * @return list<string> the map of each key instance asserted, in order
+     */
+    private static function mapsWithKeyInstances(Encoding $encoding): array
+    {
+        $maps = [];
+        foreach ($encoding->commands() as $command) {
+            if (preg_match('/^\(assert \(or \(not \(>= \(select \(Map_\w+_pos (\S+)\) /', $command, $match) === 1) {
+                $maps[] = $match[1];
+            }
+        }
+
+        return $maps;
+    }
+
     public function testTwoClassesCannotShareASort(): void
     {
         $encoding = new Encoding();

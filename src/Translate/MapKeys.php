@@ -27,7 +27,8 @@ use PhpstanContracts\Smt\Term;
  * formula observes, so it is a genuine set of PHP arrays: no counterexample is spurious.
  *
  * Each new map is paired with every key of its key sort already registered, and each new key with every
- * map, each pair once. The caller asserts the terms returned.
+ * map, each pair once. The caller asserts the terms returned. A map that the method builds from maps that
+ * have their instances is not registered at all: its definition carries them (see {@see Encoding::define()}).
  */
 final class MapKeys
 {
@@ -48,6 +49,14 @@ final class MapKeys
 
     public function __construct(private readonly DomainBuilder $domains)
     {
+    }
+
+    /**
+     * Whether the instances of a map term are asserted, at every key of the method.
+     */
+    public function hasMap(string $smt): bool
+    {
+        return isset($this->maps[$smt]);
     }
 
     /**
