@@ -136,9 +136,12 @@ final class Encoding
 
     /**
      * @param Induction|null $induction translates the loops without a bound as one arbitrary iteration, null to unroll them
+     * @param NullVariables $nulls the types found for the variables that start as null
      */
-    public function __construct(public readonly ?Induction $induction = null)
-    {
+    public function __construct(
+        public readonly ?Induction $induction = null,
+        public readonly NullVariables $nulls = new NullVariables(),
+    ) {
         $this->domains = new DomainBuilder();
         $this->mapKeys = new MapKeys($this->domains);
         $this->intervals = new IntervalProver();

@@ -608,7 +608,20 @@ public static function unchecked(?int $percent): int
 Nullables.php:79: Expected a number (int or float) but got ?int, which may be null here: check it first with `!== null`, `isset()` or `??`.
 ```
 
-`null` on its own needs a type to give it. `$x = null;` for a variable that does not exist yet is rejected, because the verified subset has no way to know what the variable will hold later: `Cannot infer a type for $x from null; assign a value of the type it will hold, or give a nullable parameter.`
+A variable can start as `null`. Its type comes from the first other value that it receives, so `$best` is a `?int` here:
+
+```php
+$best = null;
+foreach ($prices as $price) {
+    if ($best === null || $price < $best) {
+        $best = $price;
+    }
+}
+
+return $best;
+```
+
+A variable that never receives another value has no type, and is rejected: `Cannot infer a type for $x from null; assign a value of the type it will hold, or give a nullable parameter.` When something else is refused before that value is found, the message goes on with it. `[]` does not give a type either.
 
 ### Real nullable bugs
 

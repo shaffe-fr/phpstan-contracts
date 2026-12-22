@@ -163,6 +163,10 @@ final class ExpressionTranslator
     {
         $tail = $this->tail;
         $this->tail = false;
+        if ($pc->isFalse() && $this->encoding->nulls->isSearching()) {
+            // `$best === null || $x > $best` with a $best that is only null: no value is needed, and this encoding is thrown away.
+            return Smt::never();
+        }
 
         return match (true) {
             $expr instanceof Int_ => Smt::int($expr->value),
@@ -251,6 +255,9 @@ final class ExpressionTranslator
     public function translateBoolean(Expr $expr, array $env, Term $pc): Term
     {
         $term = $this->translate($expr, $env, $pc);
+        if ($term->sort->isNever() && $pc->isFalse() && $this->encoding->nulls->isSearching()) {
+            return Smt::bool(false);
+        }
         if ($term->sort->isInt() && !$this->isContract) {
             // An int is true exactly when it is not 0: no other value of the type is false, unlike "0", 0.0, NAN or [].
             // A contract is written for the reader, and must say what it compares.
@@ -1582,6 +1589,10 @@ final class ExpressionTranslator
             $matches = [];
             foreach ($arm->conds as $condition) {
                 $candidate = $this->translate($condition, $remainingEnv, $remaining);
+                if ($candidate->sort->isNever() && $remaining->isFalse() && $this->encoding->nulls->isSearching()) {
+                    $matches[] = Smt::bool(false);
+                    continue;
+                }
                 $this->requireStableIntegerType($expr, $expr->cond, $subject->sort, $condition, $candidate->sort);
                 $matches[] = $this->identical($expr, $subject, $candidate);
             }

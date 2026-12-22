@@ -44,6 +44,7 @@ final class MemoDisciplineTest extends TestCase
         'PhpstanContracts\Translate\MapKeys',
         'PhpstanContracts\Translate\MethodInliner',
         'PhpstanContracts\Translate\NameContext',
+        'PhpstanContracts\Translate\NullVariables',
         'PhpstanContracts\Translate\StatementTranslator',
         'PhpstanContracts\Translate\ThrowPolicy',
     ];

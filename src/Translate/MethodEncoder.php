@@ -7,6 +7,7 @@ namespace PhpstanContracts\Translate;
 use PhpstanContracts\Contract\ContractReader;
 use PhpstanContracts\Contract\MethodContract;
 use PhpstanContracts\Exception\LoopStateChanged;
+use PhpstanContracts\Exception\VariableTypeFound;
 use PhpstanContracts\Exception\VerificationRejected;
 use PhpstanContracts\Smt\Smt;
 use PhpstanContracts\Smt\Sort;
@@ -47,21 +48,39 @@ final class MethodEncoder
      */
     public function encode(InClassMethodNode $node, Scope $scope, MethodContract $contract): Encoding
     {
-        $encoding = $this->encodeOnce($node, $scope, $contract, null);
+        $nulls = new NullVariables();
+        $encoding = $this->encodeWithTypes($node, $scope, $contract, null, $nulls);
         if ($encoding->hasUnboundedLoop) {
-            $encoding->anyLength = $this->encodeAnyLength($node, $scope, $contract);
+            $encoding->anyLength = $this->encodeAnyLength($node, $scope, $contract, $nulls);
         }
 
         return $encoding;
     }
 
-    private function encodeAnyLength(InClassMethodNode $node, Scope $scope, MethodContract $contract): ?Encoding
+    /**
+     * Encodes the method again each time the type of a variable that starts as null is found.
+     */
+    private function encodeWithTypes(InClassMethodNode $node, Scope $scope, MethodContract $contract, ?Induction $induction, NullVariables $nulls): Encoding
+    {
+        for ($attempt = 0; $attempt < NullVariables::MAX_ENCODINGS; ++$attempt) {
+            $nulls->restart();
+            $induction?->restart();
+            try {
+                return $this->encodeOnce($node, $scope, $contract, $induction, $nulls);
+            } catch (VariableTypeFound) {
+                continue;
+            }
+        }
+
+        throw new VerificationRejected(sprintf('More than %d variables start as null; split the method.', NullVariables::MAX_ENCODINGS - 1), $node->getOriginalNode()->getStartLine());
+    }
+
+    private function encodeAnyLength(InClassMethodNode $node, Scope $scope, MethodContract $contract, NullVariables $nulls): ?Encoding
     {
         $induction = new Induction();
         for ($attempt = 0; $attempt < Induction::MAX_ENCODINGS; ++$attempt) {
-            $induction->restart();
             try {
-                return $this->encodeOnce($node, $scope, $contract, $induction);
+                return $this->encodeWithTypes($node, $scope, $contract, $induction, $nulls);
             } catch (LoopStateChanged) {
                 continue;
             } catch (VerificationRejected) {
@@ -73,10 +92,10 @@ final class MethodEncoder
         return null;
     }
 
-    private function encodeOnce(InClassMethodNode $node, Scope $scope, MethodContract $contract, ?Induction $induction): Encoding
+    private function encodeOnce(InClassMethodNode $node, Scope $scope, MethodContract $contract, ?Induction $induction, NullVariables $nulls): Encoding
     {
         $method = $node->getOriginalNode();
-        $encoding = new Encoding($induction);
+        $encoding = new Encoding($induction, $nulls);
         $encoding->setPhpVersions(...self::phpVersions($scope));
         // PHP has compiled the files of the verified class and its ancestors, and declared those classes.
         $loaded = LoadedFiles::of($scope->getClassReflection());
@@ -220,7 +239,7 @@ final class MethodEncoder
         $body = new ExpressionTranslator($encoding, $this->types, $this->enums, $classes, $this->lookups, $loaded, false, null, $thisRefusal, $inliner, [], $policy, $statelessThis);
         $loopBounds = LoopBounds::of($contract->requires, $body, $this->loopUnroll, $this->maxLoopUnroll);
         $statements = new StatementTranslator($body, $encoding, $resultSpec->sort, $loopBounds, $entry);
-        $final = $statements->execute($method->stmts ?? [], (new State($entry, Smt::bool(true)))->withView($view));
+        $final = $statements->executeMethod($method->stmts ?? [], (new State($entry, Smt::bool(true)))->withView($view));
 
         if (!$final->reached->isFalse()) {
             $encoding->addObligation(new Obligation(

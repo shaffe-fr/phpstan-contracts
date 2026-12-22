@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace PhpstanContracts\Translate;
 
+use PhpstanContracts\Exception\InliningLimitExceeded;
+use PhpstanContracts\Exception\VerificationRejected;
 use PhpstanContracts\Smt\Smt;
 use PhpstanContracts\Smt\Sort;
 use PhpstanContracts\Smt\Term;
@@ -50,6 +52,13 @@ final class StatementTranslator
      * @var list<array{breaks: list<State>, continues: list<State>}>
      */
     private array $frames = [];
+
+    /**
+     * The places where a variable of which only `null` is known received it, see {@see NullVariables}.
+     *
+     * @var array<string, list<array{string, Node}>> by variable
+     */
+    private array $nullPlaces = [];
 
     private readonly Standard $printer;
 
@@ -105,9 +114,39 @@ final class StatementTranslator
     }
 
     /**
+     * Executes the whole body of a method.
+     *
      * @param array<Stmt> $statements
      */
-    public function execute(array $statements, State $state): State
+    public function executeMethod(array $statements, State $state): State
+    {
+        try {
+            $final = $this->execute($statements, $state);
+        } catch (InliningLimitExceeded $exceeded) {
+            throw $exceeded;
+        } catch (VerificationRejected $rejected) {
+            throw $this->nullPlaces === [] ? $rejected : $this->untypedNull($rejected);
+        }
+
+        return $this->nullPlaces === [] ? $final : throw $this->untypedNull(null);
+    }
+
+    /**
+     * Why a variable that starts as `null` has no type: nothing else is assigned to it, or what is could not be reached.
+     */
+    private function untypedNull(?VerificationRejected $cause): VerificationRejected
+    {
+        $name = array_key_first($this->nullPlaces) ?? throw new \LogicException('No variable is null.');
+        [, $at] = $this->nullPlaces[$name][0];
+
+        return $this->expressions->reject($at, sprintf('Cannot infer a type for $%s from null; assign a value of the type it will hold, or give a nullable parameter.', $name)
+            . ($cause === null ? '' : ' Its type was looked for in the other values that it receives, up to: ' . $cause->getMessage()));
+    }
+
+    /**
+     * @param array<Stmt> $statements
+     */
+    private function execute(array $statements, State $state): State
     {
         foreach ($statements as $statement) {
             if ($state->reached->isFalse()) {
@@ -343,8 +382,23 @@ final class StatementTranslator
             $term = $this->expressions->coerce($at, $term, $previous->sort->isNullable() && $previous->sort->inner !== null ? $previous->sort->inner : $previous->sort);
         }
 
-        if ($previous === null && $term->sort->isNull()) {
-            throw $this->expressions->reject($at, sprintf('Cannot infer a type for $%s from null; assign a value of the type it will hold, or give a nullable parameter.', $name));
+        if ($term->sort->isNull() && ($previous === null || $previous->sort->isNull())) {
+            $place = implode('|', [$this->calls[count($this->calls) - 1] ?? '', $at->getStartFilePos(), $name]);
+            $sort = $this->encoding->nulls->sortOf($place);
+            if ($sort === null) {
+                $this->encoding->nulls->search();
+                $this->nullPlaces[$name][] = [$place, $at];
+
+                return $this->stopThrownPaths($state->withVariable($name, $term));
+            }
+            $term = $this->expressions->coerce($at, $term, $sort);
+            $previous = null;
+        }
+        if ($previous !== null && $previous->sort->isNull()) {
+            if ($term->sort->isEmptyList() || $term->sort->containsNull()) {
+                throw $this->expressions->reject($at, sprintf('the %s assigned to $%s has no type of its own.', $term->sort->describe(), $name));
+            }
+            $this->encoding->nulls->found(array_column($this->nullPlaces[$name] ?? [], 0), $term->sort->isNullable() ? $term->sort : Sort::nullable($term->sort));
         }
 
         // `[]` has no type until it meets the list it is assigned to, or gives the variable that holds it one.

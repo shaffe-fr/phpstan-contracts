@@ -220,7 +220,7 @@ A contract on a method without a body, in an interface or on an abstract method,
 | `unset($list[$i])`, `unset($map[$key])` | `unset() is not supported: removing a key is not modelled. Build the array without that key.` |
 | a bare `return;` | `A bare return is not supported: verified methods must return a value.` |
 | a variable that changes type | `Variable $x changes type from int to bool.` |
-| `$x = null;` for a variable with no type yet | `Cannot infer a type for $x from null; assign a value of the type it will hold, or give a nullable parameter.` |
+| `$x = null;` for a variable that receives no other value, see [Nullable types](types.md#nullable-values) | `Cannot infer a type for $x from null; assign a value of the type it will hold, or give a nullable parameter.` |
 | a variable read before it is defined on every path | `Variable $x is not defined at this point.` |
 
 ### Expressions

@@ -662,7 +662,7 @@ final class MethodInliner
 
         $returns = new InlinedReturns();
         $statements = new StatementTranslator($body, $this->encoding, $resultSort, $loopBounds, $entry, $calls, $returns);
-        $final = $statements->execute($node->stmts ?? [], (new State($entry, $pc))->withView($view));
+        $final = $statements->executeMethod($node->stmts ?? [], (new State($entry, $pc))->withView($view));
 
         if (!$final->reached->isFalse()) {
             $this->encoding->addObligation(new Obligation(ObligationKind::MissingReturn, $line, '', $final->reached, Smt::bool(false), $calls));
