@@ -982,7 +982,7 @@ A list shape whose keys are `0` to `n - 1`, such as `array{?string, ?string}`, i
 | `[]`, `[$a, $b]`, `[...$list, $x]`, `[...$first, ...$second]` | A literal whose elements have the same type; `[1, null]` is a `list<?int>`. A spread must be a list. |
 | `$list[] = $x;` on a list built in the method | Copy-on-write, like PHP: another variable that held the same list keeps its elements. |
 | `in_array($x, $list, true)` | One `===` per element: `NAN` is never found and `-0.0` matches `0.0`, as in PHP. Without `strict: true`, the needle must be an `int`, a `float`, a `bool` or an enum case. |
-| `foreach ($list as $item)`, `foreach ($list as $i => $item)` | By value, with `break`, `continue`, `return` and `$out[] = $x` in the body. The proof unrolls the loop up to a bound that a `#[Requires('count($list) <= 20')]` gives, and `contracts.loopBound` says when a list can have more elements. See [Loops](writing-contracts.md#loops). |
+| `foreach ($list as $item)`, `foreach ($list as $i => $item)` | By value, with `break`, `continue`, `return` and `$out[] = $x` in the body. The proof unrolls the loop up to a bound that a `#[Requires('count($list) <= 20')]` gives, or proves it for any length when no iteration depends on the ones before; `contracts.loopBound` says when neither covers the list. See [Loops](writing-contracts.md#loops). |
 | `array_sum($list)` on a `list<int>` | In the body, PHP's sum, with a `contracts.overflow` check on every partial sum because PHP turns the sum into a float when one leaves the `int` range. In a contract, the mathematical sum. |
 | `$a === $b`, `!==`, `match ($list)` on lists of `int`, `bool`, `string`, enum cases and their nullable versions | The same count, and identical elements in the same order. |
 | passing a list to a called method, returning it, a list in a property or in an array shape | The element type must be the same on both sides. |
@@ -1297,7 +1297,7 @@ Rejected, each with a message that says what to write instead:
 
 ### Iterating a map
 
-`foreach ($map as $value)` and `foreach ($map as $key => $value)` visit the keys in the order they were inserted, as PHP does, with the same bound as a loop over a list: `#[Requires('count($basesByRate) <= 4')]`, or the default of `contracts.loopUnroll`, and a `contracts.loopBound` obligation where the map can have more keys. Rounding the VAT once per rate, then adding the amounts, is proven:
+`foreach ($map as $value)` and `foreach ($map as $key => $value)` visit the keys in the order they were inserted, as PHP does, with the same bound as a loop over a list: `#[Requires('count($basesByRate) <= 4')]`, or the default of `contracts.loopUnroll`, and a `contracts.loopBound` obligation where the map can have more keys and the [proof for any length](writing-contracts.md#lists-of-any-length) fails. Rounding the VAT once per rate, then adding the amounts, is proven:
 
 ```php
 /**

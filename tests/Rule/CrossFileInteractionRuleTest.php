@@ -29,7 +29,7 @@ final class CrossFileInteractionRuleTest extends RuleFixtureTestCase
                 'costlySplitInACallee' => [],
                 'boundedLoopInACallee' => [],
                 // Reported at the call, which is in this file, not at the foreach of the callee.
-                'unboundedLoopInACallee' => ['contracts.loopBound: The proof unrolls this foreach up to 10 iterations, and $cents can have more. This is a limit of the proof, not a bug in the code. If the real maximum is known, add #[Requires(\'count($cents) <= 50\')]; otherwise raise contracts.loopUnroll, in the call to ' . self::CALLEES . '::unboundedSum().'],
+                'unboundedLoopInACallee' => ['contracts.loopBound: The proof unrolls this foreach up to 10 iterations, and $cents can have more. This is a limit of the proof, not a bug in the code. If the real maximum is known, add #[Requires(\'count($cents) <= 50\')]; otherwise raise contracts.loopUnroll. The proof for a list of any length failed. It takes one iteration on its own, and knows only the type of $total when it starts, in the call to ' . self::CALLEES . '::unboundedSum().'],
                 'nonLinearCallee' => [],
                 'factoryOfAnotherFile' => [],
                 'calleeThrowsThroughAFactory' => [],

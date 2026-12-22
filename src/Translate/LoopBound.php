@@ -20,6 +20,12 @@ final readonly class LoopBound
         public bool $nameable,
         /** The contract function that is expanded over the keys of the list, such as all(), or null for a foreach. */
         public ?string $function = null,
+        /**
+         * The variables that an iteration receives from the one before, for a list that nothing bounds, or null.
+         *
+         * @var list<string>|null
+         */
+        public ?array $carried = null,
     ) {
     }
 }

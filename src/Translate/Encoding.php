@@ -125,7 +125,19 @@ final class Encoding
     /** The command count when {@see self::$roundAlgorithm} was declared. */
     private int $roundAlgorithmBoundary = 0;
 
-    public function __construct()
+    /**
+     * The encoding of the same method for lists of any length, when a loop has no bound and the method could be
+     * encoded that way. Its proof makes this one needless; when it fails, this one says what the method does.
+     */
+    public ?Encoding $anyLength = null;
+
+    /** Whether a loop is over a list that nothing bounds, so that unrolling it cannot cover every list. */
+    public bool $hasUnboundedLoop = false;
+
+    /**
+     * @param Induction|null $induction translates the loops without a bound as one arbitrary iteration, null to unroll them
+     */
+    public function __construct(public readonly ?Induction $induction = null)
     {
         $this->domains = new DomainBuilder();
         $this->mapKeys = new MapKeys($this->domains);
@@ -444,7 +456,29 @@ final class Encoding
     }
 
     /**
-     * The type of the elements of a list that comes from the caller, or null for any other list. The domain of
+     * A value of which only the type is known: what a variable holds when an arbitrary iteration of a loop starts, or
+     * when the loop ends. Only what is true of every value of the type is asserted, so whatever the rest of the script
+     * says, the value a real run has is still possible.
+     */
+    public function anyValue(string $hint, Sort $sort): Term
+    {
+        $value = $this->fresh($hint, $sort);
+        $spec = DomainBuilder::anyValueOf($sort);
+        if ($spec !== null) {
+            $this->assert($this->domains->constraint($spec, $value, true));
+            if ($sort->isMap()) {
+                $this->registerMap($value, $spec);
+            }
+            if ($sort->isList() && $spec->element !== null) {
+                $this->inputListElements[$value->smt] = $spec->element;
+            }
+        }
+
+        return $value;
+    }
+
+    /**
+     * The type of the elements of a list that comes from the caller, or of one of {@see self::anyValue()}, or null for any other list. The domain of
      * that type holds at every key below the count of the list: it is asserted as a quantifier over the keys.
      */
     public function inputListElement(Term $list): ?VarSpec
@@ -453,7 +487,7 @@ final class Encoding
     }
 
     /**
-     * Asserts the domain of an element of an input list on the term that holds it, where `$guard` implies that its
+     * Asserts the domain of an element of such a list on the term that holds it, where `$guard` implies that its
      * key is below the count. It is an instance of the quantifier of the domain of the list, so it is true of every
      * call; Z3 does not always find it on its own when the element is only read through other symbols.
      */

@@ -581,6 +581,30 @@ The body is translated once per iteration, up to a bound `N`, and each iteration
 
 A `foreach` always ends, since a list is finite, so no termination argument is needed.
 
+### Lists of any length
+
+A loop over a list that no `#[Requires]` bounds is first tried another way, which covers every length and needs no annotation. The body is translated once, as one arbitrary iteration: a position somewhere in the list, and variables of which only the type is known. What holds there holds in every iteration, so when every check of the method passes, the method is proven for lists of any length and nothing is reported. This finds the position of an amount in a list of any length:
+
+```php
+#[Ensures('$result >= -1 && $result < count($amounts)')]
+#[Ensures('implies(count($amounts) === 0, $result === -1)')]
+#[Ensures('implies($result >= 0, $amounts[$result] === $wanted)')]
+public static function positionOf(array $amounts, int $wanted): int
+{
+    foreach ($amounts as $i => $amount) {
+        if ($amount === $wanted) {
+            return $i;
+        }
+    }
+
+    return -1;
+}
+```
+
+It suits a loop whose result does not depend on what the iterations before it computed: the first element that matches, the first refusal of a rule applied to each line, an exception for a bad line, a check that nothing in the body can overflow.
+
+It does not prove a contract that needs to know what the earlier iterations left in a variable. In `$total += $line->quantity * $line->unitCents`, the iteration starts from any `$total` of type `int`, a negative one or `PHP_INT_MAX` included, so neither `$result >= 0` nor the absence of overflow follows. The same goes for the elements and the length of a list that the loop builds, and for `all()`, `count_if()` and `array_sum()` over a list without a bound. The loop is then unrolled as described above, with the bound below, and the message of `contracts.loopBound` says which variables the attempt knew nothing about. A counterexample always comes from the unrolling, so it is always a real run.
+
 ### The bound
 
 `N` is chosen, in this order, from:
@@ -590,7 +614,7 @@ A `foreach` always ends, since a list is finite, so no termination argument is n
 3. otherwise the number of elements of a list literal;
 4. otherwise `contracts.loopUnroll`, `10` by default.
 
-With a bound from a `#[Requires]`, the obligation is trivial: the precondition says the same thing. Without one, the proof stops at ten elements and says so. Here is `OrderTotals::totalBroken()`, which has the same body as `total()` and no `#[Requires]`:
+With a bound from a `#[Requires]`, the obligation is trivial: the precondition says the same thing. Without one, and when the [proof for any length](#lists-of-any-length) fails, the proof stops at ten elements and says so. Here is `OrderTotals::totalBroken()`, which has the same body as `total()` and no `#[Requires]`:
 
 ```php
 #[Ensures('$result >= 0')]
@@ -600,6 +624,7 @@ public static function totalBroken(array $lines): int
 ```
 OrderTotals.php:42: The proof unrolls this foreach up to 10 iterations, and $lines can have more. This is a limit of the proof, not a bug in the code.
 If the real maximum is known, add #[Requires('count($lines) <= 50')]; otherwise raise contracts.loopUnroll.
+The proof for a list of any length failed. It takes one iteration on its own, and knows only the type of $total when it starts.
 Counterexample: $lines = a list of 11 elements starting with [OrderLine(quantity: 1000, unitCents: 999997), ...].
 ```
 
@@ -1121,7 +1146,7 @@ Each condition is checked **under the path that reaches it**. In `$parts > 0 && 
 | `contracts.invalidEnumValue` | `from()` can throw `ValueError`. | Use `tryFrom()` for untrusted input. |
 | `contracts.invalidCast` | `(int)` of a float that can be `NAN`, infinite or out of range: PHP 8.3 and 8.4 wrap the value or return 0, PHP 8.5 also raises a warning. | Bound the float, or exclude `NAN` and infinities with `#[Requires]`. |
 | `contracts.undefinedKey` | A list read `$list[$i]` or a map read `$map[$key]` whose key may not exist. | Guard the read with `$i >= 0 && $i < count($list)`, `array_key_exists($key, $map)` or `isset(...)`, or state the range with `#[Requires]`. |
-| `contracts.loopBound` | A `foreach` over a list that can have more elements than the proof unrolls. This is a limit of the proof, not a bug in the code. | Bound the list with `#[Requires('count($list) <= 50')]`, or raise `contracts.loopUnroll`. |
+| `contracts.loopBound` | A `foreach` over a list that can have more elements than the proof unrolls, where the [proof for any length](#lists-of-any-length) failed. This is a limit of the proof, not a bug in the code. | Bound the list with `#[Requires('count($list) <= 50')]`, or raise `contracts.loopUnroll`. |
 | `contracts.intKey` | A write `$map[$key] = $value` to an array built in the method whose key can be a decimal number such as `'0'`: PHP stores it under the int key, so the array no longer has only string keys. | Declare the key `non-decimal-int-string`, check it with `!is_numeric($key)`, or use literal keys. |
 | `contracts.returnType` | The method can return a value that its declared type excludes. | Fix the computation, or widen the declared type. |
 | `contracts.unexpectedThrow` | A `throw` can be reached where no `#[Throws]` allows it, or where the `#[Throws]` declarations do not allow it; the message then lists the conditions that allow it. | Declare it with its condition, or fix the guard. |

@@ -150,7 +150,11 @@ final class MethodInliner
 
         $this->stack[] = $label;
         try {
-            $result = $this->translateBody($owner, $method, $node, $parameters, $values, $receiver, $statelessThis, $label, $line, $pc, $policy);
+            $loopsBefore = $this->encoding->induction?->loops();
+            [$result, $returned] = $this->translateBody($owner, $method, $node, $parameters, $values, $receiver, $statelessThis, $label, $line, $pc, $policy);
+            if ($this->encoding->induction?->loops() !== $loopsBefore) {
+                $caller->recordUnfinished(Smt::all($pc, Smt::not($returned)));
+            }
         } catch (InliningLimitExceeded $exceeded) {
             // Its message already names the whole chain, from the outermost call.
             throw $exceeded;
@@ -592,6 +596,7 @@ final class MethodInliner
     /**
      * @param array<string, Sort> $parameters
      * @param array<string, Term> $values
+     * @return array{Term, Term} the value of the call, and the condition under which the method returns
      */
     private function translateBody(
         ClassReflection $owner,
@@ -605,7 +610,7 @@ final class MethodInliner
         int $line,
         Term $pc,
         ?ThrowPolicy $policy,
-    ): Term {
+    ): array {
         $resultSort = $this->types->map($method->getOnlyVariant()->getReturnType(), $line)->sort;
 
         $signature = array_values($parameters);
@@ -666,6 +671,6 @@ final class MethodInliner
             throw new VerificationRejected(sprintf('%s never returns.', $label), $line);
         }
 
-        return $this->encoding->define('call', $returns->value($resultSort));
+        return [$this->encoding->define('call', $returns->value($resultSort)), $returns->any()];
     }
 }

@@ -119,6 +119,22 @@ final class LoopBounds
     }
 
     /**
+     * Whether a `#[Requires]` bounds this very list, or it is a literal, so that unrolling covers all of it.
+     */
+    public function covers(Expr $list): bool
+    {
+        return in_array($this->printer->prettyPrintExpr($list), array_column($this->bounds, 0), true) || self::literalSize($list) !== null;
+    }
+
+    /**
+     * Whether a `#[Requires]` bounds a list of the method.
+     */
+    public function hasAny(): bool
+    {
+        return $this->bounds !== [];
+    }
+
+    /**
      * The number of unrolled iterations of a loop nest: the product of the bounds from the
      * outermost loop to the innermost, saturated at the largest int.
      *

@@ -66,11 +66,11 @@ final class TimingReportTest extends TestCase
         self::assertSame('App\\Cart::total', $first['method']);
         self::assertSame('C:\\app\\Cart.php', $first['file']);
         self::assertSame($this->prediction()->toArray(), $first['predicted']);
-        self::assertSame(['main' => 120, 'retry' => 30, 'split' => 40], $first['measuredMs']);
+        self::assertSame(['anyLength' => 0, 'main' => 120, 'retry' => 30, 'split' => 40], $first['measuredMs']);
         self::assertSame(['sat' => 1, 'unsat' => 1, 'unknown' => 3, 'notTried' => 1, 'remembered' => 1], $first['verdicts']);
         self::assertSame('exhausted', $first['budget']);
         $second = json_decode($lines[1], true, 512, JSON_THROW_ON_ERROR);
-        self::assertSame(['main' => 0, 'retry' => 0, 'split' => 0], $second['measuredMs']);
+        self::assertSame(['anyLength' => 0, 'main' => 0, 'retry' => 0, 'split' => 0], $second['measuredMs']);
         self::assertSame('runExhausted', $second['budget']);
     }
 

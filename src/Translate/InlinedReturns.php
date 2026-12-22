@@ -22,6 +22,14 @@ final class InlinedReturns
         $this->returns[] = [$reached, $value];
     }
 
+    /**
+     * The condition under which the method returns.
+     */
+    public function any(): Term
+    {
+        return Smt::any(...array_map(static fn (array $return): Term => $return[0], $this->returns));
+    }
+
     public function isEmpty(): bool
     {
         return $this->returns === [];

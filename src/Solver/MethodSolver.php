@@ -26,6 +26,9 @@ final class MethodSolver
 {
     private const MAXIMUM_BUDGET_MS = 86_400_000;
 
+    /** The part of the budget of a method that the proof for lists of any length can take, as a divisor. */
+    private const ANY_LENGTH_SHARE = 12;
+
     public function __construct(
         private readonly CheckRunner $runner,
         private readonly ScriptRenderer $renderer,
@@ -111,6 +114,84 @@ final class MethodSolver
         }
 
         return new MethodAnswer($results, $undecidedLengths, $timings['main'], $timings['retry'], $timings['split'], $budget->isExhausted());
+    }
+
+    /**
+     * Whether Z3 proves every check of an encoding whose models are not runs of the method (see
+     * {@see Encoding::$anyLength}): the assumptions can hold, and each check is `unsat`. Any other answer is no, and says
+     * nothing about the method.
+     *
+     * It takes at most a twelfth of the budget of the method (5 s of the default 60 s), so that the unrolled proof, which
+     * gives the diagnostics, keeps the rest: one iteration is a small script, and the proofs measured take a second or less. An attempt that failed for another reason than a budget is remembered, and not made again.
+     */
+    public function proves(Encoding $encoding, MethodBudget $budget): bool
+    {
+        $checkCount = $this->renderer->checkCount($encoding);
+        $script = $this->renderer->render($encoding);
+        $remembers = $this->rememberUndecided && $this->runner->cacheEnabled();
+        try {
+            $results = $this->runner->cacheEnabled() ? $this->runner->cached($script, $checkCount) : null;
+            if ($results === null) {
+                if ($remembers && $this->runner->isRemembered($script, $this->methodBudgetMs)) {
+                    return false;
+                }
+                $deadline = $budget->deadlineOfPart(intdiv($this->methodBudgetMs, self::ANY_LENGTH_SHARE));
+                $results = $this->runner->run($script, $checkCount, $deadline);
+                $results = $this->retryWhileProvable($encoding, $results, $deadline);
+            }
+        } catch (RunBudgetExhausted | SolverFailure) {
+            // The unrolled proof meets the same problem, and reports it.
+            return false;
+        }
+
+        $proven = self::allProven($results, []);
+        if (!$proven && $remembers && array_filter($results, static fn (SolverResult $result): bool => $result->reason !== null) === []) {
+            $this->runner->remember($script, $this->methodBudgetMs);
+        }
+
+        return $proven;
+    }
+
+    /**
+     * Asks again, alone, the checks left `unknown`, as long as the whole can still be proven.
+     *
+     * @param list<SolverResult> $results
+     * @return list<SolverResult>
+     */
+    private function retryWhileProvable(Encoding $encoding, array $results, ?int $deadlineMs): array
+    {
+        $undecided = array_keys(array_filter($results, static fn (SolverResult $result): bool => $result->verdict === Verdict::Unknown));
+        if (!self::allProven($results, $undecided)) {
+            return $results;
+        }
+        foreach ($undecided as $check) {
+            if ($results[$check]->reason !== null) {
+                break;
+            }
+            $results[$check] = $this->runner->run($this->renderer->renderSingleCheck($encoding, $check), 1, $deadlineMs)[0];
+            if (!self::allProven([$check === 0 ? 0 : 1 => $results[$check]], [])) {
+                break;
+            }
+        }
+
+        return array_values($results);
+    }
+
+    /**
+     * Whether the check 0, the assumptions, is `sat`, and every other one `unsat`, but for `$ignored`.
+     *
+     * @param array<int, SolverResult> $results
+     * @param list<int> $ignored
+     */
+    private static function allProven(array $results, array $ignored): bool
+    {
+        foreach ($results as $check => $result) {
+            if ($result->verdict !== ($check === 0 ? Verdict::Sat : Verdict::Unsat) && !in_array($check, $ignored, true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

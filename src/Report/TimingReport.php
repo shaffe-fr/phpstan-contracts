@@ -59,6 +59,7 @@ final class TimingReport
             'file' => $file,
             'predicted' => $prediction->toArray(),
             'measuredMs' => [
+                'anyLength' => $answer === null ? 0 : $answer->anyLengthMs,
                 'main' => $answer === null ? 0 : $answer->mainMs,
                 'retry' => $answer === null ? 0 : $answer->retryMs,
                 'split' => $answer === null ? 0 : $answer->splitMs,

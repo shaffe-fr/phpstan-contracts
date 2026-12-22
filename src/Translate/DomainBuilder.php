@@ -81,6 +81,38 @@ final class DomainBuilder
     }
 
     /**
+     * What is true of every PHP value of a type, with no more known about it: its ints are in the int range, and its
+     * arrays have a length, elements and an order that PHP arrays can have. Null when the type says all of it.
+     */
+    public static function anyValueOf(Sort $sort): ?VarSpec
+    {
+        switch ($sort->kind) {
+            case SortKind::Int:
+                return new VarSpec($sort);
+            case SortKind::Nullable:
+                $inner = $sort->inner === null ? null : self::anyValueOf($sort->inner);
+
+                return $inner === null ? null : new VarSpec($sort, inner: $inner);
+            case SortKind::Record:
+            case SortKind::Shape:
+                $fields = array_filter(array_map(self::anyValueOf(...), $sort->record->fields ?? $sort->shape->fields ?? []));
+
+                return $fields === [] ? null : new VarSpec($sort, fields: $fields);
+            case SortKind::List:
+                return new VarSpec($sort, element: $sort->element === null ? null : self::anyValueOf($sort->element));
+            case SortKind::Map:
+                return new VarSpec(
+                    $sort,
+                    element: $sort->element === null ? null : self::anyValueOf($sort->element),
+                    key: $sort->key === null ? null : self::anyValueOf($sort->key),
+                );
+            default:
+                // A union is left without its ranges: less is known, which is always allowed.
+                return null;
+        }
+    }
+
+    /**
      * The domain of a key of a map. Every string of a script is a byte string (see {@see \PhpstanContracts\Solver\ScriptRenderer}),
      * so a string key needs no constraint of its own beyond its type.
      */

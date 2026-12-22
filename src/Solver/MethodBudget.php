@@ -28,6 +28,14 @@ final class MethodBudget
     }
 
     /**
+     * The clock at which a part of this budget is spent, never later than the whole: `$partMs` from now.
+     */
+    public function deadlineOfPart(int $partMs): ?int
+    {
+        return $this->deadlineMs === null ? null : min($this->deadlineMs, $this->clock->nowMs() + $partMs);
+    }
+
+    /**
      * @phpstan-impure the answer changes with the clock
      */
     public function isExhausted(): bool

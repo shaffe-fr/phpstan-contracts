@@ -414,6 +414,70 @@ final class MethodSolverTest extends TestCase
         self::assertSame(0, $answer->retryMs);
     }
 
+    public function testAnEncodingIsProvenOnlyWhenTheAssumptionsHoldAndEveryCheckIsUnsat(): void
+    {
+        $sat = new SolverResult(Verdict::Sat);
+        $unsat = new SolverResult(Verdict::Unsat);
+        $answers = [
+            'every check holds' => [[$sat, $unsat, $unsat], true],
+            'a check is refuted' => [[$sat, $unsat, $sat], false],
+            'the assumptions contradict each other' => [[$unsat, $unsat, $unsat], false],
+            'an answer that a budget cut' => [[$sat, new SolverResult(Verdict::Unknown, [], UnknownReason::Budget), $unsat], false],
+        ];
+        foreach ($answers as $case => [$results, $proven]) {
+            $this->setUp();
+            $this->runner->onRun = static fn (): array => $results;
+
+            self::assertSame($proven, $this->proves($this->encoding()), $case);
+            self::assertCount(1, $this->runner->runs, $case);
+        }
+    }
+
+    public function testACheckLeftUnknownInTheAttemptIsAskedAgainAloneAndIsNeverAProof(): void
+    {
+        foreach ([[Verdict::Unsat, true], [Verdict::Unknown, false], [Verdict::Sat, false]] as [$second, $proven]) {
+            $this->setUp();
+            $this->runner->onRun = static fn (string $script, int $count): array => $count === 1
+                ? [new SolverResult($second)]
+                : [new SolverResult(Verdict::Sat), self::unknown(), new SolverResult(Verdict::Unsat)];
+
+            self::assertSame($proven, $this->proves($this->encoding()));
+            self::assertSame([3, 1], array_column($this->runner->runs, 1));
+        }
+    }
+
+    public function testAFailedAttemptIsRememberedUnlessABudgetCutIt(): void
+    {
+        $encoding = $this->encoding();
+        $this->runner->onRun = static fn (): array => [new SolverResult(Verdict::Sat), new SolverResult(Verdict::Unknown, [], UnknownReason::Budget), new SolverResult(Verdict::Unsat)];
+        self::assertFalse($this->proves($encoding));
+        self::assertSame([], $this->runner->remembered);
+
+        $this->runner->onRun = static fn (): array => [new SolverResult(Verdict::Sat), new SolverResult(Verdict::Sat), new SolverResult(Verdict::Unsat)];
+        self::assertFalse($this->proves($encoding));
+        self::assertSame([$this->renderer->render($encoding) => 60_000], $this->runner->remembered);
+
+        $this->runner->onRun = null;
+        self::assertFalse($this->proves($encoding), 'the second time, Z3 is not asked');
+    }
+
+    public function testTheAttemptGetsATwelfthOfTheBudgetAndASolverThatFailsProvesNothing(): void
+    {
+        $this->runner->onRun = static fn (): array => throw new SolverFailure('Z3 crashed.');
+
+        $start = $this->clock->nowMs();
+        self::assertFalse($this->proves($this->encoding()));
+        self::assertSame($start + 5_000, $this->runner->runs[0][2]);
+        self::assertSame([], $this->runner->remembered);
+    }
+
+    private function proves(Encoding $encoding): bool
+    {
+        $solver = $this->solver();
+
+        return $solver->proves($encoding, $solver->budget());
+    }
+
     private function solver(int $methodBudgetMs = 60_000, bool $rememberUndecided = true): MethodSolver
     {
         return new MethodSolver($this->runner, $this->renderer, $this->clock, $methodBudgetMs, $rememberUndecided);

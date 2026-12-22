@@ -37,6 +37,7 @@ final class MemoDisciplineTest extends TestCase
     private const PER_ENCODING = [
         'PhpstanContracts\Translate\Encoding',
         'PhpstanContracts\Translate\ExpressionTranslator',
+        'PhpstanContracts\Translate\Induction',
         'PhpstanContracts\Translate\InlinedReturns',
         'PhpstanContracts\Translate\IntervalFacts',
         'PhpstanContracts\Translate\IntervalProver',

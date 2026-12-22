@@ -119,7 +119,7 @@ Counterexample: $zone = ShippingZone::Domestic, $weightGrams = 16001, $orderCent
 
 A longer body does not need a longer contract: every branch, and every loop iteration up to a bound, is translated into logic, and all paths are checked at once. A body can contain:
 
-- **Control flow:** `if`/`elseif`/`else`, `match`, ternaries, early `return`, guards that `throw`, and `foreach` over a list up to a bound such as `#[Requires('count($lines) <= 20')]`.
+- **Control flow:** `if`/`elseif`/`else`, `match`, ternaries, early `return`, guards that `throw`, and `foreach` over a list: of any length when each element is looked at on its own, and up to a bound such as `#[Requires('count($lines) <= 20')]` when the loop accumulates.
 - **Values:** `int` with PHPDoc ranges, `float` as exact IEEE 754, `bool`, `string`, enums, nullable types, unions such as `int|false`, readonly data classes.
 - **Arrays:** lists, shapes such as `array{net: int, vat: int}`, `array<string, V>` and `array<int, V>`, with `count()`, `isset()`, `??`, `in_array()` and `array_sum()`. Every key that is read is proven to exist.
 - **Calls** to methods of the same file or another one. The called method's body is checked in place, so it needs no contract.

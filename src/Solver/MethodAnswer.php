@@ -12,6 +12,7 @@ final readonly class MethodAnswer
      * @param int $mainMs measured milliseconds of the main run
      * @param int $retryMs measured milliseconds of the single retries
      * @param int $splitMs measured milliseconds of the splits by length
+     * @param int $anyLengthMs measured milliseconds of the proof for lists of any length, tried before the main run when a loop has no bound
      * @param bool $budgetExhausted whether the budget of the method was spent when the strategy ended
      */
     public function __construct(
@@ -21,7 +22,13 @@ final readonly class MethodAnswer
         public int $retryMs = 0,
         public int $splitMs = 0,
         public bool $budgetExhausted = false,
+        public int $anyLengthMs = 0,
     ) {
+    }
+
+    public function withAnyLengthMs(int $milliseconds): self
+    {
+        return new self($this->results, $this->undecidedLengths, $this->mainMs, $this->retryMs, $this->splitMs, $this->budgetExhausted, $milliseconds);
     }
 
     /**

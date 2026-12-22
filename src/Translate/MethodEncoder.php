@@ -6,6 +6,7 @@ namespace PhpstanContracts\Translate;
 
 use PhpstanContracts\Contract\ContractReader;
 use PhpstanContracts\Contract\MethodContract;
+use PhpstanContracts\Exception\LoopStateChanged;
 use PhpstanContracts\Exception\VerificationRejected;
 use PhpstanContracts\Smt\Smt;
 use PhpstanContracts\Smt\Sort;
@@ -41,10 +42,41 @@ final class MethodEncoder
     ) {
     }
 
+    /**
+     * The encoding that unrolls every loop, with the one for lists of any length when a loop has no bound.
+     */
     public function encode(InClassMethodNode $node, Scope $scope, MethodContract $contract): Encoding
     {
+        $encoding = $this->encodeOnce($node, $scope, $contract, null);
+        if ($encoding->hasUnboundedLoop) {
+            $encoding->anyLength = $this->encodeAnyLength($node, $scope, $contract);
+        }
+
+        return $encoding;
+    }
+
+    private function encodeAnyLength(InClassMethodNode $node, Scope $scope, MethodContract $contract): ?Encoding
+    {
+        $induction = new Induction();
+        for ($attempt = 0; $attempt < Induction::MAX_ENCODINGS; ++$attempt) {
+            $induction->restart();
+            try {
+                return $this->encodeOnce($node, $scope, $contract, $induction);
+            } catch (LoopStateChanged) {
+                continue;
+            } catch (VerificationRejected) {
+                // The unrolled encoding was accepted: it reports what it can say about the method.
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private function encodeOnce(InClassMethodNode $node, Scope $scope, MethodContract $contract, ?Induction $induction): Encoding
+    {
         $method = $node->getOriginalNode();
-        $encoding = new Encoding();
+        $encoding = new Encoding($induction);
         $encoding->setPhpVersions(...self::phpVersions($scope));
         // PHP has compiled the files of the verified class and its ancestors, and declared those classes.
         $loaded = LoadedFiles::of($scope->getClassReflection());
@@ -215,15 +247,17 @@ final class MethodEncoder
             );
         }
 
-        // A postcondition is about the paths that return. Without a throw, every path does.
+        // A postcondition is about the paths that return. Without a throw, every path does, except the one that ends an
+        // arbitrary iteration of a loop.
+        $partial = $policy->anyThrow() || $induction !== null;
         $postconditionEnv = [...$view, 'result' => $result];
         foreach ($contract->ensures as $clause) {
             $contractExpressions = $this->translator($encoding, $classes, true, $clause->line, $thisRefusal, $loaded)->withLoopBounds($contractBounds);
-            $term = $contractExpressions->translateBoolean($clause->expression, $postconditionEnv, $policy->anyThrow() ? $returnCondition : Smt::bool(true));
+            $term = $contractExpressions->translateBoolean($clause->expression, $postconditionEnv, $partial ? $returnCondition : Smt::bool(true));
             $encoding->ensures[] = new EnsuresCheck(
                 $clause->source,
                 $clause->line,
-                $policy->anyThrow() ? Smt::implies($returnCondition, $term) : $term,
+                $partial ? Smt::implies($returnCondition, $term) : $term,
             );
         }
 

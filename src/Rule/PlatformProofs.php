@@ -204,7 +204,7 @@ final class PlatformProofs
             if ($outcome === null) {
                 continue;
             }
-            $script = $outcome instanceof Encoding ? $this->renderer->render($outcome) : null;
+            $script = $outcome instanceof Encoding ? $this->script($outcome) : null;
             $key = $script ?? "\0refused\0" . self::refusal($outcome);
             if (isset($groups[$key])) {
                 $groups[$key][0][] = $platform;
@@ -238,7 +238,7 @@ final class PlatformProofs
         /** @var array<string, string> $expected the result of each platform, by platform id */
         $expected = [];
         foreach ($encodings->groups as $group) {
-            $result = $group->encoding !== null ? ($group->script ?? $this->renderer->render($group->encoding)) : "\0refused\0" . self::refusal($group->rejection);
+            $result = $group->encoding !== null ? ($group->script ?? $this->script($group->encoding)) : "\0refused\0" . self::refusal($group->rejection);
             foreach ($group->platforms as $platform) {
                 $expected[$platform->value] = $result;
             }
@@ -267,7 +267,7 @@ final class PlatformProofs
                         $readsPlatform ? 'read one' : 'read none',
                     ));
                 }
-                $actual = $outcome instanceof Encoding ? $this->renderer->render($outcome) : "\0refused\0" . self::refusal($outcome);
+                $actual = $outcome instanceof Encoding ? $this->script($outcome) : "\0refused\0" . self::refusal($outcome);
                 if ($actual !== $expected[$platform->value]) {
                     throw new InvariantViolation(sprintf(
                         'Platform independence check: %s, encoded again for %s %s, differs from the analysis: %s.',
@@ -279,6 +279,14 @@ final class PlatformProofs
                 }
             }
         });
+    }
+
+    /**
+     * What tells two encodings apart: the script, and the one for lists of any length.
+     */
+    private function script(Encoding $encoding): string
+    {
+        return $this->renderer->render($encoding) . ($encoding->anyLength === null ? '' : $this->renderer->render($encoding->anyLength));
     }
 
     /**

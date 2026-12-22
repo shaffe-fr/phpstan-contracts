@@ -12,6 +12,7 @@ use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\BinaryOp;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Stmt;
+use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor;
 use PhpParser\NodeVisitorAbstract;
@@ -179,6 +180,7 @@ final class StatementTranslator
         if ($expr instanceof Expr\Throw_) {
             $this->expressions->translateTail($expr, $state->view(), $state->reached);
             $this->expressions->takeThrows();
+            $this->expressions->takeUnfinished();
 
             return $state->withReached(Smt::bool(false));
         }
@@ -400,11 +402,11 @@ final class StatementTranslator
     }
 
     /**
-     * Only the paths that did not throw go on to the next statement.
+     * Only the paths that did not throw go on to the next statement, and only those on which every call returned.
      */
     private function stopThrownPaths(State $state): State
     {
-        $thrown = $this->expressions->takeThrows();
+        $thrown = [...$this->expressions->takeThrows(), ...$this->expressions->takeUnfinished()];
         if ($thrown === []) {
             return $state;
         }
@@ -491,6 +493,7 @@ final class StatementTranslator
             'cond',
             $this->expressions->translateBoolean($conditionExpression, $view, $state->reached),
         );
+        $state = $this->stopThrownPaths($state);
 
         $thenState = $this->execute(
             $thenStatements,
@@ -586,7 +589,8 @@ final class StatementTranslator
      * `k < count($list)`, for `k` below a bound `N`. What the unrolling leaves out is every
      * iteration after the `N`th, so wherever a path can still be in the loop after `N`
      * iterations, a `loopBound` obligation says that the list has at most `N` elements. The bound
-     * is never assumed: it only decides how much of the loop is translated.
+     * is never assumed: it only decides how much of the loop is translated. The encoding for lists of
+     * any length has no bound, see {@see self::executeArbitraryIteration()}.
      *
      * PHP iterates a by-value `foreach` over the array as it was on entry, which is why the list
      * is translated once, into a term of its own, and every iteration reads that term: writing
@@ -601,6 +605,15 @@ final class StatementTranslator
         $state = $this->stopThrownPaths($state);
         $this->requireIterableList($loop, $list);
         $list = $this->encoding->define('iter', $list);
+
+        $carried = null;
+        if ($this->hasNoBound($loop->expr, $state)) {
+            $this->encoding->hasUnboundedLoop = true;
+            if ($this->encoding->induction !== null) {
+                return $this->executeArbitraryIteration($loop, $list, $keyName, $valueName, $state, $this->encoding->induction);
+            }
+            $carried = array_values(array_diff($this->carriedVariables($loop, $state), [$keyName, $valueName]));
+        }
 
         [$bound, $origin] = $this->loopBounds->boundOf($loop->expr);
         $refusal = $this->loopBounds->budgetRefusal($this->encoding->enclosingBounds(), $bound);
@@ -626,48 +639,8 @@ final class StatementTranslator
             $inside = $this->branch($current, $more);
             // From here, what the iteration requires is stamped with it, so its copies are reported once.
             $this->encoding->enterIteration($line, $k, $bound);
-            if ($isMap) {
-                // The key at insertion position k, linked to every map of the method like any key it reads.
-                $key = $this->encoding->define('key', Smt::mapKeyAt($list, Smt::int($k)));
-                $this->encoding->registerKey($key);
-                if ($keyName !== null && $key->sort->isString()) {
-                    // PHP stores a key such as '5' as the int 5, and foreach gives it back as an int.
-                    $this->encoding->require(new Obligation(
-                        ObligationKind::IntKey,
-                        $this->expressions->reportedLine($loop),
-                        $this->printer->prettyPrintExpr($loop->expr),
-                        $inside->reached,
-                        Smt::not(Smt::isIntLike($key)),
-                        $this->calls,
-                        guard: sprintf('The keys of %s can be strings that PHP stores as ints, such as \'5\', and foreach then gives $%s an int, not a string. Declare the keys non-decimal-int-string, or a union of string literals, or iterate the values only, with foreach (%s as $%s).', $this->printer->prettyPrintExpr($loop->expr), $keyName, $this->printer->prettyPrintExpr($loop->expr), $valueName),
-                    ));
-                }
-                if ($keyName !== null) {
-                    $inside = $this->bind($keyName, $key, $inside, $loop);
-                }
-                $inside = $this->bind($valueName, Smt::mapValue($list, $key), $inside, $loop);
-            } else {
-                if ($keyName !== null) {
-                    $inside = $this->bind($keyName, Smt::int($k), $inside, $loop);
-                }
-                $item = Smt::listItem($list, Smt::int($k));
-                $element = $this->encoding->inputListElement($list);
-                if ($element !== null) {
-                    $item = $this->encoding->define('item', $item);
-                    $this->encoding->assertInputElement($element, $item, $more);
-                }
-                $inside = $this->bind($valueName, $item, $inside, $loop);
-            }
-
-            $this->frames[] = ['breaks' => [], 'continues' => []];
-            $frame = ['breaks' => [], 'continues' => []];
-            try {
-                $end = $this->execute($loop->stmts, $inside);
-                $frame = $this->frames[count($this->frames) - 1];
-            } finally {
-                array_pop($this->frames);
-                $this->encoding->leaveIteration();
-            }
+            $inside = $this->bindElement($loop, $list, Smt::int($k), $more, $inside, $keyName, $valueName);
+            [$end, $frame] = $this->executeBody($loop, $inside);
 
             // Every path that leaves the iteration is disjoint from the others: the paths that
             // `break` go to the exit, the ones that end it or `continue` go to the next iteration.
@@ -686,12 +659,228 @@ final class StatementTranslator
                 $current->reached,
                 Smt::compare('<=', $length, Smt::int($bound)),
                 $this->calls,
-                loop: new LoopBound($bound, $subject, $origin, $this->canBeNamedInContract($loop->expr, $state)),
+                loop: new LoopBound($bound, $subject, $origin, $this->canBeNamedInContract($loop->expr, $state), carried: $carried),
             ));
             $exits[] = $current;
         }
 
         return $this->mergeAll($loop, $exits, $state);
+    }
+
+    /**
+     * Gives the key and the value variables of a `foreach` the element at `$index`, a position below the length of the
+     * array wherever `$more` holds.
+     */
+    private function bindElement(Stmt\Foreach_ $loop, Term $list, Term $index, Term $more, State $inside, ?string $keyName, string $valueName): State
+    {
+        if ($list->sort->isMap()) {
+            // The key at that insertion position, linked to every map of the method like any key it reads.
+            $key = $this->encoding->define('key', Smt::mapKeyAt($list, $index));
+            $this->encoding->registerKey($key);
+            if ($keyName !== null && $key->sort->isString()) {
+                // PHP stores a key such as '5' as the int 5, and foreach gives it back as an int.
+                $this->encoding->require(new Obligation(
+                    ObligationKind::IntKey,
+                    $this->expressions->reportedLine($loop),
+                    $this->printer->prettyPrintExpr($loop->expr),
+                    $inside->reached,
+                    Smt::not(Smt::isIntLike($key)),
+                    $this->calls,
+                    guard: sprintf('The keys of %s can be strings that PHP stores as ints, such as \'5\', and foreach then gives $%s an int, not a string. Declare the keys non-decimal-int-string, or a union of string literals, or iterate the values only, with foreach (%s as $%s).', $this->printer->prettyPrintExpr($loop->expr), $keyName, $this->printer->prettyPrintExpr($loop->expr), $valueName),
+                ));
+            }
+            if ($keyName !== null) {
+                $inside = $this->bind($keyName, $key, $inside, $loop);
+            }
+            $inside = $this->bind($valueName, Smt::mapValue($list, $key), $inside, $loop);
+        } else {
+            if ($keyName !== null) {
+                $inside = $this->bind($keyName, $index, $inside, $loop);
+            }
+            $item = Smt::listItem($list, $index);
+            $element = $this->encoding->inputListElement($list);
+            if ($element !== null) {
+                $item = $this->encoding->define('item', $item);
+                $this->encoding->assertInputElement($element, $item, $more);
+            }
+            $inside = $this->bind($valueName, $item, $inside, $loop);
+        }
+
+        return $inside;
+    }
+
+    /**
+     * Runs the body once, in the iteration that the encoding was told about, and leaves that iteration.
+     *
+     * @return array{State, array{breaks: list<State>, continues: list<State>}} the state at the end of the body, and the ones that left it by a jump
+     */
+    private function executeBody(Stmt\Foreach_ $loop, State $inside): array
+    {
+        $this->frames[] = ['breaks' => [], 'continues' => []];
+        $frame = ['breaks' => [], 'continues' => []];
+        try {
+            $end = $this->execute($loop->stmts, $inside);
+            $frame = $this->frames[count($this->frames) - 1];
+        } finally {
+            array_pop($this->frames);
+            $this->encoding->leaveIteration();
+        }
+
+        return [$end, $frame];
+    }
+
+    /**
+     * Whether nothing bounds the list of a loop: no `#[Requires]` of the method names it, and it is not a list built
+     * here from one that a `#[Requires]` bounds.
+     */
+    private function hasNoBound(Expr $list, State $state): bool
+    {
+        return !$this->loopBounds->covers($list) && (!$this->loopBounds->hasAny() || $this->canBeNamedInContract($list, $state));
+    }
+
+    /**
+     * A `foreach` over a list of any length, translated as one arbitrary iteration.
+     *
+     * A run of the loop is a number of iterations that go on to the next one, then either one that leaves the method or
+     * the loop, or the end of the list. What an iteration does only depends on the values that the variables have when it
+     * starts. So the body is translated once, at a position of which only `0 <= index < count` is known, from variables of
+     * which only the type is known: what is proven there holds in every iteration of every run. The code after the loop
+     * starts the same way, from variables of which only the type is known, whether the list ended or a `break` left it.
+     *
+     * What keeps it sound:
+     * - what is known of the arbitrary iteration is a condition of its paths, never an assertion on its own: asserting
+     *   `0 <= index < count` would exclude every call with an empty list from the whole proof;
+     * - `inside` makes the paths of the iteration and the ones after the loop exclude each other. A `return` asserts
+     *   `path => result = value`, so two overlapping paths would constrain each other;
+     * - the path that ends the iteration stops there: another iteration follows it, which this one stands for, or the
+     *   end of the loop. So a model can return nowhere, and every postcondition is about the paths that return.
+     *
+     * Each step only widens what the method can do, so a proof covers every list. A model may be no run at all: it is
+     * never shown, and the unrolled encoding looks for a counterexample instead.
+     */
+    private function executeArbitraryIteration(Stmt\Foreach_ $loop, Term $list, ?string $keyName, string $valueName, State $state, Induction $induction): State
+    {
+        $number = $induction->nextLoop();
+        $length = $list->sort->isMap() ? Smt::mapLength($list) : Smt::listLength($list);
+        $carried = $this->carriedVariables($loop, $state);
+
+        $inside = $this->encoding->fresh('inside', Sort::bool());
+        $index = $this->encoding->fresh('index', Sort::int());
+        $more = $this->encoding->define('more', Smt::all($inside, Smt::compare('<=', Smt::int(0), $index), Smt::compare('<', $index, $length)));
+
+        $start = $this->arbitraryState($loop, $number, $carried, $state, $this->branch($state, $more), Smt::eq($index, Smt::int(0)), $induction);
+        $this->encoding->enterIteration($loop->getStartLine(), 0, 1);
+        [$end, $frame] = $this->executeBody($loop, $this->bindElement($loop, $list, $index, $more, $start, $keyName, $valueName));
+
+        // A `break` needs no state of its own after the loop, only the same types: the one below stands for it too.
+        foreach ([$end, ...$frame['continues'], ...$frame['breaks']] as $next) {
+            if (!$next->reached->isFalse()) {
+                $this->checkCarriedTypes($loop, $number, $carried, $start, $next, $induction);
+            }
+        }
+
+        // With an empty list the loop does nothing.
+        return $this->arbitraryState($loop, $number, $carried, $state, $this->branch($state, Smt::not($inside)), Smt::eq($length, Smt::int(0)), $induction);
+    }
+
+    /**
+     * The state with an unknown value of its type in each carried variable, which is the one it had before the loop
+     * where `$untouched` holds.
+     *
+     * @param list<string> $carried
+     */
+    private function arbitraryState(Stmt\Foreach_ $loop, int $number, array $carried, State $before, State $state, Term $untouched, Induction $induction): State
+    {
+        foreach ($carried as $name) {
+            $entry = $before->variables[$name];
+            $sort = $induction->sortOf($number, $name, $entry->sort);
+            if ($sort->isEmptyList()) {
+                // `[]` is the only value of its type, and checkCarriedTypes() makes sure that it stays one.
+                continue;
+            }
+            if ($sort->containsNull() || !$this->expressions->canCoerceValue($entry, $sort)) {
+                throw $this->expressions->reject($loop, sprintf('Variable $%s has no single type in every iteration.', $name));
+            }
+            $value = $this->encoding->anyValue($name, $sort);
+            $this->encoding->assert(Smt::implies(Smt::all($state->reached, $untouched), Smt::eq($value, $this->expressions->coerce($loop, $entry, $sort))));
+            if ($this->isBuiltTerm($entry) && $induction->staysBuilt($number, $name)) {
+                $this->built[$value->smt] = true;
+            }
+            $state = $state->withVariable($name, $value);
+        }
+
+        return $state;
+    }
+
+    /**
+     * Checks that a state that goes on to the next iteration, or leaves the loop, is one that {@see self::arbitraryState()}
+     * stands for: the same type, and an array built in the method where the start took it for one. The variables that the loop does not write
+     * must have the term they had, which checks that the list of the written ones is complete.
+     *
+     * @param list<string> $carried
+     */
+    private function checkCarriedTypes(Stmt\Foreach_ $loop, int $number, array $carried, State $start, State $next, Induction $induction): void
+    {
+        foreach ($start->variables as $name => $value) {
+            $after = $next->variables[$name] ?? throw new \LogicException(sprintf('The loop lost the variable $%s.', $name));
+            if (!in_array($name, $carried, true)) {
+                if ($after->smt !== $value->smt) {
+                    throw new \LogicException(sprintf('The loop writes $%s, which is not in the list of the variables it writes.', $name));
+                }
+                continue;
+            }
+            if (!$after->sort->equals($value->sort) && !$this->expressions->canCoerceValue($after, $value->sort)) {
+                if (!$this->expressions->canCoerceValue($value, $after->sort)) {
+                    throw $this->expressions->reject($loop, sprintf('Variable $%s has no single type in every iteration.', $name));
+                }
+                $induction->widen($number, $name, $after->sort);
+            }
+            if ($this->isBuiltTerm($value) && !$this->isBuiltTerm($after)) {
+                $induction->markForeign($number, $name);
+            }
+        }
+    }
+
+    /**
+     * The variables that exist before a loop and that it writes: an iteration receives them from the one before.
+     *
+     * @return list<string>
+     */
+    private function carriedVariables(Stmt\Foreach_ $loop, State $state): array
+    {
+        return array_values(array_intersect(array_keys($state->variables), self::writtenVariables($loop)));
+    }
+
+    /**
+     * The variables that a loop writes, its key and its value included, wherever the assignment is.
+     *
+     * @return list<string>
+     */
+    private static function writtenVariables(Stmt\Foreach_ $loop): array
+    {
+        $targets = [];
+        foreach ((new NodeFinder())->find([$loop], static fn (Node $node): bool => true) as $node) {
+            if ($node instanceof Stmt\Foreach_) {
+                array_push($targets, $node->keyVar, $node->valueVar);
+            } elseif (
+                $node instanceof Expr\Assign || $node instanceof Expr\AssignOp || $node instanceof Expr\AssignRef
+                || $node instanceof Expr\PreInc || $node instanceof Expr\PostInc || $node instanceof Expr\PreDec || $node instanceof Expr\PostDec
+            ) {
+                $targets[] = $node->var;
+            }
+        }
+
+        $names = [];
+        foreach ($targets as $target) {
+            while ($target instanceof Expr\ArrayDimFetch || $target instanceof Expr\PropertyFetch) {
+                $target = $target->var;
+            }
+            if ($target instanceof Variable && is_string($target->name)) {
+                $names[] = $target->name;
+            }
+        }
+
+        return array_values(array_unique($names));
     }
 
     /**

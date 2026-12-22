@@ -107,6 +107,32 @@ final class ExpressionTranslator
         $this->printer = new Standard();
     }
 
+    /** @var list<Term> see {@see self::recordUnfinished()} */
+    private array $unfinished = [];
+
+    /**
+     * The paths on which an inlined call does not return. There are some only when a loop of the called method is
+     * translated as one arbitrary iteration: a path that ends that iteration goes nowhere, because what follows it in
+     * PHP is another iteration, which the same translation stands for.
+     */
+    public function recordUnfinished(Term $path): void
+    {
+        $this->unfinished[] = $path;
+    }
+
+    /**
+     * The paths recorded since the last call, which the statement that made the calls must not go on with.
+     *
+     * @return list<Term>
+     */
+    public function takeUnfinished(): array
+    {
+        $paths = $this->unfinished;
+        $this->unfinished = [];
+
+        return $paths;
+    }
+
     /** The bounds of the lists of the method whose contracts this translates, which all() and count_if() expand to. */
     private ?LoopBounds $loopBounds = null;
 

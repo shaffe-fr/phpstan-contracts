@@ -194,15 +194,14 @@ final class VerifyContractRule implements Rule
                 $predictions[$index] = CostPrediction::of($group->encoding, $this->renderer->checkCount($group->encoding), $this->timeoutMs, $this->methodBudgetMs, $this->parallelism);
                 $cost = $cost === null ? [$predictions[$index], $group->encoding] : [$cost[0]->plus($predictions[$index], $this->methodBudgetMs), $cost[1]];
             }
-            $costly = $this->costWarnings && $cost !== null && $cost[0]->isCostly()
-                ? [$this->error($this->explainer->costly($cost[0], $cost[1]), 'contracts.costly', $method->getStartLine())]
-                : [];
             $label = ($scope->getClassReflection()?->getName() ?? '') . '::' . $method->name->toString();
 
             // contracts.methodBudgetMs is the time of the method: its groups share it, in canonical order.
             $budget = $this->solver->budget();
             /** @var array<int, MethodAnswer|GroupOutcome> $answers by group */
             $answers = [];
+            // Whether each proof holds for lists of any length, so that the cost of the unrolled one does not matter.
+            $anyLength = $cost !== null;
             foreach ($proofs->groups as $index => $group) {
                 if ($group->encoding === null) {
                     $rejection = $group->rejection ?? throw new LogicException('A group of platforms has an encoding or a refusal.');
@@ -210,7 +209,11 @@ final class VerifyContractRule implements Rule
                     continue;
                 }
                 try {
-                    $answers[$index] = $this->solver->solve($group->encoding, $budget);
+                    $started = hrtime(true);
+                    $covered = $group->encoding->anyLength !== null && $this->solver->proves($group->encoding->anyLength, $budget);
+                    $anyLengthMs = $group->encoding->anyLength === null ? 0 : intdiv(hrtime(true) - $started, 1_000_000);
+                    $anyLength = $anyLength && $covered;
+                    $answers[$index] = ($covered ? $this->everyCheckHolds($group->encoding) : $this->solver->solve($group->encoding, $budget))->withAnyLengthMs($anyLengthMs);
                 } catch (RunBudgetExhausted $exhausted) {
                     $this->timingReport->append($label, $scope->getFile(), $predictions[$index], null, 'runExhausted', $group->platforms, $platforms);
                     $answers[$index] = GroupOutcome::runBudget($group->platforms, $this->runBudgetMessage($exhausted, $predictions[$index]), $method->getStartLine());
@@ -218,6 +221,9 @@ final class VerifyContractRule implements Rule
                     $answers[$index] = GroupOutcome::solverFailure($group->platforms, $failure->getMessage(), $method->getStartLine());
                 }
             }
+            $costly = $this->costWarnings && !$anyLength && $cost !== null && $cost[0]->isCostly()
+                ? [$this->error($this->explainer->costly($cost[0], $cost[1]), 'contracts.costly', $method->getStartLine())]
+                : [];
         } catch (VerificationRejected $rejected) {
             return $this->report->errors([GroupOutcome::rejected($platforms, $rejected->getMessage(), $rejected->identifier, $rejected->errorLine, $rejected->offersPlatformHint)]);
         }
@@ -239,6 +245,18 @@ final class VerifyContractRule implements Rule
         }
 
         return [...$costly, ...$this->report->errors($outcomes)];
+    }
+
+    /**
+     * The answer to the unrolled checks of a method that is proven for lists of any length: the assumptions can hold,
+     * and what holds for every list holds for the lists that the unrolling covers.
+     */
+    private function everyCheckHolds(Encoding $encoding): MethodAnswer
+    {
+        return new MethodAnswer([
+            new SolverResult(Verdict::Sat, []),
+            ...array_fill(0, $this->renderer->checkCount($encoding) - 1, new SolverResult(Verdict::Unsat, [])),
+        ]);
     }
 
     /**
@@ -274,7 +292,7 @@ final class VerifyContractRule implements Rule
         foreach ($encoding->obligations as $position => $obligation) {
             $check = $cursor++;
             $result = $results[$check];
-            $description = $this->inIteration($this->describeObligation($obligation), $obligation, $encoding);
+            $description = $this->inIteration($this->describeObligation($obligation, $encoding->anyLength !== null), $obligation, $encoding);
             $identifier = 'contracts.' . $obligation->kind->value;
             if ($reported[$position] !== true) {
                 // A copy that is not reported says nothing unless it holds: a failure of it is hidden behind the reported copy.
@@ -356,7 +374,7 @@ final class VerifyContractRule implements Rule
         return $bounded->verdict === Verdict::Sat ? $this->formatter->format($encoding, $bounded->values, $withResult) : $text;
     }
 
-    private function describeObligation(Obligation $obligation): string
+    private function describeObligation(Obligation $obligation, bool $anyLengthTried = false): string
     {
         [$callee, $through] = $this->callsOf($obligation);
         $description = match ($obligation->kind) {
@@ -374,7 +392,7 @@ final class VerifyContractRule implements Rule
                 $obligation->guard ?? 'count($list) > $index',
                 $obligation->expression,
             ),
-            ObligationKind::LoopBound => $this->describeLoopBound($obligation),
+            ObligationKind::LoopBound => $this->describeLoopBound($obligation, $anyLengthTried),
             ObligationKind::IntKey => $obligation->guard ?? sprintf(
                 '`%s` can use a key that PHP converts to an int, such as \'0\': the array would then have an int key, not only string keys. Declare the key non-decimal-int-string, check it with `!is_numeric()`, or use literal keys.',
                 $obligation->expression,
@@ -449,7 +467,7 @@ final class VerifyContractRule implements Rule
         return sprintf('%s, %s.', substr($description, 0, -1), implode(', ', $where));
     }
 
-    private function describeLoopBound(Obligation $obligation): string
+    private function describeLoopBound(Obligation $obligation, bool $anyLengthTried): string
     {
         $loop = $obligation->loop ?? throw new LogicException('A loop bound obligation describes its loop.');
 
@@ -469,7 +487,24 @@ final class VerifyContractRule implements Rule
                 : 'If the real maximum is known, bound the list it is built from with #[Requires], or raise the bound of the #[Requires] above.';
         }
 
-        return sprintf('%s This is a limit of the proof, not a bug in the code. %s', $unrolled, $way);
+        // Null for a list that a #[Requires] bounds: no proof for any length is tried for such a loop.
+        $tried = !$anyLengthTried || $loop->carried === null ? '' : sprintf(
+            ' The proof for a list of any length failed. It takes one iteration on its own%s.',
+            $loop->carried === [] ? '' : sprintf(', and knows only the type of %s when it starts', self::enumerate($loop->carried)),
+        );
+
+        return sprintf('%s This is a limit of the proof, not a bug in the code. %s%s', $unrolled, $way, $tried);
+    }
+
+    /**
+     * @param non-empty-list<string> $variables
+     */
+    private static function enumerate(array $variables): string
+    {
+        $names = array_map(static fn (string $name): string => '$' . $name, $variables);
+        $last = array_pop($names);
+
+        return $names === [] ? $last : implode(', ', $names) . ' and ' . $last;
     }
 
     /**
