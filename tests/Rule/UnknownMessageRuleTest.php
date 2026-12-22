@@ -26,7 +26,7 @@ final class UnknownMessageRuleTest extends RuleFixtureTestCase
         $messages = $this->unknownMessages(LimitsFixture::class, 'nonLinearDivisibility');
 
         self::assertCount(1, $messages);
-        self::assertStringStartsWith('Not proven: Z3 answered "unknown" after 2000 ms for #[Ensures(\'$result % $perPage === 0\')]. ', $messages[0]);
+        self::assertStringStartsWith('Not proven: Z3 answered "unknown" within its limit of 2000 ms for #[Ensures(\'$result % $perPage === 0\')]. ', $messages[0]);
         self::assertStringContainsString('a product of two variables (`($page - 1) * $perPage`) and a modulo by a variable (`$result % $perPage`)', $messages[0]);
         self::assertStringContainsString('Try a longer contracts.timeoutMs or a #[Requires] that narrows the ranges.', $messages[0]);
         self::assertStringNotContainsString('unrolls', $messages[0]);
@@ -42,14 +42,14 @@ final class UnknownMessageRuleTest extends RuleFixtureTestCase
         $messages = $this->unknownMessages(SolverLimits::class, 'scaled');
 
         self::assertCount(1, $messages);
-        self::assertStringStartsWith('Not proven: Z3 answered "unknown" after 2000 ms for #[Ensures(\'$result <= $price\')]. Try a longer contracts.timeoutMs, the time Z3 has for each check (2000 ms now). ', $messages[0]);
+        self::assertStringStartsWith('Not proven: Z3 answered "unknown" within its limit of 2000 ms for #[Ensures(\'$result <= $price\')]. Try a longer contracts.timeoutMs, the time Z3 has for each check (2000 ms now). ', $messages[0]);
     }
 
     public function testTheSatisfiabilityOfThePreconditionsKeepsItsMessage(): void
     {
         $messages = $this->unknownMessages(LimitsFixture::class, 'preconditionsThatMayBeContradictory');
 
-        self::assertSame(['Not proven: Z3 answered "unknown" after 2000 ms for the satisfiability of the parameter types and #[Requires], so every proof of this method may be vacuous.'], $messages);
+        self::assertSame(['Not proven: Z3 answered "unknown" within its limit of 2000 ms for the satisfiability of the parameter types and #[Requires], so every proof of this method may be vacuous.'], $messages);
     }
 
     /**

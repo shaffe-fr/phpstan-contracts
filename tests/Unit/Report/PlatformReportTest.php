@@ -38,14 +38,14 @@ final class PlatformReportTest extends TestCase
             [
                 self::proven('contracts.overflow', 9, 'Possible integer overflow: `$a + $b` can leave the PHP int range.'),
                 self::refuted(8, '$line = \'\' => $result = "\x0D\x0A"'),
-                self::unknown('contracts.divisionByZero', 11, 'Possible division by zero in `$a / $b`.', 'Not proven: Z3 answered "unknown" after 10000 ms for no division by zero in `$a / $b`.'),
+                self::unknown('contracts.divisionByZero', 11, 'Possible division by zero in `$a / $b`.', 'Not proven: Z3 answered "unknown" within its limit of 10000 ms for no division by zero in `$a / $b`.'),
             ],
         )]);
 
         self::assertSame(
             [
                 [self::ENSURES . ' Counterexample: $line = \'\' => $result = "\x0D\x0A".', 'contracts.ensuresViolated', 8],
-                ['Not proven: Z3 answered "unknown" after 10000 ms for no division by zero in `$a / $b`.', 'contracts.unknown', 11],
+                ['Not proven: Z3 answered "unknown" within its limit of 10000 ms for no division by zero in `$a / $b`.', 'contracts.unknown', 11],
             ],
             self::describe($errors),
         );
@@ -222,12 +222,12 @@ final class PlatformReportTest extends TestCase
         $claim = 'match exhaustiveness';
         $errors = $this->report->errors([
             GroupOutcome::checked([Platform::Linux], [self::proven('contracts.unhandledMatch', 4, 'This match expression can throw UnhandledMatchError.')]),
-            GroupOutcome::checked([Platform::MacOs], [self::unknown('contracts.unhandledMatch', 4, 'This match expression can throw UnhandledMatchError.', 'Not proven: Z3 answered "unknown" after 10000 ms for ' . $claim . '.')]),
-            GroupOutcome::checked([Platform::Windows], [self::unknown('contracts.unhandledMatch', 4, 'This match expression can throw UnhandledMatchError.', 'Not proven: Z3 answered "unknown" after 10000 ms for ' . $claim . '.')]),
+            GroupOutcome::checked([Platform::MacOs], [self::unknown('contracts.unhandledMatch', 4, 'This match expression can throw UnhandledMatchError.', 'Not proven: Z3 answered "unknown" within its limit of 10000 ms for ' . $claim . '.')]),
+            GroupOutcome::checked([Platform::Windows], [self::unknown('contracts.unhandledMatch', 4, 'This match expression can throw UnhandledMatchError.', 'Not proven: Z3 answered "unknown" within its limit of 10000 ms for ' . $claim . '.')]),
         ]);
 
         self::assertSame(
-            [['Not proven on macOS and Windows: Z3 answered "unknown" after 10000 ms for match exhaustiveness.', 'contracts.unknown', 4]],
+            [['Not proven on macOS and Windows: Z3 answered "unknown" within its limit of 10000 ms for match exhaustiveness.', 'contracts.unknown', 4]],
             self::describe($errors),
         );
     }

@@ -2494,7 +2494,14 @@ final class ExpressionTranslator
         if ((!$list->sort->isList() && !$list->sort->isMap()) || $element === null) {
             throw $this->reject($call, self::IN_ARRAY_HAYSTACK);
         }
-        $contains = $list->sort->isMap() ? Smt::mapContains(...) : Smt::listContains(...);
+        // A list written out, such as the one a method returns, is compared element by element: Z3 decides that without a
+        // quantifier, which it may give up on when it looks for a counterexample.
+        $literal = $this->encoding->literalElements($list);
+        $contains = match (true) {
+            $literal !== null => static fn (Term $_, callable $matches): Term => Smt::any(...array_map($matches, $literal)),
+            $list->sort->isMap() => Smt::mapContains(...),
+            default => Smt::listContains(...),
+        };
 
         $plain = $element->isNullable() && $element->inner !== null ? $element->inner : $element;
         $objects = $plain->isUnion()
@@ -4112,11 +4119,11 @@ final class ExpressionTranslator
         $base = $this->encoding->fresh('base', $list);
         $this->encoding->registerSort($element);
 
-        return $this->encoding->define('list', Smt::listLiteral(
-            $list,
-            array_map(fn (Term $value): Term => $this->coerce($expr, $value, $element), $values),
-            $base,
-        ));
+        $elements = array_map(fn (Term $value): Term => $this->coerce($expr, $value, $element), $values);
+        $literal = $this->encoding->define('list', Smt::listLiteral($list, $elements, $base));
+        $this->encoding->markLiteralList($literal, $elements);
+
+        return $literal;
     }
 
     private function emptyListOf(Sort $list): Term

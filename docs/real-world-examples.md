@@ -688,7 +688,7 @@ public static function offsetDivisibility(int $page, int $perPage): int
 ```
 
 ```
-SolverLimits.php:22: Not proven: Z3 answered "unknown" after 30000 ms for #[Ensures('$result % $perPage === 0')]. The code has a product of two variables (`($page - 1) * $perPage`) and a modulo by a variable (`$result % $perPage`), and Z3 decides non-linear arithmetic only in part. Try a longer contracts.timeoutMs or a #[Requires] that narrows the ranges.
+SolverLimits.php:22: Not proven: Z3 answered "unknown" within its limit of 30000 ms for #[Ensures('$result % $perPage === 0')]. The code has a product of two variables (`($page - 1) * $perPage`) and a modulo by a variable (`$result % $perPage`), and Z3 decides non-linear arithmetic only in part. Try a longer contracts.timeoutMs or a #[Requires] that narrows the ranges.
 ```
 
 The statement is true. But it asks Z3 to reason about a remainder by a variable of a product of two variables, which is non-linear integer arithmetic, and the solver does not settle it. The extension reports it as `contracts.unknown` and never as a pass, because "no answer" is not a proof.
@@ -712,7 +712,7 @@ public static function scaled(float $price, float $ratio): float
 ```
 
 ```
-SolverLimits.php:34: Not proven: Z3 answered "unknown" after 30000 ms for #[Ensures('$result <= $price')].
+SolverLimits.php:34: Not proven: Z3 answered "unknown" within its limit of 30000 ms for #[Ensures('$result <= $price')].
 ```
 
 Multiplying by a constant is cheap, so `withVat()` in [the types page](types.md#real-floating-point-bugs), which multiplies by `1.2`, is proven.

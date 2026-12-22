@@ -728,7 +728,7 @@ The sum is the hard check. It needs the fact that the cents left over are fewer 
 | 8 | sum and an overflow check `unknown` | `unknown` | 95.2 s | sum `unknown` | refuted | 118.7 s |
 The bound of the example is 3, not 5, only to keep the run of the bundled examples short: at 4 lines it took 3 min 4 s instead of 1 min 27 s. At 3 lines the sum was already proven, so nothing changes there. At 8 lines the sum stays out of reach. The message names what to change, here for the example with its bound raised to 8, and the same 10000 ms:
 ```
-ProportionalSplit.php:25: Not proven: Z3 answered "unknown" after 10000 ms for #[Ensures('array_sum($result) === $totalDiscount')]. The proof unrolls the foreach at line 33 up to 8 iterations and the foreach at line 40 up to 8 iterations, and the code has a product of two variables (`$totalDiscount * $lineTotal`) and a division by a variable (`intdiv($totalDiscount * $lineTotal, $subtotal)`). The split of the proof by the length of $lineTotals did not decide the lengths 5, 6, 7, and 8. Try a smaller bound with #[Requires('count($lineTotals) <= 3')], a longer contracts.timeoutMs, or a #[Requires] that narrows the ranges.
+ProportionalSplit.php:25: Not proven: Z3 answered "unknown" within its limit of 10000 ms for #[Ensures('array_sum($result) === $totalDiscount')]. The proof unrolls the foreach at line 33 up to 8 iterations and the foreach at line 40 up to 8 iterations, and the code has a product of two variables (`$totalDiscount * $lineTotal`) and a division by a variable (`intdiv($totalDiscount * $lineTotal, $subtotal)`). The split of the proof by the length of $lineTotals did not decide the lengths 5, 6, 7, and 8. Try a smaller bound with #[Requires('count($lineTotals) <= 3')], a longer contracts.timeoutMs, or a #[Requires] that narrows the ranges.
 ```
 The refuted method is still refuted at 8 lines, because one counterexample is enough and the cases that find it end the run. It is refuted at 12 and 20 lines too, with the default settings: a split has at most 12 cases, so the lengths from 10 to the bound share one, and the cases of the short lengths find the counterexample in 0.1 s. At 20 lines:
 ```
@@ -1209,7 +1209,7 @@ An input record with more than four fields, such as a wide row of a query or a l
 Linear integer arithmetic is decidable, and Z3 settles it quickly. Multiplying two variables is **non-linear**, and non-linear integer arithmetic is undecidable in general. Most products between bounded variables are fine, as the examples show, but some statements make Z3 answer `unknown`:
 
 ```
-SolverLimits.php:22: Not proven: Z3 answered "unknown" after 30000 ms for #[Ensures('$result % $perPage === 0')]. The code has a product of two variables (`($page - 1) * $perPage`) and a modulo by a variable (`$result % $perPage`), and Z3 decides non-linear arithmetic only in part. Try a longer contracts.timeoutMs or a #[Requires] that narrows the ranges.
+SolverLimits.php:22: Not proven: Z3 answered "unknown" within its limit of 30000 ms for #[Ensures('$result % $perPage === 0')]. The code has a product of two variables (`($page - 1) * $perPage`) and a modulo by a variable (`$result % $perPage`), and Z3 decides non-linear arithmetic only in part. Try a longer contracts.timeoutMs or a #[Requires] that narrows the ranges.
 ```
 The message names what made the proof expensive: the loops it unrolls with their bound, and the first product of two variables, division or modulo, and it suggests a way out.
 

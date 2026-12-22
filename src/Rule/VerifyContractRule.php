@@ -592,7 +592,7 @@ final class VerifyContractRule implements Rule
                 $this->methodBudgetMs,
                 $claim,
             ),
-            null => sprintf('Not proven: Z3 answered "unknown" after %d ms for %s.', $this->timeoutMs, $claim),
+            null => sprintf('Not proven: Z3 answered "unknown" within its limit of %d ms for %s.', $this->timeoutMs, $claim),
         };
     }
 

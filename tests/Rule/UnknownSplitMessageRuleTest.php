@@ -30,7 +30,7 @@ final class UnknownSplitMessageRuleTest extends RuleFixtureTestCase
     {
         $message = $this->postconditionMessage(UnknownCostFixture::class);
 
-        self::assertStringStartsWith('Not proven: Z3 answered "unknown" after 1000 ms for #[Ensures(\'array_sum($result) === $totalDiscount\')]. ', $message);
+        self::assertStringStartsWith('Not proven: Z3 answered "unknown" within its limit of 1000 ms for #[Ensures(\'array_sum($result) === $totalDiscount\')]. ', $message);
         self::assertMatchesRegularExpression('/The proof unrolls the foreach at line \d+ up to 8 iterations and the foreach at line \d+ up to 8 iterations, and the code has /', $message);
         self::assertStringContainsString('a product of two variables (`$totalDiscount * $lineTotal`)', $message);
         self::assertStringContainsString('a division by a variable (`intdiv($totalDiscount * $lineTotal, $subtotal)`)', $message);

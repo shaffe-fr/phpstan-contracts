@@ -115,6 +115,9 @@ final class Encoding
     /** @var array<string, list<string>> the keys, in the order written, of the array shapes that are exactly a literal, by SMT text */
     private array $closed = [];
 
+    /** @var array<string, list<Term>> the elements of the lists that are exactly a literal, by SMT text */
+    private array $literalLists = [];
+
     /** The lowest and highest PHP_VERSION_ID the analysed code can run on, null when unbounded. */
     private ?int $phpVersionMin = null;
     private ?int $phpVersionMax = null;
@@ -422,6 +425,26 @@ final class Encoding
     public function markClosed(Term $shape, array $order): void
     {
         $this->closed[$shape->smt] = $order;
+    }
+
+    /**
+     * Records that a list term is exactly the literal that built it, with these elements.
+     *
+     * @param list<Term> $elements
+     */
+    public function markLiteralList(Term $list, array $elements): void
+    {
+        $this->literalLists[$list->smt] = $elements;
+    }
+
+    /**
+     * The elements of a list that is exactly a literal, or null for any other term.
+     *
+     * @return list<Term>|null
+     */
+    public function literalElements(Term $list): ?array
+    {
+        return $this->literalLists[$list->smt] ?? null;
     }
 
     /**
