@@ -165,7 +165,7 @@ final class MethodInliner
             array_pop($this->stack);
         }
 
-        if ($callerPolicy !== null && $policy !== null && $policy->anyThrow()) {
+        if ($policy !== null && $policy->anyThrow()) {
             // Elsewhere the rest of the caller's expression would be computed with no value.
             // Decided by the translation, before the solver runs: even a throw that the
             // caller's path makes dead needs the tail position.
