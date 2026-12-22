@@ -220,6 +220,20 @@ final class NullStartFixture
     }
 
     #[Pure]
+    public static function appendsAfterTheCheckForNull(int $a): int
+    {
+        $list = null;
+        if ($a > 0) {
+            $list = [1];
+        }
+        if ($list !== null) {
+            $list[] = 2;
+        }
+
+        return $list === null ? 0 : count($list);
+    }
+
+    #[Pure]
     public static function onlyAnEmptyList(bool $a): int
     {
         $list = null;

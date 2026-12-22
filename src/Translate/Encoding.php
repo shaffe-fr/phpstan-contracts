@@ -193,9 +193,10 @@ final class Encoding
         if ($characters === '') {
             return $subject;
         }
-        $subject = $this->define('s', $subject);
+        // By the term as it was given: naming a property read makes a new symbol each time.
         $key = $characters . '|' . $subject->smt;
         if (!isset($this->trimmed[$key])) {
+            $subject = $this->define('s', $subject);
             $before = $this->fresh('before', Sort::string());
             $trimmed = $this->fresh('trimmed', Sort::string());
             $after = $this->fresh('after', Sort::string());

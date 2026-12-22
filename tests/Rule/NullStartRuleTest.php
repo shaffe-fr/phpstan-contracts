@@ -30,6 +30,7 @@ final class NullStartRuleTest extends RuleFixtureTestCase
                 'twoTypes' => ['contracts.unsupported: Cannot use a bool where a ?int is expected.'],
                 'refusedBeforeTheType' => [sprintf($infer, 'x') . ' Its type was looked for in the other values that it receives, up to: Call to strrev() is not part of the verified subset'],
                 'refusedInTheSkippedPart' => ['contracts.unsupported: Call to strrev() is not part of the verified subset'],
+                'appendsAfterTheCheckForNull' => ['contracts.unsupported: Appending to $list, which can be null elsewhere in the method, is not supported: after the check for null, the extension does not know whether the method built this list'],
                 'onlyAnEmptyList' => [sprintf($infer, 'list') . ' Its type was looked for in the other values that it receives, up to: the array{} assigned to $list has no type of its own.'],
             ],
         ]);

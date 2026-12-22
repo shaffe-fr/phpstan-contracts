@@ -12,6 +12,16 @@ use PhpstanContracts\Attribute\Pure;
  */
 final class TrimFixture
 {
+    public function __construct(public readonly string $label)
+    {
+    }
+
+    #[Ensures('$result === trim($this->label)')]
+    public function trimsAProperty(): string
+    {
+        return trim($this->label);
+    }
+
     #[Ensures('strlen($result) <= strlen($text)')]
     #[Ensures('str_contains($text, $result)')]
     #[Ensures('!str_starts_with($result, " ") && !str_ends_with($result, " ")')]

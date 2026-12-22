@@ -214,6 +214,24 @@ final class ContractCallFixture
         return 1;
     }
 
+    /** @return list<int> */
+    private static function codes(): array
+    {
+        return [1, 2];
+    }
+
+    #[Ensures('$result && (in_array(1, self::codes(), true) || self::holdsANegative([$x]))')]
+    public static function aCallThatPhpNeverMakes(int $x): bool
+    {
+        return in_array(2, self::codes(), true) || self::double($x) === 4;
+    }
+
+    #[Ensures('$result === ($x < 0)')]
+    public static function aCallMadeOnlyWhenNeeded(int $x): bool
+    {
+        return in_array(3, self::codes(), true) || self::holdsANegative([$x]);
+    }
+
     #[Requires('self::double($x) === 4')]
     private static function onlyTwo(int $x): int
     {

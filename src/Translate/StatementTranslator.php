@@ -318,6 +318,10 @@ final class StatementTranslator
         $element = $this->valueOf($value, $state, $at);
         $appended = match (true) {
             $list->sort->isEmptyList() => $this->firstElement($name, $element, $at),
+            $list->sort->isList() && !$this->isBuiltTerm($list) && ($state->variables[$name] ?? $list)->sort->isNullable() => throw $this->expressions->reject($at, sprintf(
+                'Appending to $%1$s, which can be null elsewhere in the method, is not supported: after the check for null, the extension does not know whether the method built this list, and PHP appends to one received from a caller at the array\'s next free key, which can be past count($%1$s). Write $%1$s = [...$%1$s, $value] instead, which always builds a list.',
+                $name,
+            )),
             $list->sort->isList() && !$this->isBuiltTerm($list) => throw $this->expressions->reject($at, sprintf(
                 'Appending to $%1$s, a list received from outside the method, is not supported: PHP appends at the array\'s next free key, which can be past count($%1$s) after an unset() by the caller, so the result may not be a list. Write $%1$s = [...$%1$s, $value] instead, which always builds a list.',
                 $name,

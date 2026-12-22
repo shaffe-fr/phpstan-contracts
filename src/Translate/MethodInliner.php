@@ -667,6 +667,10 @@ final class MethodInliner
         if (!$final->reached->isFalse()) {
             $this->encoding->addObligation(new Obligation(ObligationKind::MissingReturn, $line, '', $final->reached, Smt::bool(false), $calls));
         }
+        if ($returns->isEmpty() && $pc->isFalse()) {
+            // `true || self::check($x)`: PHP never makes this call, so nothing returns and nothing reads its value.
+            return [$this->encoding->fresh('call', $resultSort), Smt::bool(false)];
+        }
         if ($returns->isEmpty()) {
             throw new VerificationRejected(sprintf('%s never returns.', $label), $line);
         }

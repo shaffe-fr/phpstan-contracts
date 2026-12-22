@@ -51,6 +51,9 @@ final class ContractCallRuleTest extends RuleFixtureTestCase
                 'dataObjects' => [],
                 'typeOfACallResult' => [],
                 'meetsAPreconditionThatCalls' => [],
+                'codes' => [],
+                'aCallThatPhpNeverMakes' => [],
+                'aCallMadeOnlyWhenNeeded' => [],
                 'breaksAPreconditionThatCalls' => ['contracts.requiresViolated: ::onlyTwo() can violate its precondition #[Requires(\'self::double($x) === 4\')]'],
 
                 'overflowsInTheCalledMethod' => ['contracts.overflow: `$x * 2` can leave the PHP int range, in the call to ' . ContractCallFixture::class . '::double().'],

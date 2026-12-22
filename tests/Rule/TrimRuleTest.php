@@ -19,6 +19,7 @@ final class TrimRuleTest extends RuleFixtureTestCase
         $this->assertOutcomes([
             TrimFixture::class => [
                 'trimmed' => [],
+                'trimsAProperty' => [],
                 'hasAName' => [],
                 'everyDefaultCharacter' => [],
                 'theFormFeedIsKept' => [],
