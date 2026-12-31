@@ -174,6 +174,21 @@ It was checked by injecting bugs into the code and running the tests. These ten 
 
 That is a sample, not a measurement of coverage.
 
+## Trying another Z3 version
+
+The tests run against the pinned version and do not measure time, so they do not say whether a newer Z3 does as well. `tools/compare-z3.php` does:
+
+```bash
+php bin/phpstan-contracts-install-z3
+php tools/compare-z3.php path/to/the/new/z3
+```
+
+It captures every script that analysing `examples/` and `tests/Fixtures/` sends to the solver, then asks both binaries each one, one process at a time. It reports the checks each decides, the contradictions, the checks lost and gained (asked three more times before they count), and the times. It exits with 1 when the new binary contradicts the pinned one or stably loses a check. A full run takes about half an hour on an old laptop; `--scripts=<dir>` asks scripts captured earlier again, and `--limit=<n>` only the first ones.
+
+Times only mean something on a machine that does nothing else. A fixed question is timed throughout the run, and the report warns when its speed varied. Each script is asked with the incremental script of the main run: the retries of an undecided check are not replayed, so a lost check is a lead to follow, not yet a lost proof.
+
+Before upgrading the pin, check also that the new Linux builds run on the oldest supported distribution: the file name says which glibc they need.
+
 ## What is not covered
 
 - **The installer.** `tests/Unit/Solver/Z3InstallerTest.php` covers where Z3 is installed and searched (cache location per OS, environment variables, legacy fallback), with injected environments and temporary directories only: the installer tests never touch the real user cache. The download, the checksum, the extraction and the first start have no unit test, but every CI job runs the installer before the suite, so the download, the checksum, the extraction and the first start are exercised on Linux x64, Windows x64 and macOS arm64. The Linux arm64, Windows arm64 and macOS x64 archives are pinned but never installed by the CI.
