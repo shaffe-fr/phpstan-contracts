@@ -13,8 +13,9 @@ parameters:
 		jobSize: 1
 		maximumNumberOfProcesses: 2
 	bootstrapFiles:
+		# No autoloader for CacheProject: PHPStan would run it and load the edited classes in its workers,
+		# where the compile error of a wrong constant type kills a worker, depending on the order of the loads.
 		- {autoload}
-		- bootstrap.php
 	contracts:
 		z3Binary: {z3}
 		cacheDirectory: null
